@@ -1,0 +1,147 @@
+import React, { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+
+// Components
+import Navbar from './components/Navbar';
+import Sidebar from './components/Sidebar';
+
+// Auth Pages
+import LoginPage from './pages/auth/LoginPage';
+import OwnerSetupPage from './pages/auth/OwnerSetupPage';
+
+// Admin Pages
+import AdminDashboard from './pages/admin/AdminDashboard';
+import StudentsManagement from './pages/admin/StudentsManagement';
+import TeachersManagement from './pages/admin/TeachersManagement';
+import ClassesManagement from './pages/admin/ClassesManagement';
+import SubjectsManagement from './pages/admin/SubjectsManagement';
+import SessionsManagement from './pages/admin/SessionsManagement';
+import ExamsManagement from './pages/admin/ExamsManagement';
+import MarksOverview from './pages/admin/MarksOverview';
+import ResultsManagement from './pages/admin/ResultsManagement';
+import ResultPublicationPortal from './pages/admin/ResultPublicationPortal';
+import PromotionsManagement from './pages/admin/PromotionsManagement';
+import UsersManagement from './pages/admin/UsersManagement';
+import SchoolSettings from './pages/admin/SchoolSettings';
+import AuditLogsPage from './pages/admin/AuditLogsPage';
+
+// Teacher Pages
+import TeacherDashboard from './pages/teacher/TeacherDashboard';
+import MarksEntrySheet from './pages/teacher/MarksEntrySheet';
+import TeacherResultsReview from './pages/teacher/TeacherResultsReview';
+import TeacherPromotionRequest from './pages/teacher/TeacherPromotionRequest';
+
+// Student Pages
+import StudentDashboard from './pages/student/StudentDashboard';
+import StudentHistory from './pages/student/StudentHistory';
+
+// 404
+import NotFoundPage from './pages/NotFoundPage';
+
+function PortalLayout() {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors">
+      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <div className="flex-1 flex overflow-hidden">
+        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function RootRedirect() {
+  const { user, isAuthenticated, activePortal, loading } = useAuth();
+
+  if (loading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+
+  if (activePortal === 'teacher') return <Navigate to="/teacher" replace />;
+  if (activePortal === 'student') return <Navigate to="/student" replace />;
+  if (activePortal === 'result_publication') return <Navigate to="/publication" replace />;
+
+  return <Navigate to="/admin" replace />;
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Public Auth Routes */}
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/setup-owner" element={<OwnerSetupPage />} />
+
+            {/* Root Intelligent Redirection */}
+            <Route path="/" element={<RootRedirect />} />
+
+            {/* Authenticated Portals Layout */}
+            <Route element={<PortalLayout />}>
+              {/* Admin Portal */}
+              <Route path="/admin">
+                <Route index element={<AdminDashboard />} />
+                <Route path="students" element={<StudentsManagement />} />
+                <Route path="teachers" element={<TeachersManagement />} />
+                <Route path="classes" element={<ClassesManagement />} />
+                <Route path="subjects" element={<SubjectsManagement />} />
+                <Route path="sessions" element={<SessionsManagement />} />
+                <Route path="examinations" element={<ExamsManagement />} />
+                <Route path="marks" element={<MarksOverview />} />
+                <Route path="results" element={<ResultsManagement />} />
+                <Route path="publication" element={<ResultPublicationPortal />} />
+                <Route path="promotions" element={<PromotionsManagement />} />
+                <Route path="users" element={<UsersManagement />} />
+                <Route path="settings" element={<SchoolSettings />} />
+                <Route path="audit-logs" element={<AuditLogsPage />} />
+              </Route>
+
+              {/* Teacher Portal */}
+              <Route path="/teacher">
+                <Route index element={<TeacherDashboard />} />
+                <Route path="marks-entry" element={<MarksEntrySheet />} />
+                <Route path="results" element={<TeacherResultsReview />} />
+                <Route path="promotions" element={<TeacherPromotionRequest />} />
+              </Route>
+
+              {/* Student Portal */}
+              <Route path="/student">
+                <Route index element={<StudentDashboard />} />
+                <Route path="marksheets" element={<StudentDashboard />} />
+                <Route path="history" element={<StudentHistory />} />
+              </Route>
+
+              {/* Dedicated Result Publication Portal */}
+              <Route path="/publication">
+                <Route index element={<ResultPublicationPortal />} />
+                <Route path="*" element={<ResultPublicationPortal />} />
+              </Route>
+            </Route>
+
+            {/* 404 Fallback */}
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </ThemeProvider>
+  );
+}

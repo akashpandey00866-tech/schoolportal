@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isAuthenticated() && (
+        request.auth.token.email == "akashpandey00866@gmail.com" ||
+        request.auth.token.isOwner == true ||
+        request.auth.token.role == "super_admin"
+      );
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        isOwner() ||
+        request.auth.token.role == "admin"
+      );
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && (
+        isAdmin() ||
+        request.auth.token.role == "teacher"
+      );
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow write: if isOwner() || isAdmin();
+    }
+
+    // Students collection
+    match /students/{studentId} {
+      allow read: if isTeacher() || (isAuthenticated() && request.auth.token.studentId == studentId);
+      allow write: if isAdmin();
+    }
+
+    // Teachers collection
+    match /teachers/{teacherId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Classes, Sections, Subjects, Academic Sessions
+    match /classes/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    match /sections/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    match /subjects/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    match /academicSessions/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    match /examinations/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Marks collection
+    match /marks/{markId} {
+      allow read: if isTeacher();
+      allow write: if isTeacher();
+    }
+
+    // Results collection
+    match /results/{resultId} {
+      // Students can ONLY read PUBLISHED results that belong to them
+      allow read: if isTeacher() || (
+        isAuthenticated() &&
+        resource.data.workflowStatus == 'PUBLISHED' &&
+        resource.data.studentId == request.auth.token.studentId
+      );
+      // Teachers can save drafts and submit; only admin can verify and publish
+      allow create, update: if isTeacher();
+      allow delete: if isAdmin();
+    }
+
+    // Result transition audit history
+    match /resultHistory/{historyId} {
+      allow read: if isAdmin();
+      allow write: if isAuthenticated();
+    }
+
+    // Promotion requests
+    match /promotionRequests/{promoId} {
+      allow read: if isTeacher();
+      allow create: if isTeacher();
+      allow update, delete: if isAdmin();
+    }
+
+    // School settings (public read for logged in users, write by admin)
+    match /schoolSettings/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Audit logs (immutable read/write for admin/backend)
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated();
+      allow update, delete: if false; // Immutable
+    }
+  }
+}

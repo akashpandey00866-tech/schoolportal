@@ -1,0 +1,155 @@
+import React from 'react';
+import { NavLink } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import {
+  LayoutDashboard,
+  Users,
+  GraduationCap,
+  Building2,
+  BookOpen,
+  Calendar,
+  FileCheck2,
+  FileText,
+  Award,
+  ArrowUpRight,
+  UserCog,
+  Settings,
+  History,
+  ClipboardList,
+  CheckCircle2,
+  XCircle,
+  HelpCircle,
+  X
+} from 'lucide-react';
+
+export default function Sidebar({ isOpen, onClose }) {
+  const { activePortal, isSuperAdmin, switchPortal } = useAuth();
+
+  const adminNav = [
+    { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
+    { name: 'Students', path: '/admin/students', icon: GraduationCap },
+    { name: 'Teachers', path: '/admin/teachers', icon: Users },
+    { name: 'Classes & Sections', path: '/admin/classes', icon: Building2 },
+    { name: 'Subjects', path: '/admin/subjects', icon: BookOpen },
+    { name: 'Academic Sessions', path: '/admin/sessions', icon: Calendar },
+    { name: 'Examinations', path: '/admin/examinations', icon: ClipboardList },
+    { name: 'Marks Management', path: '/admin/marks', icon: FileCheck2 },
+    { name: 'Results Workflow', path: '/admin/results', icon: FileText },
+    { name: 'Result Publication', path: '/admin/publication', icon: Award },
+    { name: 'Promotion System', path: '/admin/promotions', icon: ArrowUpRight },
+    { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
+    { name: 'School Settings', path: '/admin/settings', icon: Settings },
+    { name: 'Audit Logs', path: '/admin/audit-logs', icon: History }
+  ];
+
+  const teacherNav = [
+    { name: 'Teacher Dashboard', path: '/teacher', icon: LayoutDashboard },
+    { name: 'Marks Entry Sheet', path: '/teacher/marks-entry', icon: ClipboardList },
+    { name: 'Results & Submissions', path: '/teacher/results', icon: FileCheck2 },
+    { name: 'Promotion Requests', path: '/teacher/promotions', icon: ArrowUpRight }
+  ];
+
+  const studentNav = [
+    { name: 'Student Dashboard', path: '/student', icon: LayoutDashboard },
+    { name: 'My Marksheets', path: '/student/marksheets', icon: Award },
+    { name: 'Academic History', path: '/student/history', icon: History }
+  ];
+
+  const publicationNav = [
+    { name: 'Publication Hub', path: '/publication', icon: Award },
+    { name: 'Submitted Queue', path: '/publication/submitted', icon: ClipboardList },
+    { name: 'Verified Results', path: '/publication/verified', icon: CheckCircle2 },
+    { name: 'Publication Log', path: '/publication/history', icon: History }
+  ];
+
+  let currentNav = adminNav;
+  if (activePortal === 'teacher') currentNav = teacherNav;
+  else if (activePortal === 'student') currentNav = studentNav;
+  else if (activePortal === 'result_publication') currentNav = publicationNav;
+
+  return (
+    <>
+      {/* Mobile overlay backdrop */}
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm lg:hidden"
+          onClick={onClose}
+        />
+      )}
+
+      <aside
+        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-transform duration-200 ease-in-out lg:translate-x-0 lg:static lg:h-[calc(100vh-4rem)] flex flex-col ${
+          isOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-slate-800 lg:hidden">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Navigation Menu
+          </span>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Portal Scope Indicator */}
+        <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800">
+          <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            Active Workspace
+          </p>
+          <div className="flex items-center justify-between mt-1">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              {activePortal === 'admin' && 'ADMINISTRATION'}
+              {activePortal === 'teacher' && 'TEACHER DESK'}
+              {activePortal === 'student' && 'STUDENT PORTAL'}
+              {activePortal === 'result_publication' && 'RESULT PUBLICATION'}
+            </span>
+            {isSuperAdmin && activePortal !== 'admin' && (
+              <button
+                onClick={() => switchPortal('admin')}
+                className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
+              >
+                Back to Admin
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation list */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          {currentNav.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                end={item.path === '/admin' || item.path === '/teacher' || item.path === '/student' || item.path === '/publication'}
+                onClick={() => onClose && onClose()}
+                className={({ isActive }) =>
+                  `flex items-center px-3 py-2 rounded-lg text-xs font-medium transition-all ${
+                    isActive
+                      ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 font-semibold shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4 mr-3 shrink-0" />
+                <span className="truncate">{item.name}</span>
+              </NavLink>
+            );
+          })}
+        </nav>
+
+        {/* Footer info badge */}
+        <div className="p-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+          <span>CBSE Academic Core</span>
+          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono text-[10px]">
+            v2.4
+          </span>
+        </div>
+      </aside>
+    </>
+  );
+}
