@@ -57,7 +57,7 @@ async function setupOwner(req, res) {
       isOwner: true,
       isActive: true,
       passwordHash,
-      portalAccess: ['admin', 'teacher', 'student', 'result_publication'],
+      portalAccess: ['admin', 'teacher', 'student', 'result_publication', 'accounts'],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -216,7 +216,7 @@ async function login(req, res) {
 
     // Super Admin gets access to all 4 portals
     const portalAccess = isOwner
-      ? ['admin', 'teacher', 'student', 'result_publication']
+      ? ['admin', 'teacher', 'student', 'result_publication', 'accounts']
       : (userData.portalAccess || [role]);
 
     const token = generateToken({

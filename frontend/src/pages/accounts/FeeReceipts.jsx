@@ -1,0 +1,175 @@
+import React, { useEffect, useState } from 'react';
+import { Search, Download, Printer, Eye } from 'lucide-react';
+import api from '../../services/api';
+import { downloadReceiptPDF, printReceiptPDF } from '../../services/receiptPdfService';
+
+const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+
+export default function FeeReceipts() {
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [schoolSettings, setSchoolSettings] = useState({});
+  const [selected, setSelected] = useState(null);
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = new URLSearchParams();
+      if (fromDate) params.set('fromDate', fromDate);
+      if (toDate) params.set('toDate', toDate);
+      if (search) params.set('search', search);
+      const [pyRes, settRes] = await Promise.all([
+        api.get(`/accounts/fee-payments?${params}`),
+        api.get('/settings')
+      ]);
+      setPayments(pyRes.data.data || []);
+      setSchoolSettings(settRes.data.data || {});
+    } catch (e) { setError(e.response?.data?.message || e.message); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const handleSearch = (e) => { e.preventDefault(); load(); };
+
+  const METHOD_LABELS = { cash: 'Cash', upi: 'UPI', bank_transfer: 'Bank Transfer', cheque: 'Cheque', other: 'Other' };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">Fee Receipts</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Search, view and download fee payment receipts</p>
+      </div>
+
+      {error && <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs">{error}</div>}
+
+      {/* Filters */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <form onSubmit={handleSearch} className="flex flex-wrap gap-3 items-end">
+          <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+            placeholder="Search receipt no, student name, enrollment..."
+            className="w-64 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
+          <div className="flex items-center gap-2">
+            <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
+              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
+            <span className="text-xs text-slate-400">to</span>
+            <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
+              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
+          </div>
+          <button type="submit" className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium">
+            <Search className="w-3.5 h-3.5" /> Search
+          </button>
+        </form>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        {loading ? <div className="p-8 text-center text-sm text-slate-400">Loading...</div> :
+          payments.length === 0 ? <div className="p-8 text-center text-sm text-slate-400">No receipts found.</div> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                  {['Receipt No', 'Student', 'Date', 'Amount', 'Method', 'Balance', 'Status', 'Actions'].map(h => (
+                    <th key={h} className="px-4 py-3 text-left font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map(p => (
+                  <tr key={p.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                    <td className="px-4 py-3 font-mono text-indigo-700 dark:text-indigo-400 font-semibold">{p.receiptNumber}</td>
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-slate-800 dark:text-slate-200">{p.studentName}</p>
+                      <p className="text-[10px] text-slate-400">{p.studentEnrollment}</p>
+                    </td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{p.paymentDate}</td>
+                    <td className="px-4 py-3 font-bold text-emerald-700 dark:text-emerald-400">{fmt(p.amount)}</td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{METHOD_LABELS[p.paymentMethod] || p.paymentMethod}</td>
+                    <td className="px-4 py-3">
+                      <span className={p.newPendingBalance > 0 ? 'text-amber-700 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400'}>
+                        {fmt(p.newPendingBalance)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${p.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-rose-100 text-rose-700'}`}>
+                        {p.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1.5">
+                        <button onClick={() => setSelected(p)} title="View Receipt"
+                          className="p-1 rounded text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40">
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button onClick={() => downloadReceiptPDF(p, schoolSettings)} title="Download PDF"
+                          className="p-1 rounded text-teal-600 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/40">
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button onClick={() => printReceiptPDF(p, schoolSettings)} title="Print Receipt"
+                          className="p-1 rounded text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
+                          <Printer className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Receipt Detail Modal */}
+      {selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="bg-teal-600 px-5 py-4">
+              <h2 className="text-sm font-bold text-white">Receipt — {selected.receiptNumber}</h2>
+              <p className="text-xs text-teal-100 mt-0.5">{selected.studentName}</p>
+            </div>
+            <div className="p-5 space-y-2">
+              {[
+                ['Transaction ID', selected.transactionId],
+                ['Payment Date', selected.paymentDate],
+                ['Enrollment No', selected.studentEnrollment],
+                ['Total Fee', fmt(selected.totalFee)],
+                ['Previous Paid', fmt(selected.previousPaidAmount)],
+                ['Amount Paid', fmt(selected.amount)],
+                ['Remaining Balance', fmt(selected.newPendingBalance)],
+                ['Payment Method', METHOD_LABELS[selected.paymentMethod] || selected.paymentMethod],
+                ['Ref Number', selected.transactionRef || '—'],
+                ['Collected By', selected.collectedByName || '—'],
+                ['Remarks', selected.remarks || '—'],
+              ].map(([l, v]) => (
+                <div key={l} className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                  <span className="text-xs text-slate-500">{l}</span>
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200 max-w-40 text-right">{v}</span>
+                </div>
+              ))}
+            </div>
+            <div className="px-5 pb-5 flex gap-2">
+              <button onClick={() => downloadReceiptPDF(selected, schoolSettings)}
+                className="flex-1 py-2 text-xs font-medium bg-teal-600 hover:bg-teal-700 text-white rounded-lg flex items-center justify-center gap-1.5">
+                <Download className="w-3.5 h-3.5" /> PDF
+              </button>
+              <button onClick={() => printReceiptPDF(selected, schoolSettings)}
+                className="flex-1 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center justify-center gap-1.5">
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button onClick={() => setSelected(null)}
+                className="flex-1 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

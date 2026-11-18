@@ -77,7 +77,7 @@ async function authenticate(req, res, next) {
           role: 'super_admin',
           isOwner: true,
           isActive: true,
-          portalAccess: ['admin', 'teacher', 'student', 'result_publication'],
+          portalAccess: ['admin', 'teacher', 'student', 'result_publication', 'accounts'],
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
@@ -104,7 +104,7 @@ async function authenticate(req, res, next) {
       if (isOwnerEmail && (userData.role !== 'super_admin' || !userData.isOwner)) {
         userData.role = 'super_admin';
         userData.isOwner = true;
-        userData.portalAccess = ['admin', 'teacher', 'student', 'result_publication'];
+        userData.portalAccess = ['admin', 'teacher', 'student', 'result_publication', 'accounts'];
         await userDocRef.update({
           role: 'super_admin',
           isOwner: true,

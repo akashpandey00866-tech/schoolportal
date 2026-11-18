@@ -116,5 +116,12 @@ module.exports = {
     PROMOTION_REQUESTS: 'promotionRequests',
     SCHOOL_SETTINGS: 'schoolSettings',
     AUDIT_LOGS: 'auditLogs',
+    FEE_STRUCTURES: 'feeStructures',
+    STUDENT_FEES: 'studentFees',
+    FEE_PAYMENTS: 'feePayments',
+    EXPENSES: 'expenses',
+    STAFF_SALARIES: 'staffSalaries',
+    DISCOUNTS: 'discounts',
+    TRANSACTIONS: 'transactions',
   }
 };

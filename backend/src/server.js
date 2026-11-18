@@ -21,6 +21,17 @@ const settingsRoutes = require('./routes/settingsRoutes');
 const auditRoutes = require('./routes/auditRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 
+// Accounts Department Routes
+const accountsDashboardRoutes = require('./routes/accountsDashboardRoutes');
+const feeStructureRoutes = require('./routes/feeStructureRoutes');
+const studentFeeRoutes = require('./routes/studentFeeRoutes');
+const feePaymentRoutes = require('./routes/feePaymentRoutes');
+const expenseRoutes = require('./routes/expenseRoutes');
+const salaryRoutes = require('./routes/salaryRoutes');
+const discountRoutes = require('./routes/discountRoutes');
+const transactionRoutes = require('./routes/transactionRoutes');
+const accountsReportRoutes = require('./routes/accountsReportRoutes');
+
 const app = express();
 
 // Security middleware
@@ -76,6 +87,17 @@ app.use('/api/users', userRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+
+// Accounts Department API Routes
+app.use('/api/accounts/dashboard', accountsDashboardRoutes);
+app.use('/api/accounts/fee-structures', feeStructureRoutes);
+app.use('/api/accounts/student-fees', studentFeeRoutes);
+app.use('/api/accounts/fee-payments', feePaymentRoutes);
+app.use('/api/accounts/expenses', expenseRoutes);
+app.use('/api/accounts/salaries', salaryRoutes);
+app.use('/api/accounts/discounts', discountRoutes);
+app.use('/api/accounts/transactions', transactionRoutes);
+app.use('/api/accounts/reports', accountsReportRoutes);
 
 // 404 handler
 app.use((req, res) => {

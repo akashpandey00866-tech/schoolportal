@@ -33,9 +33,19 @@ const requireAdmin = requireRoles('super_admin', 'admin');
 const requireTeacherOrAdmin = requireRoles('super_admin', 'admin', 'teacher');
 const requireSuperAdmin = requireRoles('super_admin');
 
+// Accounts Department Roles
+const requireAccountsAccess = requireRoles('super_admin', 'admin', 'accounts_admin', 'accounts_staff', 'viewer');
+const requireAccountsStaff = requireRoles('super_admin', 'admin', 'accounts_admin', 'accounts_staff');
+const requireAccountsAdmin = requireRoles('super_admin', 'admin', 'accounts_admin');
+const requireSensitiveFinance = requireRoles('super_admin', 'admin', 'accounts_admin');
+
 module.exports = {
   requireRoles,
   requireAdmin,
   requireTeacherOrAdmin,
-  requireSuperAdmin
+  requireSuperAdmin,
+  requireAccountsAccess,
+  requireAccountsStaff,
+  requireAccountsAdmin,
+  requireSensitiveFinance
 };

@@ -367,6 +367,321 @@ async function runSeed() {
     });
   }
 
+  // 10. Accounts Department Seed Data
+  console.log('Seeding Accounts Department Data...');
+
+  // Fee Structures
+  const feeStructureRef = db.collection(COLLECTIONS.FEE_STRUCTURES).doc('fs_class10_2025_2026');
+  await feeStructureRef.set({
+    name: 'Class 10 Annual Fee 2025-26',
+    classId: 'class_10',
+    sessionId: activeSessionId,
+    academicYear: '2025-2026',
+    tuitionFee: 45000,
+    admissionFee: 5000,
+    examinationFee: 2000,
+    transportFee: 8000,
+    libraryFee: 1000,
+    miscellaneousFee: 1500,
+    grossTotal: 62500,
+    frequency: 'annual',
+    dueDate: '2025-06-30',
+    description: 'Annual fee structure for Class 10 students for academic year 2025-26',
+    isActive: true,
+    createdBy: 'system',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  const feeStructureRef2 = db.collection(COLLECTIONS.FEE_STRUCTURES).doc('fs_class9_2025_2026');
+  await feeStructureRef2.set({
+    name: 'Class 9 Annual Fee 2025-26',
+    classId: 'class_9',
+    sessionId: activeSessionId,
+    academicYear: '2025-2026',
+    tuitionFee: 42000,
+    admissionFee: 5000,
+    examinationFee: 2000,
+    transportFee: 8000,
+    libraryFee: 1000,
+    miscellaneousFee: 1000,
+    grossTotal: 59000,
+    frequency: 'annual',
+    dueDate: '2025-06-30',
+    description: 'Annual fee structure for Class 9 students',
+    isActive: true,
+    createdBy: 'system',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  // Discount Categories
+  await db.collection(COLLECTIONS.DISCOUNTS).doc('disc_001').set({
+    name: 'Sibling Discount',
+    type: 'percentage',
+    value: 10,
+    description: '10% discount for siblings of existing students',
+    isScholarship: false,
+    isActive: true,
+    createdBy: 'system',
+    createdAt: now,
+    updatedAt: now
+  });
+  await db.collection(COLLECTIONS.DISCOUNTS).doc('disc_002').set({
+    name: 'Merit Scholarship',
+    type: 'fixed',
+    value: 5000,
+    description: 'Annual scholarship for meritorious students (80%+ in previous class)',
+    isScholarship: true,
+    isActive: true,
+    createdBy: 'system',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  // Student Fee Records
+  const studentFeeRecords = [
+    { studentId: 'std_001', studentName: 'Aarav Verma', enrollment: 'ENR-2025-001', paidAmount: 62500, discountAmount: 0, scholarshipAmount: 5000, netPayable: 57500 },
+    { studentId: 'std_002', studentName: 'Diya Sen', enrollment: 'ENR-2025-002', paidAmount: 30000, discountAmount: 0, scholarshipAmount: 0, netPayable: 62500 },
+    { studentId: 'std_003', studentName: 'Rohan Mehra', enrollment: 'ENR-2025-003', paidAmount: 0, discountAmount: 6250, scholarshipAmount: 0, netPayable: 56250 },
+    { studentId: 'std_004', studentName: 'Sneha Patel', enrollment: 'ENR-2025-004', paidAmount: 62500, discountAmount: 0, scholarshipAmount: 0, netPayable: 62500 },
+    { studentId: 'std_005', studentName: 'Karan Kapoor', enrollment: 'ENR-2025-005', paidAmount: 0, discountAmount: 0, scholarshipAmount: 0, netPayable: 62500 }
+  ];
+
+  for (const sf of studentFeeRecords) {
+    let status = 'PENDING';
+    if (sf.paidAmount >= sf.netPayable && sf.netPayable > 0) status = 'PAID';
+    else if (sf.paidAmount > 0) status = 'PARTIAL';
+    else if (sf.paidAmount === 0 && '2025-06-30' < now.split('T')[0]) status = 'OVERDUE';
+
+    await db.collection(COLLECTIONS.STUDENT_FEES).doc(`sf_${sf.studentId}`).set({
+      studentId: sf.studentId,
+      feeStructureId: 'fs_class10_2025_2026',
+      sessionId: activeSessionId,
+      academicYear: '2025-2026',
+      studentName: sf.studentName,
+      studentEnrollment: sf.enrollment,
+      classId: 'class_10',
+      sectionId: 'sec_10_A',
+      tuitionFee: 45000,
+      admissionFee: 5000,
+      examinationFee: 2000,
+      transportFee: 8000,
+      libraryFee: 1000,
+      miscellaneousFee: 1500,
+      discountAmount: sf.discountAmount,
+      scholarshipAmount: sf.scholarshipAmount,
+      grossTotal: 62500,
+      netPayable: sf.netPayable,
+      paidAmount: sf.paidAmount,
+      pendingBalance: Math.max(0, sf.netPayable - sf.paidAmount),
+      status,
+      dueDate: '2025-06-30',
+      frequency: 'annual',
+      notes: '',
+      createdBy: 'system',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  // Fee Payments
+  const receiptDate = new Date();
+  receiptDate.setMonth(receiptDate.getMonth() - 1);
+  const lastMonthDate = receiptDate.toISOString().split('T')[0];
+
+  await db.collection(COLLECTIONS.FEE_PAYMENTS).doc('pay_001').set({
+    receiptNumber: 'REC-2026-1001',
+    transactionId: 'TXN-2026-10001',
+    studentFeeId: 'sf_std_001',
+    studentId: 'std_001',
+    studentName: 'Aarav Verma',
+    studentEnrollment: 'ENR-2025-001',
+    classId: 'class_10',
+    sectionId: 'sec_10_A',
+    sessionId: activeSessionId,
+    amount: 57500,
+    paymentMethod: 'upi',
+    paymentDate: lastMonthDate,
+    transactionRef: 'UPI/2026/5543210',
+    remarks: 'Full fee payment with merit scholarship applied',
+    previousPaidAmount: 0,
+    newPaidAmount: 57500,
+    totalFee: 57500,
+    newPendingBalance: 0,
+    status: 'COMPLETED',
+    collectedBy: 'system',
+    collectedByName: 'System Admin',
+    createdAt: now,
+    idempotencyKey: ''
+  });
+
+  await db.collection(COLLECTIONS.FEE_PAYMENTS).doc('pay_002').set({
+    receiptNumber: 'REC-2026-1002',
+    transactionId: 'TXN-2026-10002',
+    studentFeeId: 'sf_std_002',
+    studentId: 'std_002',
+    studentName: 'Diya Sen',
+    studentEnrollment: 'ENR-2025-002',
+    classId: 'class_10',
+    sectionId: 'sec_10_A',
+    sessionId: activeSessionId,
+    amount: 30000,
+    paymentMethod: 'bank_transfer',
+    paymentDate: lastMonthDate,
+    transactionRef: 'NEFT/2026/9988776',
+    remarks: 'First installment payment',
+    previousPaidAmount: 0,
+    newPaidAmount: 30000,
+    totalFee: 62500,
+    newPendingBalance: 32500,
+    status: 'COMPLETED',
+    collectedBy: 'system',
+    collectedByName: 'System Admin',
+    createdAt: now,
+    idempotencyKey: ''
+  });
+
+  await db.collection(COLLECTIONS.FEE_PAYMENTS).doc('pay_003').set({
+    receiptNumber: 'REC-2026-1003',
+    transactionId: 'TXN-2026-10003',
+    studentFeeId: 'sf_std_004',
+    studentId: 'std_004',
+    studentName: 'Sneha Patel',
+    studentEnrollment: 'ENR-2025-004',
+    classId: 'class_10',
+    sectionId: 'sec_10_A',
+    sessionId: activeSessionId,
+    amount: 62500,
+    paymentMethod: 'cash',
+    paymentDate: now.split('T')[0],
+    transactionRef: '',
+    remarks: 'Full cash payment',
+    previousPaidAmount: 0,
+    newPaidAmount: 62500,
+    totalFee: 62500,
+    newPendingBalance: 0,
+    status: 'COMPLETED',
+    collectedBy: 'system',
+    collectedByName: 'System Admin',
+    createdAt: now,
+    idempotencyKey: ''
+  });
+
+  // Transactions
+  await db.collection(COLLECTIONS.TRANSACTIONS).doc('txn_001').set({
+    transactionId: 'TXN-2026-10001',
+    receiptNumber: 'REC-2026-1001',
+    type: 'FEE_PAYMENT',
+    studentId: 'std_001',
+    studentFeeId: 'sf_std_001',
+    amount: 57500,
+    paymentMethod: 'upi',
+    paymentDate: lastMonthDate,
+    transactionRef: 'UPI/2026/5543210',
+    remarks: 'Full fee with scholarship',
+    status: 'COMPLETED',
+    processedBy: 'system',
+    createdAt: now
+  });
+  await db.collection(COLLECTIONS.TRANSACTIONS).doc('txn_002').set({
+    transactionId: 'TXN-2026-10002',
+    receiptNumber: 'REC-2026-1002',
+    type: 'FEE_PAYMENT',
+    studentId: 'std_002',
+    studentFeeId: 'sf_std_002',
+    amount: 30000,
+    paymentMethod: 'bank_transfer',
+    paymentDate: lastMonthDate,
+    transactionRef: 'NEFT/2026/9988776',
+    remarks: 'First installment',
+    status: 'COMPLETED',
+    processedBy: 'system',
+    createdAt: now
+  });
+  await db.collection(COLLECTIONS.TRANSACTIONS).doc('txn_003').set({
+    transactionId: 'TXN-2026-10003',
+    receiptNumber: 'REC-2026-1003',
+    type: 'FEE_PAYMENT',
+    studentId: 'std_004',
+    studentFeeId: 'sf_std_004',
+    amount: 62500,
+    paymentMethod: 'cash',
+    paymentDate: now.split('T')[0],
+    transactionRef: '',
+    remarks: 'Full cash payment',
+    status: 'COMPLETED',
+    processedBy: 'system',
+    createdAt: now
+  });
+
+  // Expenses
+  const lastWeekDate = new Date();
+  lastWeekDate.setDate(lastWeekDate.getDate() - 7);
+  const lwd = lastWeekDate.toISOString().split('T')[0];
+
+  const expenseRecords = [
+    { id: 'exp_001', cat: 'electricity_bill', amount: 18500, paidTo: 'UPPCL', invoice: 'UPPCL/OCT/2026/789', payDate: lwd, method: 'bank_transfer', desc: 'Electricity bill for October 2026' },
+    { id: 'exp_002', cat: 'staff_salary', amount: 450000, paidTo: 'Teaching Staff', invoice: 'SAL/OCT/2026', payDate: lastMonthDate, method: 'bank_transfer', desc: 'Monthly salary for October 2026' },
+    { id: 'exp_003', cat: 'stationery', amount: 8200, paidTo: 'City Stationery Mart', invoice: 'CSM/2026/4421', payDate: lwd, method: 'cash', desc: 'Stationery supplies for classrooms' },
+    { id: 'exp_004', cat: 'maintenance', amount: 25000, paidTo: 'BuildCare Services', invoice: 'BC/NOV/2026/112', payDate: now.split('T')[0], method: 'cheque', desc: 'Annual maintenance contract - November' },
+    { id: 'exp_005', cat: 'internet', amount: 3500, paidTo: 'Airtel Business', invoice: 'AIRTEL/NOV/2026', payDate: now.split('T')[0], method: 'upi', desc: 'Monthly internet and leased line charges' }
+  ];
+
+  for (const e of expenseRecords) {
+    await db.collection(COLLECTIONS.EXPENSES).doc(e.id).set({
+      expenseNumber: `EXP-2026-${e.id.split('_')[1]}`,
+      category: e.cat,
+      amount: e.amount,
+      expenseDate: e.payDate,
+      paymentMethod: e.method,
+      paidTo: e.paidTo,
+      invoiceNumber: e.invoice,
+      description: e.desc,
+      financialYear: '2026-2027',
+      sessionId: activeSessionId,
+      status: 'ACTIVE',
+      isDeleted: false,
+      createdBy: 'system',
+      createdByName: 'System Admin',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  // Staff Salary Records (sample)
+  const salaryRecords = [
+    { teacherId: 'tch_001', name: 'Ramesh Kumar Gupta', designation: 'Senior Teacher', basic: 55000, allow: 10000, deduct: 6600, month: 10, year: 2026 },
+    { teacherId: 'tch_002', name: 'Priya Sharma', designation: 'Teacher', basic: 45000, allow: 8000, deduct: 5400, month: 10, year: 2026 }
+  ];
+
+  for (const sal of salaryRecords) {
+    const netSalary = sal.basic + sal.allow - sal.deduct;
+    await db.collection(COLLECTIONS.STAFF_SALARIES).doc(`sal_${sal.teacherId}_10_2026`).set({
+      slipNumber: `SAL-2026-${sal.teacherId.replace('tch_', '')}`,
+      teacherId: sal.teacherId,
+      employeeName: sal.name,
+      designation: sal.designation,
+      department: 'Academic',
+      month: sal.month,
+      year: sal.year,
+      financialYear: '2026-2027',
+      basicSalary: sal.basic,
+      allowances: sal.allow,
+      deductions: sal.deduct,
+      netSalary,
+      paymentMethod: 'bank_transfer',
+      paymentDate: lastMonthDate,
+      bankAccountNumber: '****5678',
+      remarks: 'Monthly salary - October 2026',
+      status: 'PAID',
+      processedBy: 'system',
+      processedByName: 'System Admin',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
   // 10. Sample Promotion Request
   console.log('Seeding Sample Promotion Request...');
   await db.collection(COLLECTIONS.PROMOTION_REQUESTS).doc('promo_req_001').set({
