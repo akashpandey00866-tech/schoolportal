@@ -1,24 +1,25 @@
 const { db, COLLECTIONS, FieldValue } = require('../config/firebase');
 
-async function logAudit(req, { action, resource, details = {} }) {
+// Unified audit logging function used across controllers.
+// Accepts an object with the following shape:
+//   { action: string, userId: string, resource?: string, details?: object }
+// It creates an audit entry recording who performed the action and optional resource.
+async function auditLog({ action, userId, resource = null, details = {} }) {
   try {
-    const user = req?.user || { uid: 'system', email: 'system@portal', role: 'system', name: 'System' };
-    const ipAddress = req?.headers['x-forwarded-for'] || req?.socket?.remoteAddress || '127.0.0.1';
-
     const auditEntry = {
       action,
       resource,
       details,
-      ipAddress: String(ipAddress),
       performedBy: {
-        uid: user.uid || 'anonymous',
-        email: user.email || 'unknown',
-        role: user.role || 'unknown',
-        name: user.name || 'Unknown'
+        uid: userId || 'system',
+        // In a real system we could lookup email/name, but we keep it minimal.
+        email: 'unknown',
+        role: 'unknown',
+        name: 'Unknown',
       },
-      createdAt: new Date().toISOString()
+      ipAddress: '127.0.0.1', // backend services typically run locally.
+      createdAt: new Date().toISOString(),
     };
-
     await db.collection(COLLECTIONS.AUDIT_LOGS).add(auditEntry);
   } catch (error) {
     console.error('[AuditService Error]: Failed to write audit log:', error.message);
@@ -26,5 +27,5 @@ async function logAudit(req, { action, resource, details = {} }) {
 }
 
 module.exports = {
-  logAudit
+  auditLog,
 };

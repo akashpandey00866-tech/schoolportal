@@ -2,7 +2,7 @@ const { db, auth, COLLECTIONS, isUsingLiveFirebase } = require('../config/fireba
 const config = require('../config/env');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
-const { logAudit } = require('../services/auditService');
+const { auditLog } = require('../services/auditService');
 
 /**
  * Generate standard JWT for local sessions or API access
@@ -85,10 +85,13 @@ async function setupOwner(req, res) {
       isOwner: true
     });
 
-    await logAudit(
-      { user: { uid, email: cleanEmail, role: 'super_admin', name: ownerData.name }, headers: req.headers, socket: req.socket },
-      { action: 'SUPER_ADMIN_SETUP', resource: 'auth', details: { email: cleanEmail } }
-    );
+    // Updated to use auditLog with correct signature
+await auditLog({
+  action: 'SUPER_ADMIN_SETUP',
+  userId: uid,
+  resource: 'auth',
+  details: { email: cleanEmail }
+});
 
     return res.status(200).json({
       success: true,
@@ -229,10 +232,12 @@ async function login(req, res) {
       studentId: userData.studentId || null
     });
 
-    await logAudit(
-      { user: { uid, email: userData.email, role, name: userData.name }, headers: req.headers, socket: req.socket },
-      { action: 'USER_LOGIN', resource: 'auth', details: { email: userData.email, role } }
-    );
+    await auditLog({
+  action: 'USER_LOGIN',
+  userId: uid,
+  resource: 'auth',
+  details: { email: userData.email, role }
+});
 
     return res.status(200).json({
       success: true,

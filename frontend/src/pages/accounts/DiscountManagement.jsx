@@ -80,7 +80,7 @@ export default function DiscountManagement() {
 
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{error}</div>
-      )}
+       )}
 
       {showForm && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border p-5">
@@ -112,7 +112,7 @@ export default function DiscountManagement() {
               <label className="block text-xs font-medium mb-1">Description</label>
               <textarea
                 value={form.description}
-                onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800 text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
@@ -134,7 +134,7 @@ export default function DiscountManagement() {
             </div>
           </form>
         </div>
-      )}
+       )}
 
       {/* Table */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border overflow-hidden">
@@ -147,30 +147,35 @@ export default function DiscountManagement() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/50 border-b">
-                  {['Name', 'Amount (₹)', 'Description', 'Actions'].map(h => (
-                    <th key={h} className="px-4 py-3 text-left font-semibold text-slate-500 uppercase tracking-wider text-[10px]">{h}</th>
-                  )}
+                  {['Name', 'Amount (₹)', 'Description', 'Actions'].map((h) => (
+                    <th
+                      key={h}
+                      className="px-4 py-3 text-left font-semibold text-slate-500 uppercase tracking-wider text-[10px]"
+                    >
+                      {h}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {discounts.map(d => (
-                  <tr key={d.id} className="border-b">
-                    <td className="px-4 py-3 font-medium">{d.name}</td>
-                    <td className="px-4 py-3">{Number(d.amount).toLocaleString('en-IN')}</td>
-                    <td className="px-4 py-3">{d.description}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <button onClick={() => handleEdit(d)} className="p-1 rounded text-indigo-600 hover:bg-indigo-50">
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => setDeleteTarget(d)} className="p-1 rounded text-rose-600 hover:bg-rose-50">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
+  {discounts.map((discount) => (
+    <tr key={discount.id} className="border-b">
+      <td className="px-4 py-3 font-medium">{discount.name}</td>
+      <td className="px-4 py-3">{Number(discount.amount).toLocaleString('en-IN')}</td>
+      <td className="px-4 py-3">{discount.description}</td>
+      <td className="px-4 py-3">
+        <div className="flex items-center gap-2">
+          <button onClick={() => handleEdit(discount)} className="p-1 rounded text-indigo-600 hover:bg-indigo-50">
+            <Edit2 className="w-3.5 h-3.5" />
+          </button>
+          <button onClick={() => setDeleteTarget(discount)} className="p-1 rounded text-rose-600 hover:bg-rose-50">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  ))}
+</tbody>
             </table>
           </div>
         )}
@@ -185,7 +190,7 @@ export default function DiscountManagement() {
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}
         />
-      )}
+       )}
     </div>
   );
 }

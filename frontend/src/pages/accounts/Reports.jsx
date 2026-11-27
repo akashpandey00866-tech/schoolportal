@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Download } from 'lucide-react';
 import api from '../../services/api';
-import LoadingSpinner from '../../components/LoadingSpinner';
+import LoadingSpinner from '../../components/LoadingSpinner.jsx';
 
 // Simple helper to format currency
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -9,8 +9,19 @@ const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 export default function Reports() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [reportMeta, setReportMeta] = useState(null);
   const [error, setError] = useState('');
-  const [filters, setFilters] = useState({ from: '', to: '' });
+  const [filters, setFilters] = useState({ from: '', to: '', type: 'fee_collection_summary' });
+  const reportTypes = [
+    { value: 'fee_collection_summary', label: 'Fee Collection Summary' },
+    { value: 'outstanding_fees', label: 'Outstanding Fees' },
+    { value: 'expense_summary', label: 'Expense Summary' },
+    { value: 'salary_summary', label: 'Salary Summary' },
+    { value: 'income_vs_expense', label: 'Income vs Expense' },
+    { value: 'student_fee_status', label: 'Student Fee Status' },
+    { value: 'daily_collection', label: 'Daily Collection' },
+    { value: 'discount_scholarship', label: 'Discount & Scholarship' },
+  ];
   const [exporting, setExporting] = useState(false);
 
   const load = async () => {
@@ -18,7 +29,41 @@ export default function Reports() {
     setError('');
     try {
       const res = await api.get('/accounts/reports', { params: filters });
-      setReports(res.data.data || []);
+      const data = res.data.data || {};
+      let rows = [];
+      switch (filters.type) {
+        case 'fee_collection_summary':
+          rows = data.payments || [];
+          break;
+        case 'outstanding_fees':
+          rows = data.fees || [];
+          break;
+        case 'expense_summary':
+          rows = data.expenses || [];
+          break;
+        case 'salary_summary':
+          rows = data.salaries || [];
+          break;
+        case 'income_vs_expense':
+          rows = [{
+            date: '',
+            description: 'Income vs Expense',
+            income: data.totalIncome,
+            expense: data.totalExpense,
+            balance: data.netBalance,
+          }];
+          break;
+        case 'daily_collection':
+          rows = data.payments || [];
+          break;
+        case 'discount_scholarship':
+          rows = data.records || [];
+          break;
+        default:
+          rows = [];
+      }
+      setReports(rows);
+      setReportMeta(data);
     } catch (e) {
       setError(e.response?.data?.message || e.message);
     } finally {
@@ -26,7 +71,10 @@ export default function Reports() {
     }
   };
 
-  useEffect(() => load(), []);
+  useEffect(() => {
+  load();
+}, []);
+
 
   const handleExport = async (type) => {
     // type: 'pdf' or 'excel'
