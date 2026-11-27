@@ -3,9 +3,12 @@ const config = require('../config/env');
 const bcrypt = require('bcryptjs');
 const { calculateSubjectResult, calculateStudentResult, assignClassRanks } = require('../services/calculationService');
 
+const { resetStore } = require('../config/localDb');
+
 async function runSeed() {
-  console.log('--- STARTING DATABASE SEEDING ---');
+  resetStore();
   const now = new Date().toISOString();
+
 
   // 1. School Settings
   console.log('Seeding School Settings...');
@@ -144,7 +147,7 @@ async function runSeed() {
     isOwner: true,
     isActive: true,
     passwordHash: commonPasswordHash,
-    portalAccess: ['admin', 'teacher', 'student', 'result_publication'],
+    portalAccess: ['admin', 'teacher', 'student', 'result_publication', 'accounts'],
     createdAt: now,
     updatedAt: now
   });

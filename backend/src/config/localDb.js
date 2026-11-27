@@ -24,6 +24,20 @@ function loadStore() {
   } catch (err) {
     console.error('Error loading local DB store:', err);
     store = {};
+    // Overwrite corrupted file with empty store to prevent repeat errors
+    saveStore();
+  }
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      const content = fs.readFileSync(DB_FILE, 'utf-8');
+      store = JSON.parse(content);
+    } else {
+      store = {};
+      saveStore();
+    }
+  } catch (err) {
+    console.error('Error loading local DB store:', err);
+    store = {};
   }
 }
 

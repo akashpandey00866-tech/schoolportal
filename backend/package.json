@@ -8,7 +8,7 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed": "node src/scripts/seed.js",
-    "test": "node --test tests/calculation.test.js tests/api.test.js"
+    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js"
   },
   "keywords": ["school-management", "express", "firebase", "result-management"],
   "author": "School Portal Team",
