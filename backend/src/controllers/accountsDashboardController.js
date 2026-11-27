@@ -1,42 +1,57 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { isMongoConnected } = require('../config/database');
+const StudentFee = require('../models/StudentFee');
+const FeePayment = require('../models/FeePayment');
+const Expense = require('../models/Expense');
+const StaffSalary = require('../models/StaffSalary');
+const FinancialTransaction = require('../models/FinancialTransaction');
 
 async function getAccountsDashboardStats(req, res) {
   try {
     const today = new Date().toISOString().split('T')[0];
     const now = new Date();
     const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth(); // 0-indexed
+    const currentMonth = now.getMonth();
 
-    // Financial year: April to March
-    const fyStart = currentMonth >= 3
-      ? `${currentYear}-04-01`
-      : `${currentYear - 1}-04-01`;
-    const fyEnd = currentMonth >= 3
-      ? `${currentYear + 1}-03-31`
-      : `${currentYear}-03-31`;
-
-    // Monthly boundaries
+    const fyStart = currentMonth >= 3 ? `${currentYear}-04-01` : `${currentYear - 1}-04-01`;
+    const fyEnd = currentMonth >= 3 ? `${currentYear + 1}-03-31` : `${currentYear}-03-31`;
     const monthStart = new Date(currentYear, currentMonth, 1).toISOString().split('T')[0];
     const monthEnd = new Date(currentYear, currentMonth + 1, 0).toISOString().split('T')[0];
 
-    const [
-      studentFeesSnap,
-      feePaymentsSnap,
-      expensesSnap,
-      transactionsSnap
-    ] = await Promise.all([
-      db.collection(COLLECTIONS.STUDENT_FEES).get(),
-      db.collection(COLLECTIONS.FEE_PAYMENTS).get(),
-      db.collection(COLLECTIONS.EXPENSES).get(),
-      db.collection(COLLECTIONS.TRANSACTIONS).get()
-    ]);
+    let studentFees = [];
+    let feePayments = [];
+    let expenses = [];
+    let salaries = [];
+    let transactions = [];
 
-    const studentFees = studentFeesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const feePayments = feePaymentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const expenses = expensesSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => !e.isDeleted);
-    const transactions = transactionsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (isMongoConnected()) {
+      const [sfDocs, fpDocs, expDocs, salDocs, txnDocs] = await Promise.all([
+        StudentFee.find({}),
+        FeePayment.find({}),
+        Expense.find({ isDeleted: false }),
+        StaffSalary.find({ status: { $ne: 'CANCELLED' } }),
+        FinancialTransaction.find({}).sort({ createdAt: -1 }).limit(20),
+      ]);
+      studentFees = sfDocs.map((d) => d.toJSON());
+      feePayments = fpDocs.map((d) => d.toJSON());
+      expenses = expDocs.map((d) => d.toJSON());
+      salaries = salDocs.map((d) => d.toJSON());
+      transactions = txnDocs.map((d) => d.toJSON());
+    } else {
+      const [sfSnap, fpSnap, expSnap, salSnap, txnSnap] = await Promise.all([
+        db.collection(COLLECTIONS.STUDENT_FEES).get(),
+        db.collection(COLLECTIONS.FEE_PAYMENTS).get(),
+        db.collection(COLLECTIONS.EXPENSES).get(),
+        db.collection(COLLECTIONS.STAFF_SALARIES).get(),
+        db.collection(COLLECTIONS.TRANSACTIONS).get(),
+      ]);
+      studentFees = sfSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      feePayments = fpSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((e) => !e.isDeleted);
+      salaries = salSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.status !== 'CANCELLED');
+      transactions = txnSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    }
 
-    // Fee totals
     let totalNetPayable = 0;
     let totalPaidAmount = 0;
     let totalPendingStudents = 0;
@@ -50,33 +65,36 @@ async function getAccountsDashboardStats(req, res) {
     }
 
     const totalPendingFees = Math.max(0, totalNetPayable - totalPaidAmount);
+    const activePayments = feePayments.filter((p) => p.status === 'COMPLETED');
 
-    // Today's collection
-    const todayPayments = feePayments.filter(p => p.paymentDate === today && p.status !== 'CANCELLED');
-    const todayCollection = todayPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const todayCollection = activePayments
+      .filter((p) => p.paymentDate === today)
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-    // Monthly collection
-    const monthlyPayments = feePayments.filter(p =>
-      p.paymentDate >= monthStart && p.paymentDate <= monthEnd && p.status !== 'CANCELLED'
-    );
-    const monthlyCollection = monthlyPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const monthlyCollection = activePayments
+      .filter((p) => p.paymentDate >= monthStart && p.paymentDate <= monthEnd)
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-    // Financial Year collection
-    const fyPayments = feePayments.filter(p =>
-      p.paymentDate >= fyStart && p.paymentDate <= fyEnd && p.status !== 'CANCELLED'
-    );
-    const fyCollection = fyPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const fyCollection = activePayments
+      .filter((p) => p.paymentDate >= fyStart && p.paymentDate <= fyEnd)
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-    // Total expenses
-    const activeExpenses = expenses.filter(e => e.status !== 'CANCELLED');
+    const activeExpenses = expenses.filter((e) => e.status !== 'CANCELLED');
     const totalExpenses = activeExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-
-    // Monthly expenses
     const monthlyExpenses = activeExpenses
-      .filter(e => e.expenseDate >= monthStart && e.expenseDate <= monthEnd)
+      .filter((e) => e.expenseDate >= monthStart && e.expenseDate <= monthEnd)
       .reduce((sum, e) => sum + Number(e.amount || 0), 0);
 
-    // Monthly income vs expense chart data (last 6 months)
+    const includeSalaryTotals = req.user.role !== 'accounts_staff';
+    const totalSalariesPaid = includeSalaryTotals
+      ? salaries.reduce((sum, s) => sum + Number(s.netSalary || 0), 0)
+      : null;
+    const monthlySalariesPaid = includeSalaryTotals
+      ? salaries
+          .filter((s) => s.paymentDate >= monthStart && s.paymentDate <= monthEnd)
+          .reduce((sum, s) => sum + Number(s.netSalary || 0), 0)
+      : null;
+
     const monthlyChart = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(currentYear, currentMonth - i, 1);
@@ -84,23 +102,21 @@ async function getAccountsDashboardStats(req, res) {
       const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().split('T')[0];
       const label = d.toLocaleString('default', { month: 'short', year: '2-digit' });
 
-      const mIncome = feePayments
-        .filter(p => p.paymentDate >= mStart && p.paymentDate <= mEnd && p.status !== 'CANCELLED')
+      const mIncome = activePayments
+        .filter((p) => p.paymentDate >= mStart && p.paymentDate <= mEnd)
         .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
       const mExpense = activeExpenses
-        .filter(e => e.expenseDate >= mStart && e.expenseDate <= mEnd)
+        .filter((e) => e.expenseDate >= mStart && e.expenseDate <= mEnd)
         .reduce((sum, e) => sum + Number(e.amount || 0), 0);
 
       monthlyChart.push({ month: label, income: mIncome, expense: mExpense });
     }
 
-    // Recent payments (last 10)
     const recentPayments = [...feePayments]
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
       .slice(0, 10);
 
-    // Recent transactions (last 10)
     const recentTransactions = [...transactions]
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
       .slice(0, 10);
@@ -112,16 +128,19 @@ async function getAccountsDashboardStats(req, res) {
         totalPendingFees,
         totalOutstanding: totalNetPayable,
         totalExpenses,
+        totalSalariesPaid,
+        monthlySalariesPaid,
         todayCollection,
         monthlyCollection,
         monthlyExpenses,
         financialYearCollection: fyCollection,
+        netBalance: fyCollection - totalExpenses - (totalSalariesPaid || 0),
         totalStudentsWithPendingFees: totalPendingStudents,
         recentPayments,
         recentTransactions,
         monthlyChart,
-        financialYear: `${fyStart.slice(0, 4)}-${fyEnd.slice(0, 4)}`
-      }
+        financialYear: `${fyStart.slice(0, 4)}-${fyEnd.slice(0, 4)}`,
+      },
     });
   } catch (error) {
     console.error('[AccountsDashboard] Error:', error);

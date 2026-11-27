@@ -5,8 +5,6 @@ const { requireAccountsAccess } = require('../middleware/roleMiddleware');
 const { generateReport, generateReportExport } = require('../controllers/accountsReportController');
 
 router.get('/export/:format', authenticate, requireAccountsAccess, generateReportExport);
-
 router.get('/', authenticate, requireAccountsAccess, generateReport);
+
 module.exports = router;
-
-
