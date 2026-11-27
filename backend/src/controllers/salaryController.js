@@ -1,9 +1,14 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const Teacher = require('../models/Teacher');
+const StaffSalary = require('../models/StaffSalary');
+const FinancialTransaction = require('../models/FinancialTransaction');
 const {
   calculateSalaryNet,
-  generateSalarySlipNumber
+  generateSalarySlipNumber,
+  generateTransactionId,
 } = require('../services/accountsCalculationService');
-const { auditLog } = require('../services/auditService');
+const { recordAudit } = require('../services/auditService');
 
 const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
 
@@ -11,18 +16,35 @@ async function createSalaryRecord(req, res) {
   try {
     const user = req.user;
     const {
-      teacherId, employeeName, designation, department,
-      month, year, financialYear,
-      basicSalary, allowances = 0, deductions = 0,
-      paymentMethod, paymentDate, bankAccountNumber = '',
-      remarks = ''
+      teacherId,
+      employeeName,
+      designation,
+      department,
+      month,
+      year,
+      financialYear,
+      basicSalary,
+      allowances = 0,
+      deductions = 0,
+      paymentMethod,
+      paymentDate,
+      bankAccountNumber = '',
+      remarks = '',
     } = req.body;
 
-    if (!teacherId || !employeeName || !month || !year || !financialYear ||
-        basicSalary === undefined || !paymentMethod || !paymentDate) {
+    if (
+      !teacherId ||
+      !employeeName ||
+      !month ||
+      !year ||
+      !financialYear ||
+      basicSalary === undefined ||
+      !paymentMethod ||
+      !paymentDate
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'teacherId, employeeName, month, year, financialYear, basicSalary, paymentMethod, paymentDate are required.'
+        message: 'teacherId, employeeName, month, year, financialYear, basicSalary, paymentMethod, and paymentDate are required.',
       });
     }
 
@@ -30,8 +52,102 @@ async function createSalaryRecord(req, res) {
       return res.status(400).json({ success: false, message: 'Invalid paymentMethod.' });
     }
 
-    // Check duplicate salary for same teacher/month/year
-    const dupSnap = await db.collection(COLLECTIONS.STAFF_SALARIES)
+    const net = calculateSalaryNet({
+      basicSalary: Number(basicSalary),
+      allowances: Number(allowances),
+      deductions: Number(deductions),
+    });
+    const slipNumber = generateSalarySlipNumber();
+    const transactionId = generateTransactionId();
+
+    if (isMongoConnected()) {
+      const created = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const teacher = await Teacher.findById(teacherId, null, opts);
+        if (!teacher) {
+          const err = new Error('Referenced teacher record not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+
+        const dup = await StaffSalary.findOne({ teacherId, month: Number(month), year: Number(year) }, null, opts);
+        if (dup) {
+          const err = new Error(`Salary for ${employeeName} for ${month}/${year} already exists.`);
+          err.statusCode = 409;
+          throw err;
+        }
+
+        const [doc] = await StaffSalary.create(
+          [
+            {
+              slipNumber,
+              teacherId: teacher._id,
+              employeeName: teacher.fullName || employeeName,
+              designation: designation || teacher.designation || '',
+              department: department || teacher.department || '',
+              month: Number(month),
+              year: Number(year),
+              financialYear,
+              basicSalary: net.basicSalary,
+              allowances: net.allowances,
+              deductions: net.deductions,
+              netSalary: net.netSalary,
+              paymentMethod,
+              paymentDate,
+              bankAccountNumber,
+              remarks,
+              transactionId,
+              status: 'PAID',
+              processedBy: user._id || null,
+              processedByName: user.name || user.email,
+            },
+          ],
+          opts
+        );
+
+        await FinancialTransaction.create(
+          [
+            {
+              transactionId,
+              type: 'SALARY_PAYMENT',
+              direction: 'DEBIT',
+              referenceModel: 'StaffSalary',
+              referenceId: doc._id,
+              receiptNumber: slipNumber,
+              teacherId: teacher._id,
+              amount: net.netSalary,
+              paymentMethod,
+              paymentDate,
+              financialYear,
+              remarks: `Salary ${month}/${year} - ${teacher.fullName || employeeName}`,
+              status: 'COMPLETED',
+              processedBy: user._id || null,
+            },
+          ],
+          opts
+        );
+
+        await recordAudit(
+          req,
+          {
+            action: 'SALARY_PROCESSED',
+            module: 'salaries',
+            entityType: 'staffSalary',
+            entityId: doc._id.toString(),
+            recordReference: slipNumber,
+            newValues: { slipNumber, teacherId, employeeName, month: Number(month), year: Number(year), netSalary: net.netSalary },
+          },
+          { session, strict: true }
+        );
+
+        return doc.toJSON();
+      });
+
+      return res.status(201).json({ success: true, message: 'Salary record created.', data: created });
+    }
+
+    const dupSnap = await db
+      .collection(COLLECTIONS.STAFF_SALARIES)
       .where('teacherId', '==', teacherId)
       .where('month', '==', Number(month))
       .where('year', '==', Number(year))
@@ -39,17 +155,10 @@ async function createSalaryRecord(req, res) {
     if (!dupSnap.empty) {
       return res.status(409).json({
         success: false,
-        message: `Salary for ${employeeName} for ${month}/${year} already exists.`
+        message: `Salary for ${employeeName} for ${month}/${year} already exists.`,
       });
     }
 
-    const net = calculateSalaryNet({
-      basicSalary: Number(basicSalary),
-      allowances: Number(allowances),
-      deductions: Number(deductions)
-    });
-
-    const slipNumber = generateSalarySlipNumber();
     const data = {
       slipNumber,
       teacherId,
@@ -67,30 +176,60 @@ async function createSalaryRecord(req, res) {
       paymentDate,
       bankAccountNumber,
       remarks,
+      transactionId,
       status: 'PAID',
       processedBy: user.uid,
       processedByName: user.name || user.email,
       createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     };
 
     const docRef = await db.collection(COLLECTIONS.STAFF_SALARIES).add(data);
-    await auditLog({
+    await db.collection(COLLECTIONS.TRANSACTIONS).add({
+      transactionId,
+      receiptNumber: slipNumber,
+      type: 'SALARY_PAYMENT',
+      direction: 'DEBIT',
+      teacherId,
+      amount: net.netSalary,
+      paymentMethod,
+      paymentDate,
+      financialYear,
+      remarks: `Salary ${month}/${year} - ${employeeName}`,
+      status: 'COMPLETED',
+      processedBy: user.uid,
+      createdAt: new Date().toISOString(),
+    });
+    await recordAudit(req, {
       action: 'SALARY_PROCESSED',
-      userId: user.uid,
-      details: { slipNumber, teacherId, employeeName, netSalary: net.netSalary }
+      module: 'salaries',
+      entityType: 'staffSalary',
+      entityId: docRef.id,
+      recordReference: slipNumber,
+      newValues: { slipNumber, teacherId, employeeName, netSalary: net.netSalary },
     });
 
     return res.status(201).json({ success: true, message: 'Salary record created.', data: { id: docRef.id, ...data } });
   } catch (error) {
     console.error('[Salary] Create error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
 async function getAllSalaryRecords(req, res) {
   try {
     const { teacherId, month, year, financialYear, status } = req.query;
+    if (isMongoConnected()) {
+      const filter = {};
+      if (teacherId) filter.teacherId = teacherId;
+      if (month) filter.month = Number(month);
+      if (year) filter.year = Number(year);
+      if (financialYear) filter.financialYear = financialYear;
+      if (status) filter.status = status;
+      const docs = await StaffSalary.find(filter).sort({ year: -1, month: -1 });
+      return res.json({ success: true, data: docs.map((d) => d.toJSON()) });
+    }
+
     let q = db.collection(COLLECTIONS.STAFF_SALARIES);
     if (teacherId) q = q.where('teacherId', '==', teacherId);
     if (month) q = q.where('month', '==', Number(month));
@@ -99,7 +238,7 @@ async function getAllSalaryRecords(req, res) {
     if (status) q = q.where('status', '==', status);
 
     const snap = await q.get();
-    const records = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     records.sort((a, b) => {
       if (a.year !== b.year) return b.year - a.year;
       return b.month - a.month;
@@ -112,6 +251,11 @@ async function getAllSalaryRecords(req, res) {
 
 async function getSalaryById(req, res) {
   try {
+    if (isMongoConnected()) {
+      const doc = await StaffSalary.findById(req.params.id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Salary record not found.' });
+      return res.json({ success: true, data: doc.toJSON() });
+    }
     const snap = await db.collection(COLLECTIONS.STAFF_SALARIES).doc(req.params.id).get();
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Salary record not found.' });
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
@@ -122,15 +266,37 @@ async function getSalaryById(req, res) {
 
 async function getTeachersForSalary(req, res) {
   try {
+    if (isMongoConnected()) {
+      const docs = await Teacher.find({ status: 'active' }).sort({ fullName: 1 });
+      const teachers = docs.map((d) => ({
+        id: d._id.toString(),
+        name: d.fullName,
+        fullName: d.fullName,
+        designation: d.designation || '',
+        department: d.department || '',
+        employeeCode: d.employeeCode || '',
+        employeeId: d.employeeCode || '',
+        basicSalary: d.basicSalary || 0,
+      }));
+      return res.json({ success: true, data: teachers });
+    }
+
     const snap = await db.collection(COLLECTIONS.TEACHERS).where('status', '==', 'active').get();
-    const teachers = snap.docs.map(d => ({
-      id: d.id,
-      name: d.data().name,
-      designation: d.data().designation || '',
-      department: d.data().department || '',
-      employeeId: d.data().employeeId || '',
-      basicSalary: d.data().basicSalary || 0
-    }));
+    const teachers = snap.docs.map((d) => {
+      const td = d.data();
+      const fullName = td.fullName || td.name || '';
+      const employeeCode = td.employeeCode || td.employeeId || '';
+      return {
+        id: d.id,
+        name: fullName,
+        fullName,
+        designation: td.designation || '',
+        department: td.department || '',
+        employeeCode,
+        employeeId: employeeCode,
+        basicSalary: td.basicSalary || 0,
+      };
+    });
     return res.json({ success: true, data: teachers });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -141,5 +307,5 @@ module.exports = {
   createSalaryRecord,
   getAllSalaryRecords,
   getSalaryById,
-  getTeachersForSalary
+  getTeachersForSalary,
 };
