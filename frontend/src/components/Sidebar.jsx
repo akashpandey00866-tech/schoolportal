@@ -39,7 +39,17 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Promotion System', path: '/admin/promotions', icon: ArrowUpRight },
     { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
     { name: 'School Settings', path: '/admin/settings', icon: Settings },
-    { name: 'Audit Logs', path: '/admin/audit-logs', icon: History }
+    { name: 'Audit Logs', path: '/admin/audit-logs', icon: History },
+    // Accounts Department
+    { name: 'Accounts Dashboard', path: '/admin/accounts', icon: LayoutDashboard },
+    { name: 'Fee Structures', path: '/admin/accounts/fee-structures', icon: FileCheck2 },
+    { name: 'Student Fees', path: '/admin/accounts/student-fees', icon: FileText },
+    { name: 'Fee Collection', path: '/admin/accounts/fee-collection', icon: ClipboardList },
+    { name: 'Receipts', path: '/admin/accounts/receipts', icon: Award },
+    { name: 'Expenses', path: '/admin/accounts/expenses', icon: Settings },
+    { name: 'Salaries', path: '/admin/accounts/salaries', icon: Users },
+    { name: 'Discounts', path: '/admin/accounts/discounts', icon: ArrowUpRight },
+    { name: 'Reports', path: '/admin/accounts/reports', icon: FileCheck2 }
   ];
 
   const teacherNav = [
