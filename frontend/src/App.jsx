@@ -26,6 +26,16 @@ import PromotionsManagement from './pages/admin/PromotionsManagement';
 import UsersManagement from './pages/admin/UsersManagement';
 import SchoolSettings from './pages/admin/SchoolSettings';
 import AuditLogsPage from './pages/admin/AuditLogsPage';
+// Accounts Pages
+import AccountsDashboard from './pages/accounts/AccountsDashboard.jsx';
+import ExpenseManagement from './pages/accounts/ExpenseManagement.jsx';
+import FeeCollection from './pages/accounts/FeeCollection.jsx';
+import FeeReceipts from './pages/accounts/FeeReceipts.jsx';
+import FeeStructures from './pages/accounts/FeeStructures.jsx';
+import SalaryManagement from './pages/accounts/SalaryManagement.jsx';
+import StudentFees from './pages/accounts/StudentFees.jsx';
+import DiscountManagement from './pages/accounts/DiscountManagement.jsx';
+import Reports from './pages/accounts/Reports.jsx';
 
 // Teacher Pages
 import TeacherDashboard from './pages/teacher/TeacherDashboard';
@@ -113,6 +123,16 @@ export default function App() {
                 <Route path="users" element={<UsersManagement />} />
                 <Route path="settings" element={<SchoolSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
+                {/* Accounts routes */}
+                <Route path="accounts" element={<AccountsDashboard />} />
+                <Route path="accounts/fee-structures" element={<FeeStructures />} />
+                <Route path="accounts/student-fees" element={<StudentFees />} />
+                <Route path="accounts/fee-collection" element={<FeeCollection />} />
+                <Route path="accounts/receipts" element={<FeeReceipts />} />
+                <Route path="accounts/expenses" element={<ExpenseManagement />} />
+                <Route path="accounts/salaries" element={<SalaryManagement />} />
+                <Route path="accounts/discounts" element={<DiscountManagement />} />
+                <Route path="accounts/reports" element={<Reports />} />
               </Route>
 
               {/* Teacher Portal */}
