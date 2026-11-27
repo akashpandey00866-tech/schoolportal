@@ -1,14 +1,23 @@
-const { db, COLLECTIONS } = require('../config/firebase');
-const { logAudit } = require('../services/auditService');
+const { db, auth, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
+const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const { User } = require('../models/User');
+const Teacher = require('../models/Teacher');
+const ClassModel = require('../models/Class');
+const Section = require('../models/Section');
+const Subject = require('../models/Subject');
 const bcrypt = require('bcryptjs');
+const { recordAudit } = require('../services/auditService');
 
 async function getTeachers(req, res) {
   try {
+    if (isMongoConnected()) {
+      const docs = await Teacher.find({}).sort({ fullName: 1 });
+      return res.json({ success: true, count: docs.length, data: docs.map((d) => d.toJSON()) });
+    }
     const snap = await db.collection(COLLECTIONS.TEACHERS).get();
-    let teachers = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-
-    teachers.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
-
+    const teachers = snap.docs
+      .map((doc) => ({ id: doc.id, ...doc.data() }))
+      .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
     return res.json({ success: true, count: teachers.length, data: teachers });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -18,10 +27,16 @@ async function getTeachers(req, res) {
 async function getTeacherById(req, res) {
   try {
     const { id } = req.params;
-    const snap = await db.collection(COLLECTIONS.TEACHERS).doc(id).get();
-    if (!snap.exists) {
-      return res.status(404).json({ success: false, message: 'Teacher not found.' });
+    if (req.user.role === 'teacher' && !req.user.isOwner && String(req.user.teacherId) !== String(id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: Teachers can only view their own profile.' });
     }
+    if (isMongoConnected()) {
+      const doc = await Teacher.findById(id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+      return res.json({ success: true, data: doc.toJSON() });
+    }
+    const snap = await db.collection(COLLECTIONS.TEACHERS).doc(id).get();
+    if (!snap.exists) return res.status(404).json({ success: false, message: 'Teacher not found.' });
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -30,43 +45,55 @@ async function getTeacherById(req, res) {
 
 async function getMyAssignments(req, res) {
   try {
-    // If Super Admin, allow viewing all classes or teacher assignments
     if (req.user.isOwner || req.user.role === 'super_admin') {
-      const classSnap = await db.collection(COLLECTIONS.CLASSES).get();
-      const secSnap = await db.collection(COLLECTIONS.SECTIONS).get();
-      const subSnap = await db.collection(COLLECTIONS.SUBJECTS).get();
-
-      const classes = classSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const sections = secSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const subjects = subSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
+      if (isMongoConnected()) {
+        const [classes, sections, subjects] = await Promise.all([
+          ClassModel.find({ isActive: true }),
+          Section.find({ isActive: true }),
+          Subject.find({ isActive: true }),
+        ]);
+        return res.json({
+          success: true,
+          isSuperAdminPreview: true,
+          assignedClasses: classes.map((d) => d.toJSON()),
+          assignedSections: sections.map((d) => d.toJSON()),
+          assignedSubjects: subjects.map((d) => d.toJSON()),
+        });
+      }
+      const [classSnap, secSnap, subSnap] = await Promise.all([
+        db.collection(COLLECTIONS.CLASSES).get(),
+        db.collection(COLLECTIONS.SECTIONS).get(),
+        db.collection(COLLECTIONS.SUBJECTS).get(),
+      ]);
       return res.json({
         success: true,
         isSuperAdminPreview: true,
-        assignedClasses: classes,
-        assignedSections: sections,
-        assignedSubjects: subjects
+        assignedClasses: classSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        assignedSections: secSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        assignedSubjects: subSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       });
     }
 
     if (!req.user.teacherId) {
-      return res.status(404).json({
-        success: false,
-        message: 'No teacher profile linked to your user account.'
-      });
+      return res.status(404).json({ success: false, message: 'No teacher profile linked to your user account.' });
     }
 
-    const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(req.user.teacherId).get();
-    if (!tSnap.exists) {
-      return res.status(404).json({ success: false, message: 'Teacher record not found.' });
+    let teacher = null;
+    if (isMongoConnected()) {
+      const t = await Teacher.findById(req.user.teacherId);
+      if (t) teacher = t.toJSON();
+    } else {
+      const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(req.user.teacherId).get();
+      if (tSnap.exists) teacher = { id: tSnap.id, ...tSnap.data() };
     }
 
-    const teacher = tSnap.data();
+    if (!teacher) return res.status(404).json({ success: false, message: 'Teacher record not found.' });
+
     return res.json({
       success: true,
       teacher,
       assignedClasses: teacher.assignedClasses || [],
-      assignedSubjects: teacher.assignedSubjects || []
+      assignedSubjects: teacher.assignedSubjects || [],
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -74,130 +101,242 @@ async function getMyAssignments(req, res) {
 }
 
 async function createTeacher(req, res) {
+  let createdFbUid = null;
   try {
     const {
       fullName,
       employeeCode,
+      employeeId,
       email,
       phone,
+      designation = '',
+      department = '',
+      basicSalary = 0,
       assignedSubjects = [],
       assignedClasses = [],
-      password
+      password,
     } = req.body;
 
     if (!fullName || !email) {
-      return res.status(400).json({
-        success: false,
-        message: 'Full Name and Email are required.'
-      });
+      return res.status(400).json({ success: false, message: 'Full Name and Email are required.' });
     }
 
     const cleanEmail = email.toLowerCase().trim();
+    const finalEmpCode = (employeeCode || employeeId || `TCH-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
 
-    // Check duplicate
-    const existingSnap = await db.collection(COLLECTIONS.TEACHERS).where('email', '==', cleanEmail).get();
-    if (!existingSnap.empty) {
-      return res.status(400).json({
-        success: false,
-        message: 'A teacher with this email already exists.'
+    if (isMongoConnected()) {
+      const created = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const existing = await Teacher.findOne({ email: cleanEmail }, null, opts);
+        if (existing) {
+          const err = new Error('A teacher with this email already exists.');
+          err.statusCode = 409;
+          throw err;
+        }
+
+        let userDoc = await User.findOne({ email: cleanEmail }, null, opts);
+        if (!userDoc) {
+          if (isUsingLiveFirebase()) {
+            const fbUser = await auth.createUser({
+              email: cleanEmail,
+              displayName: fullName.trim(),
+              ...(password ? { password } : {}),
+            });
+            createdFbUid = fbUser.uid;
+            await auth.setCustomUserClaims(createdFbUid, { role: 'teacher', isOwner: false });
+          }
+          const [createdU] = await User.create(
+            [
+              {
+                firebaseUid: createdFbUid || undefined,
+                email: cleanEmail,
+                fullName: fullName.trim(),
+                role: 'teacher',
+                isOwner: false,
+                isActive: true,
+                portalAccess: ['teacher'],
+                inviteStatus: isUsingLiveFirebase() && !password ? 'PENDING' : 'ACTIVE',
+              },
+            ],
+            opts
+          );
+          userDoc = createdU;
+        } else {
+          userDoc.role = 'teacher';
+          userDoc.portalAccess = ['teacher'];
+          await userDoc.save(opts);
+        }
+
+        const [teacherDoc] = await Teacher.create(
+          [
+            {
+              userId: userDoc._id,
+              employeeCode: finalEmpCode,
+              fullName: fullName.trim(),
+              email: cleanEmail,
+              phone: phone || '',
+              designation,
+              department,
+              basicSalary: Number(basicSalary || 0),
+              assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
+              assignedClasses: Array.isArray(assignedClasses) ? assignedClasses : [],
+              status: 'active',
+            },
+          ],
+          opts
+        );
+
+        userDoc.teacherId = teacherDoc._id;
+        await userDoc.save(opts);
+
+        await recordAudit(
+          req,
+          {
+            action: 'CREATE_TEACHER',
+            module: 'teachers',
+            entityType: 'teacher',
+            entityId: teacherDoc._id.toString(),
+            recordReference: `${teacherDoc.fullName} (${finalEmpCode})`,
+            newValues: teacherDoc.toJSON(),
+          },
+          { session, strict: true }
+        );
+
+        return teacherDoc.toJSON();
       });
+
+      return res.status(201).json({ success: true, message: 'Teacher added successfully.', data: created });
     }
 
-    // Create user account for Teacher Portal login
+    const existingSnap = await db.collection(COLLECTIONS.TEACHERS).where('email', '==', cleanEmail).get();
+    if (!existingSnap.empty) {
+      return res.status(409).json({ success: false, message: 'A teacher with this email already exists.' });
+    }
+
     let userId = null;
     const userSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', cleanEmail).get();
     if (userSnap.empty) {
-      const defaultPassword = password || 'password123';
       const salt = await bcrypt.genSalt(10);
-      const passwordHash = await bcrypt.hash(defaultPassword, salt);
+      const passwordHash = password ? await bcrypt.hash(password, salt) : undefined;
       const userRef = await db.collection(COLLECTIONS.USERS).add({
         email: cleanEmail,
         name: fullName.trim(),
+        fullName: fullName.trim(),
         role: 'teacher',
         isOwner: false,
         isActive: true,
-        passwordHash,
+        ...(passwordHash ? { passwordHash } : {}),
         portalAccess: ['teacher'],
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
       });
       userId = userRef.id;
     } else {
       userId = userSnap.docs[0].id;
       await db.collection(COLLECTIONS.USERS).doc(userId).update({
         role: 'teacher',
-        portalAccess: ['teacher']
+        portalAccess: ['teacher'],
       });
     }
 
     const teacherData = {
       userId,
-      employeeCode: employeeCode ? employeeCode.trim().toUpperCase() : `TCH-${Date.now().toString().slice(-4)}`,
+      employeeCode: finalEmpCode,
       fullName: fullName.trim(),
       email: cleanEmail,
       phone: phone || '',
+      designation,
+      department,
+      basicSalary: Number(basicSalary || 0),
       assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
       assignedClasses: Array.isArray(assignedClasses) ? assignedClasses : [],
       status: 'active',
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     };
 
     const docRef = await db.collection(COLLECTIONS.TEACHERS).add(teacherData);
-
-    // Link teacherId in user document
     if (userId) {
-      await db.collection(COLLECTIONS.USERS).doc(userId).update({
-        teacherId: docRef.id
-      });
+      await db.collection(COLLECTIONS.USERS).doc(userId).update({ teacherId: docRef.id });
     }
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'CREATE_TEACHER',
-      resource: 'teachers',
-      details: { teacherId: docRef.id, fullName, email: cleanEmail }
+      module: 'teachers',
+      entityType: 'teacher',
+      entityId: docRef.id,
+      recordReference: `${teacherData.fullName} (${finalEmpCode})`,
+      newValues: teacherData,
     });
 
-    return res.status(201).json({
-      success: true,
-      message: 'Teacher added successfully.',
-      data: { id: docRef.id, ...teacherData }
-    });
+    return res.status(201).json({ success: true, message: 'Teacher added successfully.', data: { id: docRef.id, ...teacherData } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    if (createdFbUid && isUsingLiveFirebase()) {
+      await auth.deleteUser(createdFbUid).catch(() => {});
+    }
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
 async function updateTeacher(req, res) {
   try {
     const { id } = req.params;
-    const teacherRef = db.collection(COLLECTIONS.TEACHERS).doc(id);
-    const snap = await teacherRef.get();
-    if (!snap.exists) {
-      return res.status(404).json({ success: false, message: 'Teacher not found.' });
+    const { fullName, employeeCode, phone, designation, department, basicSalary, assignedSubjects, assignedClasses, status } = req.body;
+
+    if (isMongoConnected()) {
+      const doc = await Teacher.findById(id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+      const prev = doc.toJSON();
+
+      if (fullName !== undefined) doc.fullName = fullName.trim();
+      if (employeeCode !== undefined) doc.employeeCode = employeeCode.trim().toUpperCase();
+      if (phone !== undefined) doc.phone = phone;
+      if (designation !== undefined) doc.designation = designation;
+      if (department !== undefined) doc.department = department;
+      if (basicSalary !== undefined) doc.basicSalary = Number(basicSalary);
+      if (assignedSubjects !== undefined) doc.assignedSubjects = assignedSubjects;
+      if (assignedClasses !== undefined) doc.assignedClasses = assignedClasses;
+      if (status !== undefined) doc.status = status;
+      await doc.save();
+
+      await recordAudit(req, {
+        action: 'UPDATE_TEACHER',
+        module: 'teachers',
+        entityType: 'teacher',
+        entityId: doc._id.toString(),
+        recordReference: `${doc.fullName} (${doc.employeeCode})`,
+        previousValues: prev,
+        newValues: doc.toJSON(),
+      });
+
+      return res.json({ success: true, message: 'Teacher profile updated successfully.', data: doc.toJSON() });
     }
 
-    const {
-      fullName,
-      employeeCode,
-      phone,
-      assignedSubjects,
-      assignedClasses,
-      status
-    } = req.body;
+    const teacherRef = db.collection(COLLECTIONS.TEACHERS).doc(id);
+    const snap = await teacherRef.get();
+    if (!snap.exists) return res.status(404).json({ success: false, message: 'Teacher not found.' });
 
+    const existing = snap.data();
     const updates = {};
     if (fullName !== undefined) updates.fullName = fullName.trim();
     if (employeeCode !== undefined) updates.employeeCode = employeeCode.trim().toUpperCase();
     if (phone !== undefined) updates.phone = phone;
+    if (designation !== undefined) updates.designation = designation;
+    if (department !== undefined) updates.department = department;
+    if (basicSalary !== undefined) updates.basicSalary = Number(basicSalary);
     if (assignedSubjects !== undefined) updates.assignedSubjects = assignedSubjects;
     if (assignedClasses !== undefined) updates.assignedClasses = assignedClasses;
     if (status !== undefined) updates.status = status;
 
     await teacherRef.update(updates);
+    const updatedSnap = await teacherRef.get();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'UPDATE_TEACHER',
-      resource: 'teachers',
-      details: { teacherId: id, updates }
+      module: 'teachers',
+      entityType: 'teacher',
+      entityId: id,
+      recordReference: existing.fullName || id,
+      previousValues: existing,
+      newValues: updatedSnap.data(),
     });
 
     return res.json({ success: true, message: 'Teacher profile updated successfully.' });
@@ -209,18 +348,42 @@ async function updateTeacher(req, res) {
 async function deleteTeacher(req, res) {
   try {
     const { id } = req.params;
-    const teacherRef = db.collection(COLLECTIONS.TEACHERS).doc(id);
-    const snap = await teacherRef.get();
-    if (!snap.exists) {
-      return res.status(404).json({ success: false, message: 'Teacher not found.' });
+    if (isMongoConnected()) {
+      const doc = await Teacher.findById(id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+      const prev = { status: doc.status };
+      doc.status = 'inactive';
+      await doc.save();
+      if (doc.userId) {
+        await User.updateOne({ _id: doc.userId }, { $set: { isActive: false, inviteStatus: 'SUSPENDED' } });
+      }
+      await recordAudit(req, {
+        action: 'DEACTIVATE_TEACHER',
+        module: 'teachers',
+        entityType: 'teacher',
+        entityId: id,
+        recordReference: `${doc.fullName} (${doc.employeeCode})`,
+        previousValues: prev,
+        newValues: { status: 'inactive' },
+      });
+      return res.json({ success: true, message: 'Teacher deactivated successfully.' });
     }
 
+    const teacherRef = db.collection(COLLECTIONS.TEACHERS).doc(id);
+    const snap = await teacherRef.get();
+    if (!snap.exists) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+
+    const existing = snap.data();
     await teacherRef.update({ status: 'inactive' });
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'DEACTIVATE_TEACHER',
-      resource: 'teachers',
-      details: { teacherId: id }
+      module: 'teachers',
+      entityType: 'teacher',
+      entityId: id,
+      recordReference: existing.fullName || id,
+      previousValues: { status: existing.status },
+      newValues: { status: 'inactive' },
     });
 
     return res.json({ success: true, message: 'Teacher deactivated successfully.' });
@@ -235,5 +398,5 @@ module.exports = {
   getMyAssignments,
   createTeacher,
   updateTeacher,
-  deleteTeacher
+  deleteTeacher,
 };

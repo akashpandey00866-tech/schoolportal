@@ -1,41 +1,81 @@
-const { db, COLLECTIONS } = require('../config/firebase');
-const { logAudit } = require('../services/auditService');
+const { db, auth, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
+const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const { User } = require('../models/User');
+const Student = require('../models/Student');
+const Teacher = require('../models/Teacher');
+const ClassModel = require('../models/Class');
+const Section = require('../models/Section');
+const AcademicSession = require('../models/AcademicSession');
 const bcrypt = require('bcryptjs');
+const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+
+async function getTeacherAllowedClassIds(user) {
+  if (!user.teacherId) return [];
+  if (isMongoConnected()) {
+    const t = await Teacher.findById(user.teacherId);
+    return (t?.assignedClasses || []).map((ac) => String(ac.classId));
+  }
+  const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+  if (!tSnap.exists) return [];
+  return (tSnap.data().assignedClasses || []).map((ac) => String(ac.classId));
+}
 
 async function getStudents(req, res) {
   try {
     const { classId, sectionId, sessionId, status, search } = req.query;
 
-    let query = db.collection(COLLECTIONS.STUDENTS);
+    // Role scoping: Teachers can ONLY view students in their assigned classes
+    let teacherAllowedClasses = null;
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      teacherAllowedClasses = await getTeacherAllowedClassIds(req.user);
+      if (classId && !teacherAllowedClasses.includes(String(classId))) {
+        await recordSecurityEvent(req, {
+          action: 'UNAUTHORIZED_CLASS_STUDENTS_VIEW',
+          status: 'DENIED',
+          module: 'students',
+          reason: 'Teacher attempted to query students of an unassigned class.',
+          details: { classId },
+        });
+        return res.status(403).json({ success: false, message: 'Forbidden: You are not assigned to this class.' });
+      }
+    }
 
-    if (classId) {
-      query = query.where('currentClassId', '==', classId);
-    }
-    if (sectionId) {
-      query = query.where('currentSectionId', '==', sectionId);
-    }
-    if (sessionId) {
-      query = query.where('currentSessionId', '==', sessionId);
-    }
-    if (status) {
-      query = query.where('status', '==', status);
+    let students = [];
+    if (isMongoConnected()) {
+      const filter = {};
+      if (classId) filter.classId = classId;
+      else if (teacherAllowedClasses) filter.classId = { $in: teacherAllowedClasses };
+      if (sectionId) filter.sectionId = sectionId;
+      if (sessionId) filter.sessionId = sessionId;
+      if (status) filter.status = status;
+
+      const docs = await Student.find(filter);
+      students = docs.map((d) => d.toJSON());
+    } else {
+      let query = db.collection(COLLECTIONS.STUDENTS);
+      if (classId) query = query.where('currentClassId', '==', classId);
+      if (sectionId) query = query.where('currentSectionId', '==', sectionId);
+      if (sessionId) query = query.where('currentSessionId', '==', sessionId);
+      if (status) query = query.where('status', '==', status);
+
+      const snap = await query.get();
+      students = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      if (teacherAllowedClasses) {
+        students = students.filter((s) => teacherAllowedClasses.includes(String(s.currentClassId || s.classId || '')));
+      }
     }
 
-    const snap = await query.get();
-    let students = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-
-    // Apply search filter if provided
     if (search) {
       const q = search.toLowerCase();
-      students = students.filter(s =>
-        (s.fullName && s.fullName.toLowerCase().includes(q)) ||
-        (s.enrollmentNumber && s.enrollmentNumber.toLowerCase().includes(q)) ||
-        (s.rollNumber && s.rollNumber.toLowerCase().includes(q)) ||
-        (s.email && s.email.toLowerCase().includes(q))
+      students = students.filter(
+        (s) =>
+          (s.fullName && s.fullName.toLowerCase().includes(q)) ||
+          (s.enrollmentNumber && s.enrollmentNumber.toLowerCase().includes(q)) ||
+          (s.rollNumber && s.rollNumber.toLowerCase().includes(q)) ||
+          (s.email && s.email.toLowerCase().includes(q))
       );
     }
 
-    // Sort by rollNumber or fullName
     students.sort((a, b) => {
       const rA = parseInt(a.rollNumber, 10);
       const rB = parseInt(b.rollNumber, 10);
@@ -52,30 +92,50 @@ async function getStudents(req, res) {
 async function getStudentById(req, res) {
   try {
     const { id } = req.params;
-    const snap = await db.collection(COLLECTIONS.STUDENTS).doc(id).get();
-    if (!snap.exists) {
+    let studentData = null;
+
+    if (isMongoConnected()) {
+      const doc = await Student.findById(id);
+      if (doc) studentData = doc.toJSON();
+    } else {
+      const snap = await db.collection(COLLECTIONS.STUDENTS).doc(id).get();
+      if (snap.exists) studentData = { id: snap.id, ...snap.data() };
+    }
+
+    if (!studentData) {
       return res.status(404).json({ success: false, message: 'Student not found.' });
     }
 
-    const studentData = snap.data();
-
-    // Security check: if requester is a student, they can ONLY view their own profile!
     if (req.user.role === 'student' && !req.user.isOwner) {
-      if (req.user.studentId !== id && req.user.email !== studentData.email) {
+      if (String(req.user.studentId) !== String(id) && req.user.email !== studentData.email) {
+        await recordSecurityEvent(req, {
+          action: 'UNAUTHORIZED_STUDENT_PROFILE_ACCESS',
+          status: 'DENIED',
+          module: 'students',
+          reason: 'Student attempted to view another student profile.',
+          details: { targetStudentId: id },
+        });
         return res.status(403).json({
           success: false,
-          message: 'Access denied. You can only access your own student record.'
+          message: 'Access denied. You can only access your own student record.',
         });
+      }
+    } else if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const allowed = await getTeacherAllowedClassIds(req.user);
+      const stuClassId = String(studentData.classId || studentData.currentClassId || '');
+      if (!allowed.includes(stuClassId)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Student belongs to an unassigned class.' });
       }
     }
 
-    return res.json({ success: true, data: { id: snap.id, ...studentData } });
+    return res.json({ success: true, data: studentData });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
 async function createStudent(req, res) {
+  let createdFbUid = null;
   try {
     const {
       fullName,
@@ -88,48 +148,171 @@ async function createStudent(req, res) {
       guardianPhone,
       address,
       currentClassId,
+      classId,
       currentSectionId,
+      sectionId,
       currentSessionId,
-      password
+      sessionId,
+      password,
     } = req.body;
 
-    if (!fullName || !enrollmentNumber || !currentClassId) {
+    const targetClassId = classId || currentClassId;
+    const targetSectionId = sectionId || currentSectionId || null;
+    const targetSessionId = sessionId || currentSessionId || null;
+
+    if (!fullName || !enrollmentNumber || !targetClassId) {
       return res.status(400).json({
         success: false,
-        message: 'Full Name, Enrollment Number, and Class are required.'
+        message: 'Full Name, Enrollment Number, and Class are required.',
       });
     }
 
-    // Check duplicate enrollmentNumber
-    const existingSnap = await db.collection(COLLECTIONS.STUDENTS)
-      .where('enrollmentNumber', '==', enrollmentNumber.trim())
-      .get();
+    const cleanEnrollment = enrollmentNumber.trim().toUpperCase();
+    const cleanEmail = email ? email.toLowerCase().trim() : `${cleanEnrollment.toLowerCase()}@school.internal`;
 
+    if (isMongoConnected()) {
+      const created = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const dupEnr = await Student.findOne({ enrollmentNumber: cleanEnrollment }, null, opts);
+        if (dupEnr) {
+          const err = new Error(`A student with Enrollment Number ${cleanEnrollment} already exists.`);
+          err.statusCode = 409;
+          throw err;
+        }
+
+        const classDoc = await ClassModel.findById(targetClassId, null, opts);
+        if (!classDoc) {
+          const err = new Error('Referenced Class not found.');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (targetSectionId) {
+          const secDoc = await Section.findById(targetSectionId, null, opts);
+          if (!secDoc || String(secDoc.classId) !== String(targetClassId)) {
+            const err = new Error('Referenced Section is invalid for the selected Class.');
+            err.statusCode = 400;
+            throw err;
+          }
+        }
+        if (targetSessionId) {
+          const sesDoc = await AcademicSession.findById(targetSessionId, null, opts);
+          if (!sesDoc) {
+            const err = new Error('Referenced Academic Session not found.');
+            err.statusCode = 400;
+            throw err;
+          }
+        }
+
+        let userDoc = await User.findOne({ email: cleanEmail }, null, opts);
+        if (!userDoc) {
+          if (isUsingLiveFirebase()) {
+            const fbUser = await auth.createUser({
+              email: cleanEmail,
+              displayName: fullName.trim(),
+              ...(password ? { password } : {}),
+            });
+            createdFbUid = fbUser.uid;
+            await auth.setCustomUserClaims(createdFbUid, { role: 'student', isOwner: false });
+          }
+          const [createdU] = await User.create(
+            [
+              {
+                firebaseUid: createdFbUid || undefined,
+                email: cleanEmail,
+                fullName: fullName.trim(),
+                role: 'student',
+                isOwner: false,
+                isActive: true,
+                portalAccess: ['student'],
+                inviteStatus: isUsingLiveFirebase() && !password ? 'PENDING' : 'ACTIVE',
+              },
+            ],
+            opts
+          );
+          userDoc = createdU;
+        }
+
+        const [studentDoc] = await Student.create(
+          [
+            {
+              userId: userDoc._id,
+              fullName: fullName.trim(),
+              enrollmentNumber: cleanEnrollment,
+              rollNumber: rollNumber ? String(rollNumber).trim() : '',
+              email: cleanEmail,
+              dob: dob || '',
+              gender: gender || 'Not Specified',
+              guardianName: guardianName || '',
+              guardianPhone: guardianPhone || '',
+              address: address || '',
+              classId: targetClassId,
+              sectionId: targetSectionId,
+              sessionId: targetSessionId,
+              status: 'active',
+              history: [
+                {
+                  sessionId: targetSessionId,
+                  classId: targetClassId,
+                  sectionId: targetSectionId,
+                  assignedAt: new Date().toISOString(),
+                  status: 'admitted',
+                },
+              ],
+            },
+          ],
+          opts
+        );
+
+        userDoc.studentId = studentDoc._id;
+        await userDoc.save(opts);
+
+        await recordAudit(
+          req,
+          {
+            action: 'CREATE_STUDENT',
+            module: 'students',
+            entityType: 'student',
+            entityId: studentDoc._id.toString(),
+            recordReference: `${studentDoc.fullName} (${cleanEnrollment})`,
+            newValues: studentDoc.toJSON(),
+          },
+          { session, strict: true }
+        );
+
+        return studentDoc.toJSON();
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: 'Student admitted successfully.',
+        data: created,
+      });
+    }
+
+    // Legacy local transition path
+    const existingSnap = await db.collection(COLLECTIONS.STUDENTS).where('enrollmentNumber', '==', cleanEnrollment).get();
     if (!existingSnap.empty) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
-        message: `A student with Enrollment Number ${enrollmentNumber} already exists.`
+        message: `A student with Enrollment Number ${cleanEnrollment} already exists.`,
       });
     }
 
     let userId = null;
-    const cleanEmail = email ? email.toLowerCase().trim() : `${enrollmentNumber.toLowerCase()}@school.internal`;
-
-    // Create a corresponding user account for student portal login
     const userSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', cleanEmail).get();
     if (userSnap.empty) {
-      const defaultPassword = password || 'password123';
       const salt = await bcrypt.genSalt(10);
-      const passwordHash = await bcrypt.hash(defaultPassword, salt);
+      const passwordHash = password ? await bcrypt.hash(password, salt) : undefined;
       const userRef = await db.collection(COLLECTIONS.USERS).add({
         email: cleanEmail,
         name: fullName.trim(),
+        fullName: fullName.trim(),
         role: 'student',
         isOwner: false,
         isActive: true,
-        passwordHash,
+        ...(passwordHash ? { passwordHash } : {}),
         portalAccess: ['student'],
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
       });
       userId = userRef.id;
     } else {
@@ -139,7 +322,7 @@ async function createStudent(req, res) {
     const studentData = {
       userId,
       fullName: fullName.trim(),
-      enrollmentNumber: enrollmentNumber.trim().toUpperCase(),
+      enrollmentNumber: cleanEnrollment,
       rollNumber: rollNumber ? String(rollNumber).trim() : '',
       email: cleanEmail,
       dob: dob || '',
@@ -147,56 +330,55 @@ async function createStudent(req, res) {
       guardianName: guardianName || '',
       guardianPhone: guardianPhone || '',
       address: address || '',
-      currentClassId,
-      currentSectionId: currentSectionId || null,
-      currentSessionId: currentSessionId || null,
+      currentClassId: targetClassId,
+      currentSectionId: targetSectionId,
+      currentSessionId: targetSessionId,
+      classId: targetClassId,
+      sectionId: targetSectionId,
+      sessionId: targetSessionId,
       status: 'active',
       history: [
         {
-          sessionId: currentSessionId,
-          classId: currentClassId,
-          sectionId: currentSectionId,
+          sessionId: targetSessionId,
+          classId: targetClassId,
+          sectionId: targetSectionId,
           assignedAt: new Date().toISOString(),
-          status: 'admitted'
-        }
+          status: 'admitted',
+        },
       ],
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     };
 
     const studentRef = await db.collection(COLLECTIONS.STUDENTS).add(studentData);
-
-    // Link studentId back to user
     if (userId) {
-      await db.collection(COLLECTIONS.USERS).doc(userId).update({
-        studentId: studentRef.id
-      });
+      await db.collection(COLLECTIONS.USERS).doc(userId).update({ studentId: studentRef.id });
     }
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'CREATE_STUDENT',
-      resource: 'students',
-      details: { studentId: studentRef.id, enrollmentNumber, fullName }
+      module: 'students',
+      entityType: 'student',
+      entityId: studentRef.id,
+      recordReference: `${studentData.fullName} (${cleanEnrollment})`,
+      newValues: studentData,
     });
 
     return res.status(201).json({
       success: true,
       message: 'Student admitted successfully.',
-      data: { id: studentRef.id, ...studentData }
+      data: { id: studentRef.id, ...studentData },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    if (createdFbUid && isUsingLiveFirebase()) {
+      await auth.deleteUser(createdFbUid).catch(() => {});
+    }
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
 async function updateStudent(req, res) {
   try {
     const { id } = req.params;
-    const studentRef = db.collection(COLLECTIONS.STUDENTS).doc(id);
-    const snap = await studentRef.get();
-    if (!snap.exists) {
-      return res.status(404).json({ success: false, message: 'Student not found.' });
-    }
-
     const {
       fullName,
       rollNumber,
@@ -206,11 +388,70 @@ async function updateStudent(req, res) {
       guardianPhone,
       address,
       currentClassId,
+      classId,
       currentSectionId,
+      sectionId,
       currentSessionId,
-      status
+      sessionId,
+      status,
     } = req.body;
 
+    const nextClassId = classId !== undefined ? classId : currentClassId;
+    const nextSectionId = sectionId !== undefined ? sectionId : currentSectionId;
+    const nextSessionId = sessionId !== undefined ? sessionId : currentSessionId;
+
+    if (isMongoConnected()) {
+      const updated = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const doc = await Student.findById(id, null, opts);
+        if (!doc) {
+          const err = new Error('Student not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+        const prev = doc.toJSON();
+
+        if (fullName !== undefined) doc.fullName = fullName.trim();
+        if (rollNumber !== undefined) doc.rollNumber = String(rollNumber).trim();
+        if (dob !== undefined) doc.dob = dob;
+        if (gender !== undefined) doc.gender = gender;
+        if (guardianName !== undefined) doc.guardianName = guardianName;
+        if (guardianPhone !== undefined) doc.guardianPhone = guardianPhone;
+        if (address !== undefined) doc.address = address;
+        if (nextClassId !== undefined) doc.classId = nextClassId;
+        if (nextSectionId !== undefined) doc.sectionId = nextSectionId;
+        if (nextSessionId !== undefined) doc.sessionId = nextSessionId;
+        if (status !== undefined) doc.status = status;
+
+        await doc.save(opts);
+
+        await recordAudit(
+          req,
+          {
+            action: 'UPDATE_STUDENT',
+            module: 'students',
+            entityType: 'student',
+            entityId: doc._id.toString(),
+            recordReference: `${doc.fullName} (${doc.enrollmentNumber})`,
+            previousValues: prev,
+            newValues: doc.toJSON(),
+          },
+          { session, strict: true }
+        );
+
+        return doc.toJSON();
+      });
+
+      return res.json({ success: true, message: 'Student profile updated successfully.', data: updated });
+    }
+
+    const studentRef = db.collection(COLLECTIONS.STUDENTS).doc(id);
+    const snap = await studentRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ success: false, message: 'Student not found.' });
+    }
+
+    const existing = snap.data();
     const updates = {};
     if (fullName !== undefined) updates.fullName = fullName.trim();
     if (rollNumber !== undefined) updates.rollNumber = String(rollNumber).trim();
@@ -219,41 +460,80 @@ async function updateStudent(req, res) {
     if (guardianName !== undefined) updates.guardianName = guardianName;
     if (guardianPhone !== undefined) updates.guardianPhone = guardianPhone;
     if (address !== undefined) updates.address = address;
-    if (currentClassId !== undefined) updates.currentClassId = currentClassId;
-    if (currentSectionId !== undefined) updates.currentSectionId = currentSectionId;
-    if (currentSessionId !== undefined) updates.currentSessionId = currentSessionId;
+    if (nextClassId !== undefined) {
+      updates.currentClassId = nextClassId;
+      updates.classId = nextClassId;
+    }
+    if (nextSectionId !== undefined) {
+      updates.currentSectionId = nextSectionId;
+      updates.sectionId = nextSectionId;
+    }
+    if (nextSessionId !== undefined) {
+      updates.currentSessionId = nextSessionId;
+      updates.sessionId = nextSessionId;
+    }
     if (status !== undefined) updates.status = status;
 
     await studentRef.update(updates);
+    const updatedSnap = await studentRef.get();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'UPDATE_STUDENT',
-      resource: 'students',
-      details: { studentId: id, updates }
+      module: 'students',
+      entityType: 'student',
+      entityId: id,
+      recordReference: `${existing.fullName} (${existing.enrollmentNumber})`,
+      previousValues: existing,
+      newValues: updatedSnap.data(),
     });
 
     return res.json({ success: true, message: 'Student profile updated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
 async function deleteStudent(req, res) {
   try {
     const { id } = req.params;
+    if (isMongoConnected()) {
+      const doc = await Student.findById(id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Student not found.' });
+      const prev = { status: doc.status };
+      doc.status = 'inactive';
+      await doc.save();
+      if (doc.userId) {
+        await User.updateOne({ _id: doc.userId }, { $set: { isActive: false, inviteStatus: 'SUSPENDED' } });
+      }
+      await recordAudit(req, {
+        action: 'DEACTIVATE_STUDENT',
+        module: 'students',
+        entityType: 'student',
+        entityId: id,
+        recordReference: `${doc.fullName} (${doc.enrollmentNumber})`,
+        previousValues: prev,
+        newValues: { status: 'inactive' },
+      });
+      return res.json({ success: true, message: 'Student deactivated successfully.' });
+    }
+
     const studentRef = db.collection(COLLECTIONS.STUDENTS).doc(id);
     const snap = await studentRef.get();
     if (!snap.exists) {
       return res.status(404).json({ success: false, message: 'Student not found.' });
     }
 
-    // Soft delete: mark status inactive
+    const existing = snap.data();
     await studentRef.update({ status: 'inactive' });
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'DEACTIVATE_STUDENT',
-      resource: 'students',
-      details: { studentId: id }
+      module: 'students',
+      entityType: 'student',
+      entityId: id,
+      recordReference: existing.fullName || id,
+      previousValues: { status: existing.status },
+      newValues: { status: 'inactive' },
     });
 
     return res.json({ success: true, message: 'Student deactivated successfully.' });
@@ -267,5 +547,5 @@ module.exports = {
   getStudentById,
   createStudent,
   updateStudent,
-  deleteStudent
+  deleteStudent,
 };

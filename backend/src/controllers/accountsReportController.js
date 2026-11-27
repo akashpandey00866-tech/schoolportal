@@ -229,10 +229,12 @@ async function generateReportExport(req, res) {
     });
 
     if (format === 'pdf') {
+      const vfsModule = require('pdfmake/build/vfs_fonts.js');
+      const vfs = vfsModule.pdfMake?.vfs || vfsModule;
       const fonts = {
         Roboto: {
-          normal: Buffer.from(require('pdfmake/build/vfs_fonts.js').pdfMake.vfs['Roboto-Regular.ttf'], 'base64'),
-          bold: Buffer.from(require('pdfmake/build/vfs_fonts.js').pdfMake.vfs['Roboto-Medium.ttf'], 'base64'),
+          normal: Buffer.from(vfs['Roboto-Regular.ttf'], 'base64'),
+          bold: Buffer.from(vfs['Roboto-Medium.ttf'], 'base64'),
         },
       };
       const printer = new PdfPrinter(fonts);

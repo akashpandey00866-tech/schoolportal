@@ -2,12 +2,12 @@ const express = require('express');
 const router = express.Router();
 const studentController = require('../controllers/studentController');
 const authenticate = require('../middleware/authMiddleware');
-const { requireAdmin, requireTeacherOrAdmin } = require('../middleware/roleMiddleware');
+const { requireAdmin, requireRoles } = require('../middleware/roleMiddleware');
 
 router.use(authenticate);
 
-// View students allowed for teachers and admins
-router.get('/', requireTeacherOrAdmin, studentController.getStudents);
+// View students: Admin, Teachers (scoped to assigned classes), Accounts (billing ref)
+router.get('/', requireRoles('super_admin', 'admin', 'teacher', 'accounts_admin', 'accounts_staff'), studentController.getStudents);
 router.get('/:id', studentController.getStudentById);
 
 // Admin only actions
