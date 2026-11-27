@@ -1,0 +1,106 @@
+const mongoose = require('mongoose');
+
+const ROLES = [
+  'super_admin',
+  'admin',
+  'teacher',
+  'student',
+  'accounts_admin',
+  'accounts_staff',
+];
+
+const userSchema = new mongoose.Schema(
+  {
+    firebaseUid: {
+      type: String,
+      trim: true,
+      index: { unique: true, sparse: true },
+    },
+    legacyId: {
+      type: String,
+      trim: true,
+      index: { unique: true, sparse: true },
+    },
+    email: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+      unique: true,
+    },
+    fullName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    role: {
+      type: String,
+      enum: ROLES,
+      required: true,
+      default: 'student',
+    },
+    isOwner: {
+      type: Boolean,
+      default: false,
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    portalAccess: {
+      type: [String],
+      default: [],
+    },
+    permissions: {
+      type: [String],
+      default: [],
+    },
+    studentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Student',
+      default: null,
+    },
+    teacherId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Teacher',
+      default: null,
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    inviteStatus: {
+      type: String,
+      enum: ['PENDING', 'ACTIVE', 'SUSPENDED'],
+      default: 'ACTIVE',
+    },
+    authProvider: {
+      type: String,
+      enum: ['password', 'google', 'invited'],
+      default: 'invited',
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      virtuals: true,
+      transform: (_doc, ret) => {
+        ret.id = ret._id.toString();
+        ret.uid = ret.firebaseUid || ret.legacyId || ret.id;
+        ret.name = ret.fullName;
+        return ret;
+      },
+    },
+  }
+);
+
+userSchema.index({ role: 1, isActive: 1 });
+
+module.exports = {
+  User: mongoose.model('User', userSchema),
+  ROLES,
+};

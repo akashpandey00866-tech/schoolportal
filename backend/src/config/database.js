@@ -1,0 +1,113 @@
+const mongoose = require('mongoose');
+const config = require('./env');
+
+let connectionState = {
+  connected: false,
+  mode: 'unconfigured', // 'mongodb' | 'disconnected' | 'unconfigured'
+  lastError: null,
+};
+
+async function connectMongoDB(uriOverride = null) {
+  const uri = uriOverride || config.mongodb.uri;
+  if (!uri) {
+    connectionState = {
+      connected: false,
+      mode: 'unconfigured',
+      lastError: 'MONGODB_URI is not configured in environment.',
+    };
+    return false;
+  }
+
+  try {
+    if (mongoose.connection.readyState === 1) {
+      connectionState = { connected: true, mode: 'mongodb', lastError: null };
+      return true;
+    }
+
+    await mongoose.connect(uri, {
+      dbName: config.mongodb.dbName,
+      serverSelectionTimeoutMS: 8000,
+    });
+
+    connectionState = {
+      connected: true,
+      mode: 'mongodb',
+      lastError: null,
+    };
+    console.log(`[MongoDB] Connected to database: ${config.mongodb.dbName}`);
+    return true;
+  } catch (err) {
+    connectionState = {
+      connected: false,
+      mode: 'disconnected',
+      lastError: err.message,
+    };
+    console.error('[MongoDB] Connection failed:', err.message);
+    return false;
+  }
+}
+
+async function disconnectMongoDB() {
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect();
+  }
+  connectionState.connected = false;
+  connectionState.mode = config.mongodb.uri ? 'disconnected' : 'unconfigured';
+}
+
+function isMongoConnected() {
+  return mongoose.connection.readyState === 1;
+}
+
+function getDatabaseStatus() {
+  return {
+    connected: isMongoConnected(),
+    readyState: mongoose.connection.readyState,
+    mode: isMongoConnected() ? 'mongodb' : connectionState.mode,
+    dbName: isMongoConnected() ? config.mongodb.dbName : null,
+    configured: Boolean(config.mongodb.uri),
+    lastError: connectionState.lastError,
+  };
+}
+
+/**
+ * Helper to execute multi-document atomic operations using Mongoose ClientSession
+ * when backed by a MongoDB replica set / Atlas, falling back cleanly if standalone.
+ */
+async function withMongoTransaction(workFn) {
+  if (!isMongoConnected()) {
+    throw new Error('MongoDB is not connected.');
+  }
+
+  let session = null;
+  try {
+    session = await mongoose.startSession();
+    let result;
+    await session.withTransaction(async () => {
+      result = await workFn(session);
+    });
+    return result;
+  } catch (err) {
+    // Standalone MongoDB instances do not support replica-set transactions
+    if (
+      err.message &&
+      (err.message.includes('Transaction numbers are only allowed on a replica set member') ||
+        err.message.includes('transactions are not supported'))
+    ) {
+      return workFn(null);
+    }
+    throw err;
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+}
+
+module.exports = {
+  connectMongoDB,
+  disconnectMongoDB,
+  isMongoConnected,
+  getDatabaseStatus,
+  withMongoTransaction,
+};

@@ -5,3 +5,4 @@ dist/
 .DS_Store
 schoolportal.zip
 backend/data/*.json
+backend/backups/
