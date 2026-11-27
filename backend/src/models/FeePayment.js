@@ -1,0 +1,63 @@
+const mongoose = require('mongoose');
+
+const feePaymentSchema = new mongoose.Schema(
+  {
+    legacyId: { type: String, trim: true, index: { unique: true, sparse: true } },
+    receiptNumber: { type: String, required: true, unique: true, trim: true },
+    transactionId: { type: String, required: true, trim: true },
+    studentFeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentFee', required: true },
+    studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', default: null },
+    legacyStudentId: { type: String, default: null },
+    studentName: { type: String, default: '' },
+    studentEnrollment: { type: String, default: '' },
+    classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', default: null },
+    legacyClassId: { type: String, default: null },
+    sectionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Section', default: null },
+    sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicSession', default: null },
+    amount: { type: Number, required: true, min: 0.01 },
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'upi', 'bank_transfer', 'cheque', 'razorpay', 'other'],
+      required: true,
+    },
+    paymentDate: { type: String, required: true },
+    transactionRef: { type: String, default: '' },
+    remarks: { type: String, default: '' },
+    idempotencyKey: { type: String, trim: true, index: { unique: true, sparse: true } },
+    gatewayProvider: { type: String, enum: ['manual', 'razorpay'], default: 'manual' },
+    razorpayOrderId: { type: String, trim: true, index: { unique: true, sparse: true } },
+    razorpayPaymentId: { type: String, trim: true, index: { unique: true, sparse: true } },
+    razorpaySignatureVerified: { type: Boolean, default: false },
+    previousPaidAmount: { type: Number, default: 0 },
+    newPaidAmount: { type: Number, default: 0 },
+    totalFee: { type: Number, default: 0 },
+    newPendingBalance: { type: Number, default: 0 },
+    status: {
+      type: String,
+      enum: ['CREATED', 'PENDING', 'COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED'],
+      default: 'COMPLETED',
+    },
+    collectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    collectedByName: { type: String, default: '' },
+    cancellationReason: { type: String, default: null },
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    cancelledAt: { type: String, default: null },
+    refundId: { type: String, default: null },
+    refundedAmount: { type: Number, default: 0 },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      virtuals: true,
+      transform: (_doc, ret) => {
+        ret.id = ret._id.toString();
+        return ret;
+      },
+    },
+  }
+);
+
+feePaymentSchema.index({ studentId: 1, paymentDate: -1 });
+feePaymentSchema.index({ status: 1, paymentDate: -1 });
+
+module.exports = mongoose.model('FeePayment', feePaymentSchema);
