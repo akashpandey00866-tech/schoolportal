@@ -1,33 +1,42 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const StudentFee = require('../models/StudentFee');
+const FeePayment = require('../models/FeePayment');
+const FeeReceipt = require('../models/FeeReceipt');
+const FinancialTransaction = require('../models/FinancialTransaction');
 const {
   generateReceiptNumber,
   generateTransactionId,
-  calculateFeeBreakdown
 } = require('../services/accountsCalculationService');
-const { auditLog } = require('../services/auditService');
+const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 
-const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
+const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'razorpay', 'other'];
 
 async function processFeePayment(req, res) {
   try {
     const user = req.user;
     const {
-      studentFeeId, studentId, amount, paymentMethod,
-      paymentDate, transactionRef = '', remarks = '',
-      idempotencyKey = ''
+      studentFeeId,
+      studentId,
+      amount,
+      paymentMethod,
+      paymentDate,
+      transactionRef = '',
+      remarks = '',
+      idempotencyKey = '',
     } = req.body;
 
     if (!studentFeeId || !studentId || !amount || !paymentMethod || !paymentDate) {
       return res.status(400).json({
         success: false,
-        message: 'studentFeeId, studentId, amount, paymentMethod, and paymentDate are required.'
+        message: 'studentFeeId, studentId, amount, paymentMethod, and paymentDate are required.',
       });
     }
 
     if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
       return res.status(400).json({
         success: false,
-        message: `paymentMethod must be one of: ${VALID_PAYMENT_METHODS.join(', ')}`
+        message: `paymentMethod must be one of: ${VALID_PAYMENT_METHODS.join(', ')}`,
       });
     }
 
@@ -36,147 +45,328 @@ async function processFeePayment(req, res) {
       return res.status(400).json({ success: false, message: 'amount must be a positive number.' });
     }
 
-    // Idempotency check
-    if (idempotencyKey) {
-      const dupSnap = await db.collection(COLLECTIONS.FEE_PAYMENTS)
-        .where('idempotencyKey', '==', idempotencyKey)
-        .get();
-      if (!dupSnap.empty) {
-        const existing = { id: dupSnap.docs[0].id, ...dupSnap.docs[0].data() };
-        return res.json({ success: true, message: 'Payment already processed.', data: existing, duplicate: true });
+    if (isMongoConnected()) {
+      if (idempotencyKey) {
+        const dup = await FeePayment.findOne({ idempotencyKey });
+        if (dup) {
+          return res.json({ success: true, message: 'Payment already processed.', data: dup.toJSON(), duplicate: true });
+        }
       }
-    }
 
-    // Get student fee record
-    const sfSnap = await db.collection(COLLECTIONS.STUDENT_FEES).doc(studentFeeId).get();
-    if (!sfSnap.exists) return res.status(404).json({ success: false, message: 'Student fee record not found.' });
+      const outcome = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const sf = await StudentFee.findById(studentFeeId, null, opts);
+        if (!sf) {
+          const err = new Error('Student fee record not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+        const sfStudentRef = String(sf.studentId || sf.legacyStudentId || '');
+        if (sfStudentRef !== String(studentId)) {
+          const err = new Error('studentId does not match fee record.');
+          err.statusCode = 400;
+          throw err;
+        }
 
-    const sf = sfSnap.data();
-    if (sf.studentId !== studentId) {
-      return res.status(400).json({ success: false, message: 'studentId does not match fee record.' });
-    }
+        const pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
+        if (paymentAmount > pendingBalance) {
+          const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${pendingBalance}).`);
+          err.statusCode = 400;
+          throw err;
+        }
 
-    const pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
-    if (paymentAmount > pendingBalance) {
-      return res.status(400).json({
-        success: false,
-        message: `Payment amount (${paymentAmount}) exceeds pending balance (${pendingBalance}).`
+        const receiptNumber = generateReceiptNumber();
+        const transactionId = generateTransactionId();
+        const newPaidAmount = sf.paidAmount + paymentAmount;
+        const newPendingBalance = Math.max(0, sf.netPayable - newPaidAmount);
+        const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : 'PARTIAL';
+        const prevSnapshot = { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status };
+
+        const [paymentDoc] = await FeePayment.create(
+          [
+            {
+              receiptNumber,
+              transactionId,
+              studentFeeId: sf._id,
+              studentId: sf.studentId || null,
+              legacyStudentId: sf.legacyStudentId || null,
+              studentName: sf.studentName || '',
+              studentEnrollment: sf.studentEnrollment || '',
+              classId: sf.classId || null,
+              legacyClassId: sf.legacyClassId || null,
+              sectionId: sf.sectionId || null,
+              sessionId: sf.sessionId || null,
+              amount: paymentAmount,
+              paymentMethod,
+              paymentDate,
+              transactionRef,
+              remarks,
+              idempotencyKey: idempotencyKey || undefined,
+              gatewayProvider: 'manual',
+              previousPaidAmount: sf.paidAmount,
+              newPaidAmount,
+              totalFee: sf.netPayable,
+              newPendingBalance,
+              status: 'COMPLETED',
+              collectedBy: user._id || null,
+              collectedByName: user.name || user.email,
+            },
+          ],
+          opts
+        );
+
+        await FeeReceipt.create(
+          [
+            {
+              receiptNumber,
+              paymentId: paymentDoc._id,
+              studentFeeId: sf._id,
+              studentId: sf.studentId || null,
+              legacyStudentId: sf.legacyStudentId || null,
+              studentSnapshot: {
+                name: sf.studentName || '',
+                enrollmentNumber: sf.studentEnrollment || '',
+              },
+              amount: paymentAmount,
+              paymentMethod,
+              paymentDate,
+              transactionId,
+              issuedBy: user._id || null,
+              status: 'ISSUED',
+            },
+          ],
+          opts
+        );
+
+        await FinancialTransaction.create(
+          [
+            {
+              transactionId,
+              type: 'FEE_PAYMENT',
+              direction: 'CREDIT',
+              referenceModel: 'FeePayment',
+              referenceId: paymentDoc._id,
+              receiptNumber,
+              studentId: sf.studentId || null,
+              legacyStudentId: sf.legacyStudentId || null,
+              studentFeeId: sf._id,
+              amount: paymentAmount,
+              paymentMethod,
+              paymentDate,
+              transactionRef,
+              remarks,
+              status: 'COMPLETED',
+              processedBy: user._id || null,
+            },
+          ],
+          opts
+        );
+
+        sf.paidAmount = newPaidAmount;
+        sf.pendingBalance = newPendingBalance;
+        sf.status = newStatus;
+        sf.lastPaymentDate = paymentDate;
+        sf.lastPaymentId = paymentDoc._id;
+        await sf.save(opts);
+
+        await recordAudit(
+          req,
+          {
+            action: 'FEE_PAYMENT_PROCESSED',
+            module: 'feePayments',
+            entityType: 'feePayment',
+            entityId: paymentDoc._id.toString(),
+            recordReference: receiptNumber,
+            previousValues: prevSnapshot,
+            newValues: { paidAmount: newPaidAmount, pendingBalance: newPendingBalance, status: newStatus, amount: paymentAmount },
+            details: { receiptNumber, transactionId, studentId, amount: paymentAmount, paymentMethod },
+          },
+          { session, strict: true }
+        );
+
+        return paymentDoc.toJSON();
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: 'Payment processed successfully.',
+        data: { paymentId: outcome.id, ...outcome },
       });
     }
 
-    const receiptNumber = generateReceiptNumber();
-    const transactionId = generateTransactionId();
-    const newPaidAmount = sf.paidAmount + paymentAmount;
-    const newPendingBalance = Math.max(0, sf.netPayable - newPaidAmount);
+    // Legacy local transaction mode (prevents concurrent race conditions)
+    if (idempotencyKey) {
+      const dupSnap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('idempotencyKey', '==', idempotencyKey).get();
+      if (!dupSnap.empty) {
+        return res.json({ success: true, message: 'Payment already processed.', data: { id: dupSnap.docs[0].id, ...dupSnap.docs[0].data() }, duplicate: true });
+      }
+    }
 
-    let newStatus = 'PENDING';
-    if (newPaidAmount >= sf.netPayable) newStatus = 'PAID';
-    else if (newPaidAmount > 0) newStatus = 'PARTIAL';
+    const result = await db.runTransaction(async (tx) => {
+      const sfRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(studentFeeId);
+      const sfSnap = await tx.get(sfRef);
+      if (!sfSnap.exists) {
+        const err = new Error('Student fee record not found.');
+        err.statusCode = 404;
+        throw err;
+      }
 
-    const paymentRecord = {
-      receiptNumber,
-      transactionId,
-      studentFeeId,
-      studentId,
-      studentName: sf.studentName || '',
-      studentEnrollment: sf.studentEnrollment || '',
-      classId: sf.classId || '',
-      sectionId: sf.sectionId || '',
-      sessionId: sf.sessionId || '',
-      amount: paymentAmount,
-      paymentMethod,
-      paymentDate,
-      transactionRef,
-      remarks,
-      idempotencyKey,
-      previousPaidAmount: sf.paidAmount,
-      newPaidAmount,
-      totalFee: sf.netPayable,
-      newPendingBalance,
-      status: 'COMPLETED',
-      collectedBy: user.uid,
-      collectedByName: user.name || user.email,
-      createdAt: new Date().toISOString()
-    };
+      const sf = sfSnap.data();
+      if (sf.studentId !== studentId) {
+        const err = new Error('studentId does not match fee record.');
+        err.statusCode = 400;
+        throw err;
+      }
 
-    // Transaction record for ledger
-    const transactionRecord = {
-      transactionId,
-      receiptNumber,
-      type: 'FEE_PAYMENT',
-      studentId,
-      studentFeeId,
-      amount: paymentAmount,
-      paymentMethod,
-      paymentDate,
-      transactionRef,
-      remarks,
-      status: 'COMPLETED',
-      processedBy: user.uid,
-      createdAt: new Date().toISOString()
-    };
+      const pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
+      if (paymentAmount > pendingBalance) {
+        const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${pendingBalance}).`);
+        err.statusCode = 400;
+        throw err;
+      }
 
-    // Atomic-style updates (batch)
-    const batch = db.batch();
+      const receiptNumber = generateReceiptNumber();
+      const transactionId = generateTransactionId();
+      const newPaidAmount = sf.paidAmount + paymentAmount;
+      const newPendingBalance = Math.max(0, sf.netPayable - newPaidAmount);
+      const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : newPaidAmount > 0 ? 'PARTIAL' : 'PENDING';
 
-    const paymentRef = db.collection(COLLECTIONS.FEE_PAYMENTS).doc();
-    batch.set(paymentRef, paymentRecord);
+      const paymentRef = db.collection(COLLECTIONS.FEE_PAYMENTS).doc();
+      const paymentRecord = {
+        receiptNumber,
+        transactionId,
+        studentFeeId,
+        studentId,
+        studentName: sf.studentName || '',
+        studentEnrollment: sf.studentEnrollment || '',
+        classId: sf.classId || '',
+        sectionId: sf.sectionId || '',
+        sessionId: sf.sessionId || '',
+        amount: paymentAmount,
+        paymentMethod,
+        paymentDate,
+        transactionRef,
+        remarks,
+        idempotencyKey,
+        previousPaidAmount: sf.paidAmount,
+        newPaidAmount,
+        totalFee: sf.netPayable,
+        newPendingBalance,
+        status: 'COMPLETED',
+        collectedBy: user.uid,
+        collectedByName: user.name || user.email,
+        createdAt: new Date().toISOString(),
+      };
 
-    const txnRef = db.collection(COLLECTIONS.TRANSACTIONS).doc();
-    batch.set(txnRef, transactionRecord);
+      const transactionRecord = {
+        transactionId,
+        receiptNumber,
+        type: 'FEE_PAYMENT',
+        direction: 'CREDIT',
+        studentId,
+        studentFeeId,
+        amount: paymentAmount,
+        paymentMethod,
+        paymentDate,
+        transactionRef,
+        remarks,
+        status: 'COMPLETED',
+        processedBy: user.uid,
+        createdAt: new Date().toISOString(),
+      };
 
-    const sfRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(studentFeeId);
-    batch.set(sfRef, {
-      ...sf,
-      paidAmount: newPaidAmount,
-      pendingBalance: newPendingBalance,
-      status: newStatus,
-      lastPaymentDate: paymentDate,
-      lastPaymentId: paymentRef.id,
-      updatedAt: new Date().toISOString()
-    });
+      await tx.set(paymentRef, paymentRecord);
+      await tx.set(db.collection(COLLECTIONS.TRANSACTIONS).doc(), transactionRecord);
+      await tx.set(sfRef, {
+        ...sf,
+        paidAmount: newPaidAmount,
+        pendingBalance: newPendingBalance,
+        status: newStatus,
+        lastPaymentDate: paymentDate,
+        lastPaymentId: paymentRef.id,
+        updatedAt: new Date().toISOString(),
+      });
 
-    await batch.commit();
+      await recordAudit(req, {
+        action: 'FEE_PAYMENT_PROCESSED',
+        module: 'feePayments',
+        entityType: 'feePayment',
+        entityId: paymentRef.id,
+        recordReference: receiptNumber,
+        previousValues: { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status },
+        newValues: { paidAmount: newPaidAmount, pendingBalance: newPendingBalance, status: newStatus, amount: paymentAmount },
+        details: { receiptNumber, transactionId, studentId, amount: paymentAmount },
+      });
 
-    await auditLog({
-      action: 'FEE_PAYMENT_PROCESSED',
-      userId: user.uid,
-      details: { receiptNumber, transactionId, studentId, amount: paymentAmount }
+      return { paymentId: paymentRef.id, id: paymentRef.id, ...paymentRecord };
     });
 
     return res.status(201).json({
       success: true,
       message: 'Payment processed successfully.',
-      data: {
-        paymentId: paymentRef.id,
-        ...paymentRecord
-      }
+      data: result,
     });
   } catch (error) {
     console.error('[FeePayment] Process error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
 async function getAllFeePayments(req, res) {
   try {
     const { studentId, sessionId, status, fromDate, toDate, search } = req.query;
+    const isStudent = req.user.role === 'student' && !req.user.isOwner;
+
+    if (isStudent && !req.user.studentId) {
+      return res.status(403).json({ success: false, message: 'Student profile not linked.' });
+    }
+
+    if (isMongoConnected()) {
+      const filter = {};
+      if (isStudent) {
+        filter.$or = [{ studentId: req.user.studentId }, { legacyStudentId: req.user.studentId }];
+      } else if (studentId) {
+        filter.$or = [{ studentId }, { legacyStudentId: studentId }];
+      }
+      if (sessionId) filter.sessionId = sessionId;
+      if (status) filter.status = status;
+      if (fromDate || toDate) {
+        filter.paymentDate = {};
+        if (fromDate) filter.paymentDate.$gte = fromDate;
+        if (toDate) filter.paymentDate.$lte = toDate;
+      }
+      let docs = await FeePayment.find(filter).sort({ createdAt: -1 });
+      let records = docs.map((d) => d.toJSON());
+      if (search) {
+        const s = search.toLowerCase();
+        records = records.filter(
+          (r) =>
+            (r.receiptNumber && r.receiptNumber.toLowerCase().includes(s)) ||
+            (r.studentName && r.studentName.toLowerCase().includes(s)) ||
+            (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
+        );
+      }
+      return res.json({ success: true, data: records });
+    }
+
     let q = db.collection(COLLECTIONS.FEE_PAYMENTS);
-    if (studentId) q = q.where('studentId', '==', studentId);
+    if (isStudent) q = q.where('studentId', '==', req.user.studentId);
+    else if (studentId) q = q.where('studentId', '==', studentId);
     if (sessionId) q = q.where('sessionId', '==', sessionId);
     if (status) q = q.where('status', '==', status);
 
     const snap = await q.get();
-    let records = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    let records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-    if (fromDate) records = records.filter(r => r.paymentDate >= fromDate);
-    if (toDate) records = records.filter(r => r.paymentDate <= toDate);
+    if (fromDate) records = records.filter((r) => r.paymentDate >= fromDate);
+    if (toDate) records = records.filter((r) => r.paymentDate <= toDate);
     if (search) {
       const s = search.toLowerCase();
-      records = records.filter(r =>
-        (r.receiptNumber && r.receiptNumber.toLowerCase().includes(s)) ||
-        (r.studentName && r.studentName.toLowerCase().includes(s)) ||
-        (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
+      records = records.filter(
+        (r) =>
+          (r.receiptNumber && r.receiptNumber.toLowerCase().includes(s)) ||
+          (r.studentName && r.studentName.toLowerCase().includes(s)) ||
+          (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
       );
     }
 
@@ -189,9 +379,30 @@ async function getAllFeePayments(req, res) {
 
 async function getFeePaymentById(req, res) {
   try {
-    const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(req.params.id).get();
-    if (!snap.exists) return res.status(404).json({ success: false, message: 'Payment record not found.' });
-    return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
+    let record = null;
+    if (isMongoConnected()) {
+      const doc = await FeePayment.findById(req.params.id);
+      if (doc) record = doc.toJSON();
+    } else {
+      const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(req.params.id).get();
+      if (snap.exists) record = { id: snap.id, ...snap.data() };
+    }
+    if (!record) return res.status(404).json({ success: false, message: 'Payment record not found.' });
+
+    if (req.user.role === 'student' && !req.user.isOwner) {
+      const ownerId = String(record.studentId || record.legacyStudentId || '');
+      if (!req.user.studentId || ownerId !== String(req.user.studentId)) {
+        await recordSecurityEvent(req, {
+          action: 'UNAUTHORIZED_RECEIPT_ACCESS',
+          status: 'DENIED',
+          module: 'feePayments',
+          reason: 'Student attempted to view another student payment.',
+        });
+        return res.status(403).json({ success: false, message: 'Forbidden: Cannot access another student receipt.' });
+      }
+    }
+
+    return res.json({ success: true, data: record });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -199,11 +410,24 @@ async function getFeePaymentById(req, res) {
 
 async function getReceiptByNumber(req, res) {
   try {
-    const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS)
-      .where('receiptNumber', '==', req.params.receiptNumber)
-      .get();
-    if (snap.empty) return res.status(404).json({ success: false, message: 'Receipt not found.' });
-    return res.json({ success: true, data: { id: snap.docs[0].id, ...snap.docs[0].data() } });
+    let record = null;
+    if (isMongoConnected()) {
+      const doc = await FeePayment.findOne({ receiptNumber: req.params.receiptNumber });
+      if (doc) record = doc.toJSON();
+    } else {
+      const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('receiptNumber', '==', req.params.receiptNumber).get();
+      if (!snap.empty) record = { id: snap.docs[0].id, ...snap.docs[0].data() };
+    }
+    if (!record) return res.status(404).json({ success: false, message: 'Receipt not found.' });
+
+    if (req.user.role === 'student' && !req.user.isOwner) {
+      const ownerId = String(record.studentId || record.legacyStudentId || '');
+      if (!req.user.studentId || ownerId !== String(req.user.studentId)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Cannot access another student receipt.' });
+      }
+    }
+
+    return res.json({ success: true, data: record });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -212,73 +436,177 @@ async function getReceiptByNumber(req, res) {
 async function cancelPayment(req, res) {
   try {
     const user = req.user;
-    const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(req.params.id).get();
-    if (!snap.exists) return res.status(404).json({ success: false, message: 'Payment record not found.' });
-
-    const payment = snap.data();
-    if (payment.status === 'CANCELLED') {
-      return res.status(409).json({ success: false, message: 'Payment is already cancelled.' });
+    const { reason = '' } = req.body;
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ success: false, message: 'Cancellation reason is required.' });
     }
 
-    const { reason = '' } = req.body;
-    if (!reason) return res.status(400).json({ success: false, message: 'Cancellation reason is required.' });
+    if (isMongoConnected()) {
+      await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const payment = await FeePayment.findById(req.params.id, null, opts);
+        if (!payment) {
+          const err = new Error('Payment record not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+        if (payment.status === 'CANCELLED') {
+          const err = new Error('Payment is already cancelled.');
+          err.statusCode = 409;
+          throw err;
+        }
 
-    // Reverse paid amount on student fee
-    const sfSnap = await db.collection(COLLECTIONS.STUDENT_FEES).doc(payment.studentFeeId).get();
-    if (!sfSnap.exists) return res.status(404).json({ success: false, message: 'Student fee record not found for reversal.' });
+        const sf = await StudentFee.findById(payment.studentFeeId, null, opts);
+        if (!sf) {
+          const err = new Error('Student fee record not found for reversal.');
+          err.statusCode = 404;
+          throw err;
+        }
 
-    const sf = sfSnap.data();
-    const reversedPaid = Math.max(0, sf.paidAmount - payment.amount);
-    const reversedPending = Math.max(0, sf.netPayable - reversedPaid);
-    let newStatus = 'PENDING';
-    if (reversedPaid >= sf.netPayable && sf.netPayable > 0) newStatus = 'PAID';
-    else if (reversedPaid > 0) newStatus = 'PARTIAL';
+        const prevSnapshot = {
+          paymentStatus: payment.status,
+          paidAmount: sf.paidAmount,
+          pendingBalance: sf.pendingBalance,
+          feeStatus: sf.status,
+        };
 
-    const now = new Date().toISOString();
-    const batch = db.batch();
+        const reversedPaid = Math.max(0, sf.paidAmount - payment.amount);
+        const reversedPending = Math.max(0, sf.netPayable - reversedPaid);
+        const newStatus = reversedPaid >= sf.netPayable && sf.netPayable > 0 ? 'PAID' : reversedPaid > 0 ? 'PARTIAL' : 'PENDING';
+        const now = new Date().toISOString();
 
-    batch.set(db.collection(COLLECTIONS.FEE_PAYMENTS).doc(req.params.id), {
-      ...payment,
-      status: 'CANCELLED',
-      cancellationReason: reason,
-      cancelledBy: user.uid,
-      cancelledAt: now
+        payment.status = 'CANCELLED';
+        payment.cancellationReason = reason;
+        payment.cancelledBy = user._id || null;
+        payment.cancelledAt = now;
+        await payment.save(opts);
+
+        sf.paidAmount = reversedPaid;
+        sf.pendingBalance = reversedPending;
+        sf.status = newStatus;
+        await sf.save(opts);
+
+        await FeeReceipt.updateOne({ paymentId: payment._id }, { $set: { status: 'CANCELLED' } }, opts);
+
+        await FinancialTransaction.create(
+          [
+            {
+              transactionId: generateTransactionId(),
+              type: 'FEE_REVERSAL',
+              direction: 'DEBIT',
+              referenceModel: 'FeePayment',
+              referenceId: payment._id,
+              receiptNumber: payment.receiptNumber,
+              studentId: sf.studentId || null,
+              legacyStudentId: sf.legacyStudentId || null,
+              studentFeeId: sf._id,
+              amount: payment.amount,
+              paymentMethod: payment.paymentMethod,
+              paymentDate: now.split('T')[0],
+              remarks: reason,
+              status: 'REVERSED',
+              processedBy: user._id || null,
+            },
+          ],
+          opts
+        );
+
+        await recordAudit(
+          req,
+          {
+            action: 'FEE_PAYMENT_CANCELLED',
+            module: 'feePayments',
+            entityType: 'feePayment',
+            entityId: payment._id.toString(),
+            recordReference: payment.receiptNumber,
+            previousValues: prevSnapshot,
+            newValues: { paymentStatus: 'CANCELLED', paidAmount: reversedPaid, pendingBalance: reversedPending, feeStatus: newStatus },
+            reason,
+          },
+          { session, strict: true }
+        );
+      });
+
+      return res.json({ success: true, message: 'Payment cancelled and fee balance reversed.' });
+    }
+
+    // Legacy local transaction mode
+    await db.runTransaction(async (tx) => {
+      const pRef = db.collection(COLLECTIONS.FEE_PAYMENTS).doc(req.params.id);
+      const snap = await tx.get(pRef);
+      if (!snap.exists) {
+        const err = new Error('Payment record not found.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const payment = snap.data();
+      if (payment.status === 'CANCELLED') {
+        const err = new Error('Payment is already cancelled.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const sfRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(payment.studentFeeId);
+      const sfSnap = await tx.get(sfRef);
+      if (!sfSnap.exists) {
+        const err = new Error('Student fee record not found for reversal.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const sf = sfSnap.data();
+      const reversedPaid = Math.max(0, sf.paidAmount - payment.amount);
+      const reversedPending = Math.max(0, sf.netPayable - reversedPaid);
+      const newStatus = reversedPaid >= sf.netPayable && sf.netPayable > 0 ? 'PAID' : reversedPaid > 0 ? 'PARTIAL' : 'PENDING';
+      const now = new Date().toISOString();
+
+      await tx.set(pRef, {
+        ...payment,
+        status: 'CANCELLED',
+        cancellationReason: reason,
+        cancelledBy: user.uid,
+        cancelledAt: now,
+      });
+
+      await tx.set(sfRef, {
+        ...sf,
+        paidAmount: reversedPaid,
+        pendingBalance: reversedPending,
+        status: newStatus,
+        updatedAt: now,
+      });
+
+      await tx.set(db.collection(COLLECTIONS.TRANSACTIONS).doc(), {
+        transactionId: generateTransactionId(),
+        receiptNumber: payment.receiptNumber,
+        type: 'FEE_REVERSAL',
+        direction: 'DEBIT',
+        studentId: payment.studentId,
+        studentFeeId: payment.studentFeeId,
+        amount: payment.amount,
+        paymentMethod: payment.paymentMethod,
+        paymentDate: now.split('T')[0],
+        remarks: reason,
+        status: 'REVERSED',
+        processedBy: user.uid,
+        createdAt: now,
+      });
+
+      await recordAudit(req, {
+        action: 'FEE_PAYMENT_CANCELLED',
+        module: 'feePayments',
+        entityType: 'feePayment',
+        entityId: req.params.id,
+        recordReference: payment.receiptNumber,
+        previousValues: { status: payment.status, paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance },
+        newValues: { status: 'CANCELLED', paidAmount: reversedPaid, pendingBalance: reversedPending },
+        reason,
+      });
     });
 
-    batch.set(db.collection(COLLECTIONS.STUDENT_FEES).doc(payment.studentFeeId), {
-      ...sf,
-      paidAmount: reversedPaid,
-      pendingBalance: reversedPending,
-      status: newStatus,
-      updatedAt: now
-    });
-
-    // Reversal transaction
-    const revTxnRef = db.collection(COLLECTIONS.TRANSACTIONS).doc();
-    batch.set(revTxnRef, {
-      transactionId: generateTransactionId(),
-      type: 'PAYMENT_CANCELLATION',
-      referencePaymentId: req.params.id,
-      referenceReceiptNumber: payment.receiptNumber,
-      studentId: payment.studentId,
-      amount: payment.amount,
-      reason,
-      processedBy: user.uid,
-      status: 'COMPLETED',
-      createdAt: now
-    });
-
-    await batch.commit();
-    await auditLog({
-      action: 'FEE_PAYMENT_CANCELLED',
-      userId: user.uid,
-      details: { paymentId: req.params.id, receiptNumber: payment.receiptNumber, reason }
-    });
-
-    return res.json({ success: true, message: 'Payment cancelled and reversed successfully.' });
+    return res.json({ success: true, message: 'Payment cancelled and fee balance reversed.' });
   } catch (error) {
-    console.error('[FeePayment] Cancel error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }
 }
 
@@ -287,5 +615,5 @@ module.exports = {
   getAllFeePayments,
   getFeePaymentById,
   getReceiptByNumber,
-  cancelPayment
+  cancelPayment,
 };

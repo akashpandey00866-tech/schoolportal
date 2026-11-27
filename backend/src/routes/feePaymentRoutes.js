@@ -1,20 +1,19 @@
 const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
-const { requireAccountsAccess, requireAccountsStaff, requireSensitiveFinance } = require('../middleware/roleMiddleware');
+const { requireStudentOrAccounts, requireAccountsStaff, requireSensitiveFinance } = require('../middleware/roleMiddleware');
 const {
   processFeePayment,
   getAllFeePayments,
   getFeePaymentById,
   getReceiptByNumber,
-  cancelPayment
+  cancelPayment,
 } = require('../controllers/feePaymentController');
 
-router.get('/', authenticate, requireAccountsAccess, getAllFeePayments);
-router.get('/receipt/:receiptNumber', authenticate, requireAccountsAccess, getReceiptByNumber);
-router.get('/:id', authenticate, requireAccountsAccess, getFeePaymentById);
+router.get('/', authenticate, requireStudentOrAccounts, getAllFeePayments);
+router.get('/receipt/:receiptNumber', authenticate, requireStudentOrAccounts, getReceiptByNumber);
+router.get('/:id', authenticate, requireStudentOrAccounts, getFeePaymentById);
 router.post('/', authenticate, requireAccountsStaff, processFeePayment);
 router.post('/:id/cancel', authenticate, requireSensitiveFinance, cancelPayment);
 
 module.exports = router;
-
