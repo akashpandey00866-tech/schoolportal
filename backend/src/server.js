@@ -4,6 +4,10 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const config = require('./config/env');
+const { connectMongoDB, getDatabaseStatus } = require('./config/database');
+const { isUsingLiveFirebase } = require('./config/firebase');
+const requestContextMiddleware = require('./middleware/requestContextMiddleware');
+const { mongoSanitizeMiddleware } = require('./middleware/sanitizeMiddleware');
 
 // Import routes
 const authRoutes = require('./routes/authRoutes');
@@ -31,16 +35,17 @@ const salaryRoutes = require('./routes/salaryRoutes');
 const discountRoutes = require('./routes/discountRoutes');
 const transactionRoutes = require('./routes/transactionRoutes');
 const accountsReportRoutes = require('./routes/accountsReportRoutes');
+const razorpayRoutes = require('./routes/razorpayRoutes');
 
 const app = express();
 
 // Security middleware
 app.use(helmet());
 app.use(cors({
-  origin: '*',
+  origin: config.corsOrigin || 'http://localhost:5173',
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key']
 }));
 
 // Logging
@@ -48,27 +53,55 @@ if (config.nodeEnv !== 'test') {
   app.use(morgan('dev'));
 }
 
+// ----- Razorpay webhook raw body capture (must be BEFORE json parser) -----
+app.use('/api/webhooks/razorpay', express.raw({ type: 'application/json' }));
+
 // Request parsing
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+// Request context (requestId, clientIp, userAgent)
+app.use(requestContextMiddleware);
+
+// MongoDB injection sanitization
+app.use(mongoSanitizeMiddleware);
+
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000, // limit each IP to 1000 requests per window
+  max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many requests from this IP, please try again later.' }
 });
 app.use('/api', limiter);
 
-// Root & Health Check
+// Root & Health Check (enhanced with service status)
 app.get('/api/health', (req, res) => {
+  const mongoStatus = getDatabaseStatus();
+  const firebaseStatus = isUsingLiveFirebase();
+  const razorpayConfigured = Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+
   res.json({
     status: 'online',
     timestamp: new Date().toISOString(),
     primaryOwner: config.ownerEmail,
-    mode: process.env.NODE_ENV || 'development'
+    mode: config.nodeEnv,
+    services: {
+      mongodb: {
+        connected: mongoStatus.connected,
+        mode: mongoStatus.mode,
+        configured: mongoStatus.configured,
+      },
+      firebase: {
+        initialized: firebaseStatus,
+        mode: firebaseStatus ? 'firebase_admin' : 'jwt_fallback',
+      },
+      razorpay: {
+        configured: razorpayConfigured,
+        mode: razorpayConfigured ? 'active' : 'disabled',
+      },
+    },
   });
 });
 
@@ -98,6 +131,11 @@ app.use('/api/accounts/salaries', salaryRoutes);
 app.use('/api/accounts/discounts', discountRoutes);
 app.use('/api/accounts/transactions', transactionRoutes);
 app.use('/api/accounts/reports', accountsReportRoutes);
+app.use('/api/accounts/razorpay', razorpayRoutes);
+
+// Razorpay Webhook (uses raw body captured above)
+const { handleWebhook } = require('./controllers/razorpayController');
+app.post('/api/webhooks/razorpay', handleWebhook);
 
 // 404 handler
 app.use((req, res) => {
@@ -109,25 +147,54 @@ app.use((req, res) => {
 
 // Centralized Error Handler
 app.use((err, req, res, next) => {
-  console.error('[Unhandled Error]:', err);
+  console.error('[Unhandled Error]:', err.message || err);
+  if (config.nodeEnv === 'development') {
+    console.error(err.stack);
+  }
   const statusCode = err.statusCode || 500;
   res.status(statusCode).json({
     success: false,
-    message: err.message || 'Internal Server Error',
+    message: config.isProduction ? 'Internal Server Error' : (err.message || 'Internal Server Error'),
+    errorCode: err.errorCode || undefined,
     stack: config.nodeEnv === 'development' ? err.stack : undefined
   });
 });
 
 const PORT = config.port;
-if (require.main === module) {
+
+async function startServer() {
+  // Attempt MongoDB connection (non-blocking — app falls back to local JSON if unconfigured)
+  const mongoOk = await connectMongoDB();
+  if (mongoOk) {
+    console.log('[Startup] MongoDB connected successfully.');
+  } else {
+    const status = getDatabaseStatus();
+    if (status.mode === 'unconfigured') {
+      console.log('[Startup] MongoDB not configured — running with local JSON store.');
+    } else {
+      console.warn('[Startup] MongoDB connection failed:', status.lastError);
+      console.warn('[Startup] Falling back to local JSON store.');
+    }
+  }
+
   app.listen(PORT, () => {
     console.log(`====================================================`);
     console.log(` SCHOOL PORTAL BACKEND SERVICE ACTIVE`);
     console.log(` Port: ${PORT}`);
     console.log(` Owner / Super Admin: ${config.ownerEmail}`);
     console.log(` Environment: ${config.nodeEnv}`);
+    console.log(` MongoDB: ${mongoOk ? 'CONNECTED' : 'LOCAL FALLBACK'}`);
+    console.log(` Firebase: ${isUsingLiveFirebase() ? 'LIVE' : 'JWT FALLBACK'}`);
+    console.log(` Razorpay: ${config.razorpay.keyId ? 'CONFIGURED' : 'NOT CONFIGURED'}`);
     console.log(` Health: http://localhost:${PORT}/api/health`);
     console.log(`====================================================`);
+  });
+}
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error('[Fatal] Failed to start server:', err);
+    process.exit(1);
   });
 }
 

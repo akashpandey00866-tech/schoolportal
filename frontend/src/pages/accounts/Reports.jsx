@@ -72,8 +72,9 @@ export default function Reports() {
   };
 
   useEffect(() => {
-  load();
-}, []);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
 
   const handleExport = async (type) => {
@@ -134,6 +135,16 @@ export default function Reports() {
             className="border px-2 py-1 rounded"
           />
         </div>
+        <select
+          name="type"
+          value={filters.type}
+          onChange={handleFilterChange}
+          className="border px-2 py-1 rounded text-sm"
+        >
+          {reportTypes.map((rt) => (
+            <option key={rt.value} value={rt.value}>{rt.label}</option>
+          ))}
+        </select>
         <button
           onClick={applyFilters}
           className="px-3 py-1 bg-teal-600 text-white rounded text-sm"
