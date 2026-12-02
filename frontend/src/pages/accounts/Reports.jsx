@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Calendar, Download } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +22,8 @@ const ALL_REPORT_TYPES = [
 ];
 
 export default function Reports() {
+  const [searchParams] = useSearchParams();
+  const initialType = searchParams.get('type') || 'fee_collection_summary';
   const { user } = useAuth();
   const isStaff = user?.role === 'accounts_staff';
   const reportTypes = ALL_REPORT_TYPES.filter((rt) => !(isStaff && rt.restrictedFromStaff));
@@ -30,7 +33,7 @@ export default function Reports() {
   const [summaryCards, setSummaryCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [filters, setFilters] = useState({ from: '', to: '', type: 'fee_collection_summary' });
+  const [filters, setFilters] = useState({ from: '', to: '', type: initialType });
   const [exporting, setExporting] = useState(false);
 
   const normalizeReportView = (type, data) => {
@@ -180,13 +183,20 @@ export default function Reports() {
     toDate: filters.to,
   });
 
-  const load = async () => {
+  const load = async (overrideFilters = filters) => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/accounts/reports', { params: buildQueryParams() });
+      const params = {
+        type: overrideFilters.type,
+        from: overrideFilters.from,
+        to: overrideFilters.to,
+        fromDate: overrideFilters.from,
+        toDate: overrideFilters.to,
+      };
+      const res = await api.get('/accounts/reports', { params });
       const data = res.data.data || {};
-      const view = normalizeReportView(filters.type, data);
+      const view = normalizeReportView(overrideFilters.type, data);
       setSummaryCards(view.cards);
       setColumns(view.cols);
       setRows(view.rows);
@@ -198,9 +208,16 @@ export default function Reports() {
   };
 
   useEffect(() => {
-    load();
+    const qpType = searchParams.get('type');
+    if (qpType && qpType !== filters.type) {
+      const next = { ...filters, type: qpType };
+      setFilters(next);
+      load(next);
+    } else {
+      load(filters);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [searchParams]);
 
   const handleExport = async (format) => {
     setExporting(true);
@@ -273,7 +290,7 @@ export default function Reports() {
           ))}
         </select>
         <button
-          onClick={load}
+          onClick={() => load()}
           className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-medium"
         >
           Apply

@@ -48,6 +48,8 @@ import TeacherPromotionRequest from './pages/teacher/TeacherPromotionRequest';
 // Student Pages
 import StudentDashboard from './pages/student/StudentDashboard';
 import StudentHistory from './pages/student/StudentHistory';
+import StudentFeeDetails from './pages/student/StudentFeeDetails';
+import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
 
 // 404
 import NotFoundPage from './pages/NotFoundPage';
@@ -180,6 +182,8 @@ export default function App() {
               {/* Student Portal */}
               <Route path="/student" element={<ProtectedRoute allowedRoles={['super_admin', 'student']} />}>
                 <Route index element={<StudentDashboard />} />
+                <Route path="fees" element={<StudentFeeDetails />} />
+                <Route path="online-payments" element={<StudentOnlinePayments />} />
                 <Route path="marksheets" element={<StudentDashboard />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>

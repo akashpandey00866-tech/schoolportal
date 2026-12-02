@@ -47,7 +47,7 @@ describe('Accounts Department Endpoints', async () => {
     superAdminToken = body.token;
   });
 
-  test('Accounts Dashboard stats accessible', async () => {
+  test('Accounts Dashboard stats accessible with full ERP analytics & filters', async () => {
     const res = await fetch(`${baseUrl}/api/accounts/dashboard/stats`, {
       headers: { Authorization: `Bearer ${superAdminToken}` }
     });
@@ -55,6 +55,14 @@ describe('Accounts Department Endpoints', async () => {
     const data = await res.json();
     assert.ok(data.success);
     assert.ok(data.data.totalFeeCollection >= 0);
+    assert.ok(data.data.totalFeeDemand >= 0);
+    assert.ok(Array.isArray(data.data.collectionVsOutstanding));
+    assert.ok(Array.isArray(data.data.classWiseCollection));
+    assert.ok(Array.isArray(data.data.paymentMethodBreakdown));
+    assert.ok(Array.isArray(data.data.expenseCategoryBreakdown));
+    assert.ok(Array.isArray(data.data.pendingDues));
+    assert.ok(Array.isArray(data.data.recentExpenses));
+    assert.ok(data.data.filterOptions);
   });
 
   test('Create and fetch a fee structure', async () => {

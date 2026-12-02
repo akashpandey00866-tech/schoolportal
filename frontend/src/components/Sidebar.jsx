@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   LayoutDashboard,
@@ -18,11 +18,15 @@ import {
   ClipboardList,
   CheckCircle2,
   Wallet,
+  CreditCard,
+  Receipt,
+  BarChart3,
   X
 } from 'lucide-react';
 
 export default function Sidebar({ isOpen, onClose }) {
   const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal } = useAuth();
+  const location = useLocation();
   const isAccountsStaff = user?.role === 'accounts_staff';
 
   const adminNav = [
@@ -40,28 +44,46 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
     { name: 'School Settings', path: '/admin/settings', icon: Settings },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: History },
-    // Accounts Department shortcut links for Admin/Super Admin
+    { group: 'ACCOUNTS DEPARTMENT' },
     { name: 'Accounts Dashboard', path: '/admin/accounts', icon: Wallet },
     { name: 'Fee Structures', path: '/admin/accounts/fee-structures', icon: FileCheck2 },
     { name: 'Student Fees', path: '/admin/accounts/student-fees', icon: FileText },
     { name: 'Fee Collection', path: '/admin/accounts/fee-collection', icon: ClipboardList },
-    { name: 'Receipts', path: '/admin/accounts/receipts', icon: Award },
+    { name: 'Receipts', path: '/admin/accounts/receipts', icon: Receipt },
     { name: 'Expenses', path: '/admin/accounts/expenses', icon: Settings },
     ...(isAccountsAdmin ? [{ name: 'Salaries', path: '/admin/accounts/salaries', icon: Users }] : []),
     { name: 'Discounts', path: '/admin/accounts/discounts', icon: ArrowUpRight },
-    { name: 'Reports', path: '/admin/accounts/reports', icon: FileCheck2 },
+    { name: 'Financial Reports', path: '/admin/accounts/reports', icon: BarChart3 },
   ];
 
   const accountsNav = [
-    { name: 'Accounts Dashboard', path: '/accounts', icon: Wallet },
+    { group: 'ACCOUNTS DASHBOARD' },
+    { name: 'Financial Overview', path: '/accounts', icon: Wallet },
+    { group: 'FEE MANAGEMENT' },
     { name: 'Fee Structures', path: '/accounts/fee-structures', icon: FileCheck2 },
-    { name: 'Student Fees', path: '/accounts/student-fees', icon: FileText },
+    { name: 'Student Fee Assignment', path: '/accounts/student-fees', icon: FileText },
     { name: 'Fee Collection', path: '/accounts/fee-collection', icon: ClipboardList },
-    { name: 'Receipts', path: '/accounts/receipts', icon: Award },
-    { name: 'Expenses', path: '/accounts/expenses', icon: Settings },
-    ...(!isAccountsStaff ? [{ name: 'Salaries', path: '/accounts/salaries', icon: Users }] : []),
-    { name: 'Discounts', path: '/accounts/discounts', icon: ArrowUpRight },
-    { name: 'Financial Reports', path: '/accounts/reports', icon: FileCheck2 },
+    { name: 'Receipts & History', path: '/accounts/receipts', icon: Receipt },
+    { name: 'Discounts & Concessions', path: '/accounts/discounts', icon: ArrowUpRight },
+    { group: 'EXPENSE MANAGEMENT' },
+    { name: 'Expenses & Categories', path: '/accounts/expenses', icon: Settings },
+    ...(!isAccountsStaff
+      ? [
+          { group: 'SALARY MANAGEMENT' },
+          { name: 'Salary Processing & Slips', path: '/accounts/salaries', icon: Users },
+        ]
+      : []),
+    { group: 'FINANCIAL REPORTS' },
+    { name: 'Daily Collection Report', path: '/accounts/reports?type=daily_collection', icon: BarChart3 },
+    { name: 'Monthly Collection Report', path: '/accounts/reports?type=monthly_collection', icon: BarChart3 },
+    { name: 'Outstanding Fee Report', path: '/accounts/reports?type=outstanding_fees', icon: BarChart3 },
+    { name: 'Class-wise Fee Report', path: '/accounts/reports?type=class_wise_collection', icon: BarChart3 },
+    { name: 'Expense Report', path: '/accounts/reports?type=expense_summary', icon: BarChart3 },
+    ...(!isAccountsStaff
+      ? [{ name: 'Salary Report', path: '/accounts/reports?type=salary_summary', icon: BarChart3 }]
+      : []),
+    { name: 'Payment Mode Report', path: '/accounts/reports?type=payment_mode_breakdown', icon: BarChart3 },
+    { name: 'Financial Summary', path: '/accounts/reports?type=income_vs_expense', icon: BarChart3 },
   ];
 
   const teacherNav = [
@@ -73,6 +95,8 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const studentNav = [
     { name: 'Student Dashboard', path: '/student', icon: LayoutDashboard },
+    { name: 'Fee Details', path: '/student/fees', icon: FileText },
+    { name: 'Online Payments', path: '/student/online-payments', icon: CreditCard },
     { name: 'My Marksheets', path: '/student/marksheets', icon: Award },
     { name: 'Academic History', path: '/student/history', icon: History },
   ];
@@ -140,8 +164,18 @@ export default function Sidebar({ isOpen, onClose }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {currentNav.map((item) => {
+          {currentNav.map((item, idx) => {
+            if (item.group) {
+              return (
+                <div key={`grp_${idx}`} className="pt-3 pb-1 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {item.group}
+                </div>
+              );
+            }
             const Icon = item.icon;
+            const hasQuery = item.path.includes('?');
+            const fullCurrent = `${location.pathname}${location.search}`;
+
             return (
               <NavLink
                 key={item.path}
@@ -154,13 +188,14 @@ export default function Sidebar({ isOpen, onClose }) {
                   item.path === '/publication'
                 }
                 onClick={() => onClose && onClose()}
-                className={({ isActive }) =>
-                  `flex items-center px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                    isActive
+                className={({ isActive }) => {
+                  const activeState = hasQuery ? fullCurrent === item.path : isActive;
+                  return `flex items-center px-3 py-2 rounded-lg text-xs font-medium transition-all ${
+                    activeState
                       ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 font-semibold shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-                  }`
-                }
+                  }`;
+                }}
               >
                 <Icon className="w-4 h-4 mr-3 shrink-0" />
                 <span className="truncate">{item.name}</span>
