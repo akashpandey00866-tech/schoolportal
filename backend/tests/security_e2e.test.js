@@ -278,4 +278,54 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.ok(Array.isArray(dashRes.data.financialSummary.monthlyFeeTrend));
     assert.ok(dashRes.data.filterOptions);
   });
+
+  test('Auth & Email Security: emailService fallback/mock transport and rate-limit headers', async () => {
+    const { sendAccountSetupEmail } = require('../src/services/emailService');
+
+    delete global.__MOCK_EMAIL_TRANSPORT;
+    const unconfiguredRes = await sendAccountSetupEmail({
+      to: 'newuser@school.edu',
+      name: 'New User',
+      role: 'teacher',
+      resetLink: 'https://example.com/reset?oobCode=test',
+    });
+    assert.strictEqual(unconfiguredRes.sent, false);
+    assert.strictEqual(unconfiguredRes.reason, 'SMTP_NOT_CONFIGURED');
+
+    let capturedMail = null;
+    global.__MOCK_EMAIL_TRANSPORT = {
+      sendMail: async (opts) => {
+        capturedMail = opts;
+        return { messageId: 'mock-msg-1' };
+      },
+    };
+    const sentRes = await sendAccountSetupEmail({
+      to: 'newuser@school.edu',
+      name: 'New User',
+      role: 'accounts_staff',
+      resetLink: 'https://example.com/reset?oobCode=test',
+    });
+    delete global.__MOCK_EMAIL_TRANSPORT;
+
+    assert.strictEqual(sentRes.sent, true);
+    assert.strictEqual(capturedMail.to, 'newuser@school.edu');
+    assert.ok(capturedMail.text.includes('accounts staff'));
+    assert.ok(capturedMail.html.includes('Set Your Password'));
+
+    // Verify rate-limit headers on forgot-password and user creation
+    const forgotRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'nonexistent@school.edu' }),
+    });
+    assert.ok(forgotRes.headers.get('ratelimit-limit'));
+
+    const userCreateRes = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ email: '', role: 'teacher' }),
+    });
+    assert.strictEqual(userCreateRes.status, 400);
+    assert.ok(userCreateRes.headers.get('ratelimit-limit'));
+  });
 });

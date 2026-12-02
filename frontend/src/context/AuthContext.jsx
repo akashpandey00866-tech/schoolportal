@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
   signInWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
   signOut as fbSignOut,
   sendPasswordResetEmail,
   onIdTokenChanged,
@@ -148,6 +150,40 @@ export function AuthProvider({ children }) {
     return { success: false, message: res.data.message };
   };
 
+  const loginWithGoogle = async () => {
+    if (!isFirebaseConfigured || !firebaseAuth) {
+      return {
+        success: false,
+        message: 'Google Sign-In requires Firebase Authentication to be configured.',
+      };
+    }
+
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    const cred = await signInWithPopup(firebaseAuth, provider);
+    const idToken = await cred.user.getIdToken();
+    localStorage.setItem('token', idToken);
+
+    const sessionRes = await api.post(
+      '/auth/session',
+      {},
+      { headers: { Authorization: `Bearer ${idToken}` } }
+    );
+    if (sessionRes.data?.success && sessionRes.data?.user) {
+      const receivedUser = sessionRes.data.user;
+      setToken(idToken);
+      setUser(receivedUser);
+      localStorage.setItem('user', JSON.stringify(receivedUser));
+      const initialPortal = resolveDefaultPortal(receivedUser);
+      setActivePortal(initialPortal);
+      localStorage.setItem('active_portal', initialPortal);
+      return { success: true, user: receivedUser, initialPortal };
+    }
+    await clearSessionState();
+    return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
+  };
+
   const setupOwner = async ({ email, password, name }) => {
     const res = await api.post('/auth/setup-owner', { email, password, name });
     if (res.data.success) {
@@ -164,6 +200,40 @@ export function AuthProvider({ children }) {
       return { success: true, user: receivedUser };
     }
     return { success: false, message: res.data.message };
+  };
+
+  const loginWithGoogle = async () => {
+    if (!isFirebaseConfigured || !firebaseAuth) {
+      return {
+        success: false,
+        message: 'Google Sign-In requires Firebase Authentication to be configured.',
+      };
+    }
+
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    const cred = await signInWithPopup(firebaseAuth, provider);
+    const idToken = await cred.user.getIdToken();
+    localStorage.setItem('token', idToken);
+
+    const sessionRes = await api.post(
+      '/auth/session',
+      {},
+      { headers: { Authorization: `Bearer ${idToken}` } }
+    );
+    if (sessionRes.data?.success && sessionRes.data?.user) {
+      const receivedUser = sessionRes.data.user;
+      setToken(idToken);
+      setUser(receivedUser);
+      localStorage.setItem('user', JSON.stringify(receivedUser));
+      const initialPortal = resolveDefaultPortal(receivedUser);
+      setActivePortal(initialPortal);
+      localStorage.setItem('active_portal', initialPortal);
+      return { success: true, user: receivedUser, initialPortal };
+    }
+    await clearSessionState();
+    return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
   };
 
   const forgotPassword = async (email) => {
@@ -225,6 +295,7 @@ export function AuthProvider({ children }) {
         isAccountsAdmin,
         isAccounts,
         login,
+        loginWithGoogle,
         setupOwner,
         forgotPassword,
         logout,

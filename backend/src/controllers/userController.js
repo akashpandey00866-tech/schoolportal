@@ -4,6 +4,7 @@ const { User, ROLES } = require('../models/User');
 const config = require('../config/env');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { sendAccountSetupEmail } = require('../services/emailService');
 
 function derivePortalAccess(role, isOwner) {
   if (isOwner || role === 'super_admin') {
@@ -176,11 +177,23 @@ async function createUser(req, res) {
       newValues: { email: cleanEmail, fullName: displayName, role: finalRole, portalAccess },
     });
 
+    let invitationEmailSent = false;
+    if (resetLink) {
+      const emailRes = await sendAccountSetupEmail({
+        to: cleanEmail,
+        name: displayName,
+        role: finalRole,
+        resetLink,
+      });
+      invitationEmailSent = Boolean(emailRes && emailRes.sent);
+    }
+
     return res.status(201).json({
       success: true,
       message: 'User created successfully.',
       data: createdRecord,
       invitationLinkGenerated: Boolean(resetLink),
+      invitationEmailSent,
     });
   } catch (error) {
     // Compensating rollback of Firebase Auth user if MongoDB/DB step fails

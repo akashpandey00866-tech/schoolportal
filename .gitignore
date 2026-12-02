@@ -5,6 +5,7 @@ dist/
 !.env.example
 *.pem
 *serviceAccount*.json
+secure/
 *.log
 .DS_Store
 schoolportal.zip
