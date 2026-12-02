@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
-import { downloadReceiptPDF } from '../../services/receiptPdfService';
-import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
 import MarksheetModal from '../../components/MarksheetModal';
 import {
   GraduationCap,
@@ -16,8 +15,7 @@ import {
   Wallet,
   CreditCard,
   Bell,
-  CheckCircle2,
-  AlertCircle
+  ArrowRight
 } from 'lucide-react';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -27,74 +25,41 @@ export default function StudentDashboard() {
   const [profile, setProfile] = useState(null);
   const [results, setResults] = useState([]);
   const [fees, setFees] = useState([]);
-  const [payments, setPayments] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [razorpayStatus, setRazorpayStatus] = useState({ configured: false });
   const [schoolSettings, setSchoolSettings] = useState({});
   const [loading, setLoading] = useState(true);
-  const [payingFeeId, setPayingFeeId] = useState(null);
-  const [paymentMessage, setPaymentMessage] = useState('');
-  const [paymentError, setPaymentError] = useState('');
   const [previewResult, setPreviewResult] = useState(null);
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [resRes, setRes, meRes, feesRes, payRes, attRes, notifRes, rzpRes] = await Promise.allSettled([
-        api.get('/results'),
-        api.get('/settings'),
-        api.get('/auth/me'),
-        api.get('/accounts/student-fees'),
-        api.get('/accounts/fee-payments'),
-        api.get('/attendance'),
-        api.get('/notifications'),
-        api.get('/accounts/razorpay/config'),
-      ]);
-
-      if (resRes.status === 'fulfilled' && resRes.value.data.success) setResults(resRes.value.data.data || []);
-      if (setRes.status === 'fulfilled' && setRes.value.data.success) setSchoolSettings(setRes.value.data.data || {});
-      if (meRes.status === 'fulfilled' && meRes.value.data.success && meRes.value.data.user?.linkedProfile) {
-        setProfile(meRes.value.data.user.linkedProfile);
-      }
-      if (feesRes.status === 'fulfilled' && feesRes.value.data.success) setFees(feesRes.value.data.data || []);
-      if (payRes.status === 'fulfilled' && payRes.value.data.success) setPayments(payRes.value.data.data || []);
-      if (attRes.status === 'fulfilled' && attRes.value.data.success) setAttendance(attRes.value.data.data || []);
-      if (notifRes.status === 'fulfilled' && notifRes.value.data.success) setNotifications(notifRes.value.data.data || []);
-      if (rzpRes.status === 'fulfilled' && rzpRes.value.data.success) setRazorpayStatus(rzpRes.value.data.data || { configured: false });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    async function loadData() {
+      try {
+        setLoading(true);
+        const [resRes, setRes, meRes, feesRes, attRes, notifRes] = await Promise.allSettled([
+          api.get('/results'),
+          api.get('/settings'),
+          api.get('/auth/me'),
+          api.get('/accounts/student-fees'),
+          api.get('/attendance'),
+          api.get('/notifications'),
+        ]);
+
+        if (resRes.status === 'fulfilled' && resRes.value.data.success) setResults(resRes.value.data.data || []);
+        if (setRes.status === 'fulfilled' && setRes.value.data.success) setSchoolSettings(setRes.value.data.data || {});
+        if (meRes.status === 'fulfilled' && meRes.value.data.success && meRes.value.data.user?.linkedProfile) {
+          setProfile(meRes.value.data.user.linkedProfile);
+        }
+        if (feesRes.status === 'fulfilled' && feesRes.value.data.success) setFees(feesRes.value.data.data || []);
+        if (attRes.status === 'fulfilled' && attRes.value.data.success) setAttendance(attRes.value.data.data || []);
+        if (notifRes.status === 'fulfilled' && notifRes.value.data.success) setNotifications(notifRes.value.data.data || []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    }
     loadData();
   }, []);
-
-  const handlePayOnline = async (fee) => {
-    if (payingFeeId || Number(fee.pendingBalance || 0) <= 0) return;
-    setPaymentError('');
-    setPaymentMessage('');
-    setPayingFeeId(fee.id);
-    await payFeeWithRazorpay({
-      studentFeeId: fee.id,
-      amount: fee.pendingBalance,
-      studentName: profile?.fullName || user?.fullName || user?.name,
-      email: profile?.email || user?.email,
-      contact: profile?.guardianPhone || '',
-      onSuccess: async (receiptData) => {
-        setPayingFeeId(null);
-        setPaymentMessage(`Payment verified! Receipt ${receiptData?.receiptNumber || ''} generated.`);
-        await loadData();
-      },
-      onError: (err) => {
-        setPayingFeeId(null);
-        setPaymentError(err?.response?.data?.message || err?.message || 'Online payment was not completed.');
-      },
-    });
-  };
 
   const handleMarkNotificationRead = async (id) => {
     try {
@@ -171,19 +136,29 @@ export default function StudentDashboard() {
         )}
       </div>
 
-      {/* Overview Metric Row: Fees & Attendance */}
+      {/* Overview Metric Row: Fees, Online Payments & Attendance */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Fee Summary</span>
-            <Wallet className="w-4 h-4 text-teal-600" />
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Fee Summary</span>
+              <Wallet className="w-4 h-4 text-teal-600" />
+            </div>
+            <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
+              {totalPending > 0 ? `${fmt(totalPending)} Due` : totalPayable > 0 ? 'All Fees Settled' : 'No Fees Assigned'}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Paid: {fmt(totalPaid)} of {fmt(totalPayable)}
+            </p>
           </div>
-          <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
-            {totalPending > 0 ? `${fmt(totalPending)} Due` : totalPayable > 0 ? 'All Fees Settled' : 'No Fees Assigned'}
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Paid: {fmt(totalPaid)} of {fmt(totalPayable)}
-          </p>
+          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
+            <Link to="/student/fees" className="text-indigo-600 hover:underline font-medium">
+              Fee Details &rarr;
+            </Link>
+            <Link to="/student/online-payments" className="inline-flex items-center gap-1 text-teal-600 hover:underline font-semibold">
+              <CreditCard className="w-3 h-3" /> Online Payments
+            </Link>
+          </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
@@ -239,94 +214,6 @@ export default function StudentDashboard() {
               </div>
             ))}
           </div>
-        </div>
-      )}
-
-      {/* Fee & Payment Status */}
-      {(paymentMessage || paymentError) && (
-        <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
-          paymentMessage
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-            : 'bg-rose-50 border-rose-200 text-rose-700'
-        }`}>
-          {paymentMessage ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
-          <span>{paymentMessage || paymentError}</span>
-        </div>
-      )}
-
-      {fees.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Wallet className="w-5 h-5 text-teal-600" />
-              <span>Fee Dues & Online Payment</span>
-            </h2>
-            {!razorpayStatus.configured && (
-              <span className="text-[11px] text-slate-400">Online payment gateway not configured</span>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500 text-left">
-                  <th className="py-2 pr-3">Academic Year</th>
-                  <th className="py-2 px-3">Net Payable</th>
-                  <th className="py-2 px-3">Paid</th>
-                  <th className="py-2 px-3">Pending</th>
-                  <th className="py-2 px-3">Status</th>
-                  <th className="py-2 pl-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {fees.map((f) => (
-                  <tr key={f.id}>
-                    <td className="py-2.5 pr-3 font-medium">{f.academicYear}</td>
-                    <td className="py-2.5 px-3">{fmt(f.netPayable)}</td>
-                    <td className="py-2.5 px-3 text-emerald-600 font-semibold">{fmt(f.paidAmount)}</td>
-                    <td className="py-2.5 px-3 text-rose-600 font-semibold">{fmt(f.pendingBalance)}</td>
-                    <td className="py-2.5 px-3"><StatusBadge status={f.status} /></td>
-                    <td className="py-2.5 pl-3 text-right">
-                      {f.pendingBalance > 0 ? (
-                        <button
-                          onClick={() => handlePayOnline(f)}
-                          disabled={!razorpayStatus.configured || Boolean(payingFeeId)}
-                          title={!razorpayStatus.configured ? 'Configure RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in backend/.env' : 'Pay pending fee via Razorpay'}
-                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          {payingFeeId === f.id ? 'Processing...' : 'Pay Now'}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] font-medium text-emerald-600">Settled</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {payments.length > 0 && (
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-              <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">Payment History & Receipts</h3>
-              <div className="space-y-1.5">
-                {payments.filter((p) => p.status === 'COMPLETED').map((p) => (
-                  <div key={p.id} className="flex items-center justify-between text-xs py-1">
-                    <span>
-                      <span className="font-mono font-semibold">{p.receiptNumber}</span> &bull; {p.paymentDate} &bull; {fmt(p.amount)}
-                    </span>
-                    <button
-                      onClick={() => downloadReceiptPDF(p, schoolSettings)}
-                      className="text-indigo-600 hover:underline flex items-center gap-1 text-[11px]"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Receipt PDF
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
 

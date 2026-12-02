@@ -1,0 +1,300 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  CreditCard,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  FileText,
+  ShieldCheck
+} from 'lucide-react';
+import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
+import { downloadReceiptPDF } from '../../services/receiptPdfService';
+import StatusBadge from '../../components/StatusBadge';
+
+const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+
+export default function StudentOnlinePayments() {
+  const { user } = useAuth();
+  const [profile, setProfile] = useState(null);
+  const [fees, setFees] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [schoolSettings, setSchoolSettings] = useState({});
+  const [razorpayStatus, setRazorpayStatus] = useState({ configured: false, mode: 'test' });
+
+  const [selectedFeeId, setSelectedFeeId] = useState('');
+  const [payAmount, setPayAmount] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [paymentState, setPaymentState] = useState('idle'); // idle | processing | success | failed
+  const [statusMessage, setStatusMessage] = useState('');
+
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      const [meRes, feeRes, payRes, setRes, rzpRes] = await Promise.allSettled([
+        api.get('/auth/me'),
+        api.get('/accounts/student-fees'),
+        api.get('/accounts/fee-payments'),
+        api.get('/settings'),
+        api.get('/accounts/razorpay/config'),
+      ]);
+
+      if (meRes.status === 'fulfilled' && meRes.value.data?.success) {
+        setProfile(meRes.value.data.user?.linkedProfile || null);
+      }
+      if (feeRes.status === 'fulfilled' && feeRes.value.data?.success) {
+        const list = feeRes.value.data.data || [];
+        setFees(list);
+        const firstPending = list.find((f) => Number(f.pendingBalance || 0) > 0);
+        if (firstPending) {
+          setSelectedFeeId((prev) => prev || firstPending.id);
+          setPayAmount((prev) => prev || String(firstPending.pendingBalance));
+        }
+      }
+      if (payRes.status === 'fulfilled' && payRes.value.data?.success) {
+        setPayments(payRes.value.data.data || []);
+      }
+      if (setRes.status === 'fulfilled' && setRes.value.data?.success) {
+        setSchoolSettings(setRes.value.data.data || {});
+      }
+      if (rzpRes.status === 'fulfilled' && rzpRes.value.data?.success) {
+        setRazorpayStatus(rzpRes.value.data.data || { configured: false });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const pendingFees = fees.filter((f) => Number(f.pendingBalance || 0) > 0);
+  const selectedFee = fees.find((f) => f.id === selectedFeeId) || pendingFees[0] || null;
+  const totalOutstanding = fees.reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
+
+  const handleSelectFee = (feeId) => {
+    setSelectedFeeId(feeId);
+    const found = fees.find((f) => f.id === feeId);
+    setPayAmount(found ? String(found.pendingBalance || 0) : '');
+    setPaymentState('idle');
+    setStatusMessage('');
+  };
+
+  const handlePayNow = async (e) => {
+    e.preventDefault();
+    if (!selectedFee || paymentState === 'processing' || !razorpayStatus.configured) return;
+
+    const amt = Number(payAmount);
+    if (!Number.isFinite(amt) || amt <= 0 || amt > Number(selectedFee.pendingBalance || 0)) {
+      setPaymentState('failed');
+      setStatusMessage(`Enter a valid amount between ₹1 and ${fmt(selectedFee.pendingBalance)}.`);
+      return;
+    }
+
+    setPaymentState('processing');
+    setStatusMessage('Initializing secure Razorpay order...');
+
+    await payFeeWithRazorpay({
+      studentFeeId: selectedFee.id,
+      amount: amt,
+      studentName: profile?.fullName || user?.fullName || user?.name,
+      email: profile?.email || user?.email,
+      contact: profile?.guardianPhone || '',
+      onSuccess: async (paymentData, receiptData) => {
+        setPaymentState('success');
+        setStatusMessage(
+          `Payment verified! Receipt ${receiptData?.receiptNumber || paymentData?.receiptNumber || ''} generated.`
+        );
+        await loadData();
+      },
+      onError: (err) => {
+        setPaymentState('failed');
+        setStatusMessage(err?.response?.data?.message || err?.message || 'Payment was not completed.');
+      },
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[40vh]">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 max-w-5xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <CreditCard className="w-5 h-5 text-indigo-600" />
+            <span>Online Fee Payments</span>
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Pay pending school fees securely via Razorpay and download verified payment receipts
+          </p>
+        </div>
+
+        <Link
+          to="/student/fees"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>View Fee Details</span>
+        </Link>
+      </div>
+
+      {/* Payment Checkout Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <p className="text-xs text-slate-500">Total Outstanding Balance</p>
+            <p className={`text-2xl font-bold ${totalOutstanding > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+              {fmt(totalOutstanding)}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            {razorpayStatus.configured ? (
+              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                Razorpay Gateway Ready ({razorpayStatus.mode === 'live' ? 'Live' : 'Test Mode'})
+              </span>
+            ) : (
+              <span className="text-amber-700 dark:text-amber-400 font-medium">
+                Payment gateway not configured
+              </span>
+            )}
+          </div>
+        </div>
+
+        {paymentState === 'processing' && (
+          <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs flex items-center gap-2">
+            <Clock className="w-4 h-4 animate-spin shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
+        {paymentState === 'success' && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
+        {paymentState === 'failed' && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
+
+        {pendingFees.length === 0 ? (
+          <div className="py-4 text-xs text-slate-500">
+            All assigned fees are currently settled. No pending payment is due.
+          </div>
+        ) : (
+          <form onSubmit={handlePayNow} className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Select Pending Fee Record
+              </label>
+              <select
+                value={selectedFee?.id || ''}
+                onChange={(e) => handleSelectFee(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                {pendingFees.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.academicYear} — Pending: {fmt(f.pendingBalance)} (Due: {f.dueDate || 'N/A'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Payable Amount (₹)
+              </label>
+              <input
+                type="number"
+                min="1"
+                max={selectedFee?.pendingBalance || 0}
+                step="1"
+                required
+                value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                disabled={!razorpayStatus.configured || !selectedFee || selectedFee.pendingBalance <= 0 || paymentState === 'processing'}
+                className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>{paymentState === 'processing' ? 'Processing...' : 'Pay Now'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Payment History & Receipts */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Payment History & Receipts</h2>
+        </div>
+
+        {payments.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">No fee payments recorded yet.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 uppercase text-[10px] border-b border-slate-100 dark:border-slate-800">
+                <tr>
+                  <th className="px-4 py-3 text-left">Receipt #</th>
+                  <th className="px-4 py-3 text-left">Transaction ID</th>
+                  <th className="px-4 py-3 text-left">Gateway / Ref ID</th>
+                  <th className="px-4 py-3 text-left">Date</th>
+                  <th className="px-4 py-3 text-left">Method</th>
+                  <th className="px-4 py-3 text-right">Amount</th>
+                  <th className="px-4 py-3 text-left">Status</th>
+                  <th className="px-4 py-3 text-right">Receipt</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {payments.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-4 py-3 font-mono font-semibold">{p.receiptNumber || '—'}</td>
+                    <td className="px-4 py-3 font-mono text-slate-500">{p.transactionId || '—'}</td>
+                    <td className="px-4 py-3 font-mono text-slate-500">{p.razorpayPaymentId || p.transactionRef || '—'}</td>
+                    <td className="px-4 py-3">{p.paymentDate || '—'}</td>
+                    <td className="px-4 py-3 capitalize">{String(p.paymentMethod || '').replace('_', ' ')}</td>
+                    <td className="px-4 py-3 text-right font-semibold">{fmt(p.amount)}</td>
+                    <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
+                    <td className="px-4 py-3 text-right">
+                      {p.status === 'COMPLETED' ? (
+                        <button
+                          onClick={() => downloadReceiptPDF(p, schoolSettings)}
+                          className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
+                        >
+                          <Download className="w-3.5 h-3.5" /> PDF
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
