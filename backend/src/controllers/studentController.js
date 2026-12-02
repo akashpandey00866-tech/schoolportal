@@ -6,6 +6,9 @@ const Teacher = require('../models/Teacher');
 const ClassModel = require('../models/Class');
 const Section = require('../models/Section');
 const AcademicSession = require('../models/AcademicSession');
+const StudentFee = require('../models/StudentFee');
+const FeePayment = require('../models/FeePayment');
+const Result = require('../models/Result');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 
@@ -425,6 +428,35 @@ async function updateStudent(req, res) {
 
         await doc.save(opts);
 
+        // Single-source-of-truth propagation to linked user, fee, payment, and result records
+        const feeUpdate = {};
+        const paymentUpdate = {};
+        const resultUpdate = {};
+        const userUpdate = {};
+        if (fullName !== undefined) {
+          userUpdate.fullName = doc.fullName;
+          feeUpdate.studentName = doc.fullName;
+          paymentUpdate.studentName = doc.fullName;
+          resultUpdate.studentName = doc.fullName;
+        }
+        if (rollNumber !== undefined) resultUpdate.rollNumber = doc.rollNumber;
+        if (nextClassId !== undefined) feeUpdate.classId = doc.classId;
+        if (nextSectionId !== undefined) feeUpdate.sectionId = doc.sectionId;
+        if (status !== undefined) userUpdate.isActive = doc.status === 'active';
+
+        if (doc.userId && Object.keys(userUpdate).length > 0) {
+          await User.updateOne({ _id: doc.userId }, { $set: userUpdate }, opts);
+        }
+        if (Object.keys(feeUpdate).length > 0) {
+          await StudentFee.updateMany({ studentId: doc._id }, { $set: feeUpdate }, opts);
+        }
+        if (Object.keys(paymentUpdate).length > 0) {
+          await FeePayment.updateMany({ studentId: doc._id }, { $set: paymentUpdate }, opts);
+        }
+        if (Object.keys(resultUpdate).length > 0) {
+          await Result.updateMany({ studentId: doc._id }, { $set: resultUpdate }, opts);
+        }
+
         await recordAudit(
           req,
           {
@@ -476,6 +508,40 @@ async function updateStudent(req, res) {
 
     await studentRef.update(updates);
     const updatedSnap = await studentRef.get();
+    const updatedData = updatedSnap.data();
+
+    // Propagate updates to linked User, StudentFee, FeePayment, and Result records
+    if (existing.userId && (fullName !== undefined || status !== undefined)) {
+      const uPatch = {};
+      if (fullName !== undefined) { uPatch.fullName = updatedData.fullName; uPatch.name = updatedData.fullName; }
+      if (status !== undefined) uPatch.isActive = updatedData.status === 'active';
+      await db.collection(COLLECTIONS.USERS).doc(existing.userId).update(uPatch).catch(() => {});
+    }
+    if (fullName !== undefined || nextClassId !== undefined || nextSectionId !== undefined) {
+      const sfSnap = await db.collection(COLLECTIONS.STUDENT_FEES).where('studentId', '==', id).get();
+      for (const sfDoc of sfSnap.docs) {
+        const sfPatch = {};
+        if (fullName !== undefined) sfPatch.studentName = updatedData.fullName;
+        if (nextClassId !== undefined) sfPatch.classId = updatedData.classId;
+        if (nextSectionId !== undefined) sfPatch.sectionId = updatedData.sectionId;
+        await db.collection(COLLECTIONS.STUDENT_FEES).doc(sfDoc.id).update(sfPatch);
+      }
+    }
+    if (fullName !== undefined) {
+      const fpSnap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('studentId', '==', id).get();
+      for (const fpDoc of fpSnap.docs) {
+        await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(fpDoc.id).update({ studentName: updatedData.fullName });
+      }
+    }
+    if (fullName !== undefined || rollNumber !== undefined) {
+      const rSnap = await db.collection(COLLECTIONS.RESULTS).where('studentId', '==', id).get();
+      for (const rDoc of rSnap.docs) {
+        const rPatch = {};
+        if (fullName !== undefined) rPatch.studentName = updatedData.fullName;
+        if (rollNumber !== undefined) rPatch.rollNumber = updatedData.rollNumber;
+        await db.collection(COLLECTIONS.RESULTS).doc(rDoc.id).update(rPatch);
+      }
+    }
 
     await recordAudit(req, {
       action: 'UPDATE_STUDENT',
@@ -487,7 +553,7 @@ async function updateStudent(req, res) {
       newValues: updatedSnap.data(),
     });
 
-    return res.json({ success: true, message: 'Student profile updated successfully.' });
+    return res.json({ success: true, message: 'Student profile updated successfully.', data: { id, ...updatedData } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }

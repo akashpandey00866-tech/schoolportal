@@ -47,17 +47,26 @@ export async function payFeeWithRazorpay({
       throw new Error(orderRes.data?.message || 'Could not initialize payment order.');
     }
 
-    const { order, keyId } = orderRes.data.data;
+    const payload = orderRes.data.data || {};
+    const orderId = payload.orderId || payload.order?.id;
+    const orderAmount = payload.amount ?? payload.order?.amount;
+    const currency = payload.currency || payload.order?.currency || 'INR';
+    const receiptNumber = payload.receiptNumber || payload.order?.receipt || studentFeeId;
+    const keyId = payload.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
+
+    if (!orderId || !orderAmount || !keyId) {
+      throw new Error('Incomplete Razorpay order response from server.');
+    }
 
     const options = {
-      key: keyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
-      amount: order.amount,
-      currency: order.currency || 'INR',
+      key: keyId,
+      amount: orderAmount,
+      currency,
       name: 'St. Xavier Senior Secondary School',
-      description: `School Fee Payment (${order.receipt || studentFeeId})`,
-      order_id: order.id,
+      description: `School Fee Payment (${receiptNumber})`,
+      order_id: orderId,
       prefill: {
-        name: studentName || '',
+        name: studentName || payload.studentName || '',
         email: email || '',
         contact: contact || '',
       },
@@ -70,7 +79,7 @@ export async function payFeeWithRazorpay({
             razorpay_signature: response.razorpay_signature,
           });
           if (verifyRes.data?.success) {
-            onSuccess && onSuccess(verifyRes.data.data);
+            onSuccess && onSuccess(verifyRes.data.data, verifyRes.data.receipt);
           } else {
             onError && onError(new Error(verifyRes.data?.message || 'Payment verification failed.'));
           }

@@ -41,6 +41,9 @@ function loadStore() {
 }
 
 function saveStore() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Local JSON writes are disabled in production mode. MongoDB Atlas is required.');
+  }
   const dbFile = getDbFilePath();
   ensureDir(dbFile);
   try {

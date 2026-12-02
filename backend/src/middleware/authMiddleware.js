@@ -68,6 +68,13 @@ async function authenticate(req, res, next) {
         });
       }
     } else {
+      if (config.isProduction) {
+        return res.status(503).json({
+          success: false,
+          message: 'Firebase Admin authentication is required in production mode.',
+          errorCode: 'FIREBASE_REQUIRED_IN_PROD',
+        });
+      }
       if (!config.jwtSecret) {
         return res.status(503).json({
           success: false,

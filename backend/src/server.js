@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const config = require('./config/env');
-const { connectMongoDB, getDatabaseStatus } = require('./config/database');
+const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./config/database');
 const { isUsingLiveFirebase } = require('./config/firebase');
 const requestContextMiddleware = require('./middleware/requestContextMiddleware');
 const { mongoSanitizeMiddleware } = require('./middleware/sanitizeMiddleware');
@@ -56,7 +56,15 @@ if (config.nodeEnv !== 'test') {
 }
 
 // ----- Razorpay webhook raw body capture (must be BEFORE json parser) -----
-app.use('/api/webhooks/razorpay', express.raw({ type: 'application/json' }));
+app.use(
+  '/api/webhooks/razorpay',
+  express.raw({
+    type: 'application/json',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 // Request parsing
 app.use(express.json({ limit: '10mb' }));
@@ -101,10 +109,22 @@ app.get('/api/health', (req, res) => {
       },
       razorpay: {
         configured: razorpayConfigured,
-        mode: razorpayConfigured ? 'active' : 'disabled',
+        mode: razorpayConfigured ? (config.razorpay.keyId?.startsWith('rzp_live_') ? 'live' : 'test') : 'disabled',
       },
     },
   });
+});
+
+// Production safety guard: never silently fall back to local JSON when MongoDB is disconnected
+app.use('/api', (req, res, next) => {
+  if (config.isProduction && !isMongoConnected()) {
+    return res.status(503).json({
+      success: false,
+      message: 'Database service unavailable. MongoDB connection is required in production.',
+      errorCode: 'MONGODB_UNAVAILABLE',
+    });
+  }
+  return next();
 });
 
 // API Routes
@@ -167,18 +187,24 @@ app.use((err, req, res, next) => {
 const PORT = config.port;
 
 async function startServer() {
-  // Attempt MongoDB connection (non-blocking — app falls back to local JSON if unconfigured)
   const mongoOk = await connectMongoDB();
   if (mongoOk) {
     console.log('[Startup] MongoDB connected successfully.');
   } else {
     const status = getDatabaseStatus();
+    if (config.isProduction) {
+      throw new Error(`[Production Startup Blocked] MongoDB connection is required in production. (${status.lastError || status.mode})`);
+    }
     if (status.mode === 'unconfigured') {
       console.log('[Startup] MongoDB not configured — running with local JSON store.');
     } else {
       console.warn('[Startup] MongoDB connection failed:', status.lastError);
       console.warn('[Startup] Falling back to local JSON store.');
     }
+  }
+
+  if (config.isProduction && !isUsingLiveFirebase()) {
+    throw new Error('[Production Startup Blocked] Firebase Admin SDK credentials are required in production.');
   }
 
   app.listen(PORT, () => {

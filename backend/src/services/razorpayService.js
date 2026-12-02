@@ -5,10 +5,20 @@ const config = require('../config/env');
 let razorpayClient = null;
 
 function isRazorpayConfigured() {
-  return Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+  const hasKeys = Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+  if (!hasKeys) return false;
+  const isLiveKey = config.razorpay.keyId.startsWith('rzp_live_');
+  const wantsLive = config.razorpay.mode === 'live';
+  // Prevent accidental live charges when RAZORPAY_MODE !== 'live', or test keys in live mode
+  if (isLiveKey && !wantsLive) return false;
+  if (wantsLive && (!config.isProduction || !isLiveKey)) return false;
+  return true;
 }
 
 function getRazorpayClient() {
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RAZORPAY_CLIENT) {
+    return global.__MOCK_RAZORPAY_CLIENT;
+  }
   if (!isRazorpayConfigured()) {
     return null;
   }

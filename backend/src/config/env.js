@@ -40,6 +40,7 @@ const config = {
     keyId: process.env.RAZORPAY_KEY_ID || '',
     keySecret: process.env.RAZORPAY_KEY_SECRET || '',
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+    mode: (process.env.RAZORPAY_MODE || 'test').toLowerCase(),
   },
 
   // Optional SMTP Email configuration for account invitations

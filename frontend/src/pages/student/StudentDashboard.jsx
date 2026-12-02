@@ -74,6 +74,7 @@ export default function StudentDashboard() {
   }, []);
 
   const handlePayOnline = async (fee) => {
+    if (payingFeeId || Number(fee.pendingBalance || 0) <= 0) return;
     setPaymentError('');
     setPaymentMessage('');
     setPayingFeeId(fee.id);
@@ -286,15 +287,18 @@ export default function StudentDashboard() {
                     <td className="py-2.5 px-3 text-rose-600 font-semibold">{fmt(f.pendingBalance)}</td>
                     <td className="py-2.5 px-3"><StatusBadge status={f.status} /></td>
                     <td className="py-2.5 pl-3 text-right">
-                      {f.pendingBalance > 0 && razorpayStatus.configured && (
+                      {f.pendingBalance > 0 ? (
                         <button
                           onClick={() => handlePayOnline(f)}
-                          disabled={payingFeeId === f.id}
-                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                          disabled={!razorpayStatus.configured || Boolean(payingFeeId)}
+                          title={!razorpayStatus.configured ? 'Configure RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in backend/.env' : 'Pay pending fee via Razorpay'}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
-                          {payingFeeId === f.id ? 'Opening...' : 'Pay Now'}
+                          {payingFeeId === f.id ? 'Processing...' : 'Pay Now'}
                         </button>
+                      ) : (
+                        <span className="text-[11px] font-medium text-emerald-600">Settled</span>
                       )}
                     </td>
                   </tr>

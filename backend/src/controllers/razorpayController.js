@@ -352,7 +352,22 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       details: { source, orderId, paymentId },
     });
 
-    return { duplicate: false, payment: { id: pDoc.id, ...updatedPayment }, receipt: null };
+    const receiptObj = {
+      receiptNumber: pData.receiptNumber,
+      paymentId: pDoc.id,
+      studentFeeId: pData.studentFeeId,
+      studentId: pData.studentId,
+      studentName: pData.studentName,
+      studentEnrollment: pData.studentEnrollment,
+      amount: pData.amount,
+      paymentMethod: 'razorpay',
+      paymentDate: pData.paymentDate,
+      transactionId: pData.transactionId,
+      razorpayPaymentId: paymentId,
+      status: 'ISSUED',
+    };
+
+    return { duplicate: false, payment: { id: pDoc.id, ...updatedPayment }, receipt: receiptObj };
   });
 }
 
@@ -440,18 +455,32 @@ async function handleWebhook(req, res) {
       }
     } else if (eventName === 'payment.failed' && paymentEntity) {
       const orderId = paymentEntity.order_id;
-      if (isMongoConnected() && orderId) {
-        await FeePayment.updateOne(
-          { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
-          { $set: { status: 'FAILED', remarks: paymentEntity.error_description || 'Payment failed' } }
-        );
+      const errDesc = paymentEntity.error_description || 'Payment failed';
+      if (orderId) {
+        if (isMongoConnected()) {
+          await FeePayment.updateOne(
+            { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
+            { $set: { status: 'FAILED', remarks: errDesc } }
+          );
+        } else {
+          const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
+          for (const d of snap.docs) {
+            if (d.data().status !== 'COMPLETED') {
+              await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
+                status: 'FAILED',
+                remarks: errDesc,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        }
       }
       await recordAudit(req, {
         action: 'RAZORPAY_PAYMENT_FAILED',
         status: 'FAILURE',
         module: 'razorpay',
         entityId: orderId || '',
-        reason: paymentEntity.error_description || 'Payment failed',
+        reason: errDesc,
       });
     }
 

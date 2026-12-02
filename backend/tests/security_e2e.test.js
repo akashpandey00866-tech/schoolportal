@@ -244,4 +244,38 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     });
     assert.strictEqual(notifRes.status, 200);
   });
+
+  test('Phase 2 & 5: Student name update propagates to fees, payments & results; Admin Dashboard returns full analytics', async () => {
+    const newName = 'Aarav Verma Updated';
+    const patchRes = await fetch(`${baseUrl}/api/students/std_001`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ fullName: newName }),
+    });
+    assert.strictEqual(patchRes.status, 200);
+
+    const feesRes = await (
+      await fetch(`${baseUrl}/api/accounts/student-fees`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      })
+    ).json();
+    assert.strictEqual(feesRes.data[0].studentName, newName);
+
+    const resultsRes = await (
+      await fetch(`${baseUrl}/api/results`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      })
+    ).json();
+    assert.strictEqual(resultsRes.data[0].studentName, newName);
+
+    const dashRes = await (
+      await fetch(`${baseUrl}/api/dashboard/stats`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    assert.ok(dashRes.data.academicAnalytics);
+    assert.ok(dashRes.data.financialSummary);
+    assert.ok(Array.isArray(dashRes.data.financialSummary.monthlyFeeTrend));
+    assert.ok(dashRes.data.filterOptions);
+  });
 });

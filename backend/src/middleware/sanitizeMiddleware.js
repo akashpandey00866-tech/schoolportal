@@ -6,7 +6,7 @@ function sanitizeObject(value) {
   if (Array.isArray(value)) {
     return value.map(sanitizeObject);
   }
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
+  if (value && typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
     const clean = {};
     for (const [key, val] of Object.entries(value)) {
       if (key.startsWith('$') || key.includes('.')) {
