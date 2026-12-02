@@ -6,6 +6,7 @@ import { ThemeProvider } from './context/ThemeContext';
 // Components
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute';
 
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage';
@@ -26,6 +27,7 @@ import PromotionsManagement from './pages/admin/PromotionsManagement';
 import UsersManagement from './pages/admin/UsersManagement';
 import SchoolSettings from './pages/admin/SchoolSettings';
 import AuditLogsPage from './pages/admin/AuditLogsPage';
+
 // Accounts Pages
 import AccountsDashboard from './pages/accounts/AccountsDashboard.jsx';
 import ExpenseManagement from './pages/accounts/ExpenseManagement.jsx';
@@ -85,11 +87,12 @@ function RootRedirect() {
   if (loading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
 
+  if (activePortal === 'accounts') return <Navigate to="/accounts" replace />;
   if (activePortal === 'teacher') return <Navigate to="/teacher" replace />;
   if (activePortal === 'student') return <Navigate to="/student" replace />;
   if (activePortal === 'result_publication') return <Navigate to="/publication" replace />;
 
-  return <Navigate to="/admin" replace />;
+  return <Navigate to={getHomePathForUser(user)} replace />;
 }
 
 export default function App() {
@@ -108,7 +111,7 @@ export default function App() {
             {/* Authenticated Portals Layout */}
             <Route element={<PortalLayout />}>
               {/* Admin Portal */}
-              <Route path="/admin">
+              <Route path="/admin" element={<ProtectedRoute allowedRoles={['super_admin', 'admin']} />}>
                 <Route index element={<AdminDashboard />} />
                 <Route path="students" element={<StudentsManagement />} />
                 <Route path="teachers" element={<TeachersManagement />} />
@@ -123,20 +126,51 @@ export default function App() {
                 <Route path="users" element={<UsersManagement />} />
                 <Route path="settings" element={<SchoolSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
-                {/* Accounts routes */}
+
+                {/* Accounts sub-routes under /admin/accounts */}
                 <Route path="accounts" element={<AccountsDashboard />} />
                 <Route path="accounts/fee-structures" element={<FeeStructures />} />
                 <Route path="accounts/student-fees" element={<StudentFees />} />
                 <Route path="accounts/fee-collection" element={<FeeCollection />} />
                 <Route path="accounts/receipts" element={<FeeReceipts />} />
                 <Route path="accounts/expenses" element={<ExpenseManagement />} />
-                <Route path="accounts/salaries" element={<SalaryManagement />} />
+                <Route
+                  path="accounts/salaries"
+                  element={
+                    <ProtectedRoute allowedRoles={['super_admin', 'accounts_admin']}>
+                      <SalaryManagement />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="accounts/discounts" element={<DiscountManagement />} />
                 <Route path="accounts/reports" element={<Reports />} />
               </Route>
 
+              {/* Dedicated Accounts Portal (/accounts/*) */}
+              <Route
+                path="/accounts"
+                element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'accounts_admin', 'accounts_staff']} />}
+              >
+                <Route index element={<AccountsDashboard />} />
+                <Route path="fee-structures" element={<FeeStructures />} />
+                <Route path="student-fees" element={<StudentFees />} />
+                <Route path="fee-collection" element={<FeeCollection />} />
+                <Route path="receipts" element={<FeeReceipts />} />
+                <Route path="expenses" element={<ExpenseManagement />} />
+                <Route
+                  path="salaries"
+                  element={
+                    <ProtectedRoute allowedRoles={['super_admin', 'accounts_admin']}>
+                      <SalaryManagement />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="discounts" element={<DiscountManagement />} />
+                <Route path="reports" element={<Reports />} />
+              </Route>
+
               {/* Teacher Portal */}
-              <Route path="/teacher">
+              <Route path="/teacher" element={<ProtectedRoute allowedRoles={['super_admin', 'teacher']} />}>
                 <Route index element={<TeacherDashboard />} />
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
@@ -144,14 +178,14 @@ export default function App() {
               </Route>
 
               {/* Student Portal */}
-              <Route path="/student">
+              <Route path="/student" element={<ProtectedRoute allowedRoles={['super_admin', 'student']} />}>
                 <Route index element={<StudentDashboard />} />
                 <Route path="marksheets" element={<StudentDashboard />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>
 
               {/* Dedicated Result Publication Portal */}
-              <Route path="/publication">
+              <Route path="/publication" element={<ProtectedRoute allowedRoles={['super_admin', 'admin']} />}>
                 <Route index element={<ResultPublicationPortal />} />
                 <Route path="*" element={<ResultPublicationPortal />} />
               </Route>
@@ -165,4 +199,3 @@ export default function App() {
     </ThemeProvider>
   );
 }
-

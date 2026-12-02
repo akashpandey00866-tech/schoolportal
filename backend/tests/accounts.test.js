@@ -1,4 +1,12 @@
 // Accounts Department API integration tests
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.NODE_ENV = 'test';
+const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_accounts_test_${process.pid}_${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TEST_DB_FILE;
+
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const app = require('../src/server');
@@ -10,14 +18,20 @@ let superAdminToken = '';
 
 before(async () => {
   await runSeed();
-  server = app.listen(0, '127.0.0.1', () => {
-    const port = server.address().port;
-    baseUrl = `http://127.0.0.1:${port}`;
+  return new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      baseUrl = `http://127.0.0.1:${port}`;
+      resolve();
+    });
   });
 });
 
 after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
+  if (fs.existsSync(TEST_DB_FILE)) {
+    fs.unlinkSync(TEST_DB_FILE);
+  }
 });
 
 describe('Accounts Department Endpoints', async () => {

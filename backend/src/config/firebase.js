@@ -123,5 +123,7 @@ module.exports = {
     STAFF_SALARIES: 'staffSalaries',
     DISCOUNTS: 'discounts',
     TRANSACTIONS: 'transactions',
+    ATTENDANCE: 'attendance',
+    NOTIFICATIONS: 'notifications',
   }
 };

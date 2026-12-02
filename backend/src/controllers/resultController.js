@@ -1,16 +1,60 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const Result = require('../models/Result');
+const ResultHistory = require('../models/ResultHistory');
+const Student = require('../models/Student');
+const Subject = require('../models/Subject');
+const Marks = require('../models/Marks');
+const Teacher = require('../models/Teacher');
+const SchoolSetting = require('../models/SchoolSetting');
+const Notification = require('../models/Notification');
 const {
   calculateSubjectResult,
   calculateStudentResult,
-  assignClassRanks
+  assignClassRanks,
 } = require('../services/calculationService');
-const { logAudit } = require('../services/auditService');
+const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 
-/**
- * Record a state transition in resultHistory collection
- */
-async function recordResultHistory(resultId, { previousStatus, newStatus, action, performedBy, reason = null }) {
+async function getTeacherClassIds(user) {
+  if (!user.teacherId) return [];
+  if (isMongoConnected()) {
+    const t = await Teacher.findById(user.teacherId);
+    return (t?.assignedClasses || []).map((ac) => String(ac.classId));
+  }
+  const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+  if (!tSnap.exists) return [];
+  return (tSnap.data().assignedClasses || []).map((ac) => String(ac.classId));
+}
+
+async function recordResultHistoryEntry(
+  resultId,
+  { previousStatus, newStatus, action, performedBy, reason = null },
+  session = null
+) {
   try {
+    if (isMongoConnected()) {
+      await ResultHistory.create(
+        [
+          {
+            resultId,
+            previousStatus,
+            newStatus,
+            action,
+            performedBy: {
+              userId: performedBy._id || null,
+              email: performedBy.email || '',
+              name: performedBy.fullName || performedBy.name || '',
+              role: performedBy.role || '',
+            },
+            reason,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        session ? { session } : {}
+      );
+      return;
+    }
+
     await db.collection(COLLECTIONS.RESULT_HISTORY).add({
       resultId,
       previousStatus,
@@ -20,34 +64,66 @@ async function recordResultHistory(resultId, { previousStatus, newStatus, action
         uid: performedBy.uid,
         email: performedBy.email,
         name: performedBy.name,
-        role: performedBy.role
+        role: performedBy.role,
       },
       reason,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   } catch (err) {
     console.error('Failed to record result history:', err.message);
   }
 }
 
-/**
- * Get results list with role-based visibility filters
- */
 async function getResults(req, res) {
   try {
     const { classId, sectionId, sessionId, workflowStatus, studentId } = req.query;
 
+    if (isMongoConnected()) {
+      const filter = {};
+      if (req.user.role === 'student' && !req.user.isOwner) {
+        if (!req.user.studentId) {
+          return res.status(403).json({ success: false, message: 'Student profile not linked.' });
+        }
+        filter.studentId = req.user.studentId;
+        filter.workflowStatus = 'PUBLISHED';
+      } else if (req.user.role === 'teacher' && !req.user.isOwner) {
+        const allowedClasses = await getTeacherClassIds(req.user);
+        if (classId && !allowedClasses.includes(String(classId))) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
+        }
+        filter.classId = classId || { $in: allowedClasses };
+        if (sectionId) filter.sectionId = sectionId;
+        if (sessionId) filter.sessionId = sessionId;
+        if (workflowStatus) filter.workflowStatus = workflowStatus;
+        if (studentId) filter.studentId = studentId;
+      } else {
+        if (studentId) filter.studentId = studentId;
+        if (classId) filter.classId = classId;
+        if (sectionId) filter.sectionId = sectionId;
+        if (sessionId) filter.sessionId = sessionId;
+        if (workflowStatus) filter.workflowStatus = workflowStatus;
+      }
+
+      const docs = await Result.find(filter);
+      const results = docs.map((d) => d.toJSON());
+      results.sort((a, b) => {
+        const rA = parseInt(a.rollNumber, 10);
+        const rB = parseInt(b.rollNumber, 10);
+        if (!isNaN(rA) && !isNaN(rB)) return rA - rB;
+        return (a.studentName || '').localeCompare(b.studentName || '');
+      });
+
+      return res.json({ success: true, count: results.length, data: results });
+    }
+
     let query = db.collection(COLLECTIONS.RESULTS);
 
-    // If requester is a Student:
-    // STRICT SECURITY: Students can ONLY view their own PUBLISHED results!
     if (req.user.role === 'student' && !req.user.isOwner) {
       if (!req.user.studentId) {
         return res.status(403).json({ success: false, message: 'Student profile not linked.' });
       }
       query = query.where('studentId', '==', req.user.studentId).where('workflowStatus', '==', 'PUBLISHED');
     } else {
-      // Admin or Teacher
       if (studentId) query = query.where('studentId', '==', studentId);
       if (classId) query = query.where('classId', '==', classId);
       if (sectionId) query = query.where('sectionId', '==', sectionId);
@@ -56,9 +132,13 @@ async function getResults(req, res) {
     }
 
     const snap = await query.get();
-    let results = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    let results = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
-    // Sort by rollNumber or studentName
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const allowedClasses = await getTeacherClassIds(req.user);
+      results = results.filter((r) => allowedClasses.includes(String(r.classId)));
+    }
+
     results.sort((a, b) => {
       const rA = parseInt(a.rollNumber, 10);
       const rB = parseInt(b.rollNumber, 10);
@@ -66,32 +146,38 @@ async function getResults(req, res) {
       return (a.studentName || '').localeCompare(b.studentName || '');
     });
 
-    return res.json({
-      success: true,
-      count: results.length,
-      data: results
-    });
+    return res.json({ success: true, count: results.length, data: results });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Get single detailed result record
- */
 async function getResultById(req, res) {
   try {
     const { id } = req.params;
-    const snap = await db.collection(COLLECTIONS.RESULTS).doc(id).get();
-    if (!snap.exists) {
-      return res.status(404).json({ success: false, message: 'Result record not found.' });
+    let result = null;
+
+    if (isMongoConnected()) {
+      const doc = await Result.findById(id);
+      if (!doc) return res.status(404).json({ success: false, message: 'Result record not found.' });
+      result = doc.toJSON();
+    } else {
+      const snap = await db.collection(COLLECTIONS.RESULTS).doc(id).get();
+      if (!snap.exists) {
+        return res.status(404).json({ success: false, message: 'Result record not found.' });
+      }
+      result = { id: snap.id, ...snap.data() };
     }
 
-    const result = snap.data();
-
-    // Security check for students
     if (req.user.role === 'student' && !req.user.isOwner) {
-      if (result.studentId !== req.user.studentId) {
+      if (String(result.studentId) !== String(req.user.studentId)) {
+        await recordSecurityEvent(req, {
+          action: 'UNAUTHORIZED_RESULT_VIEW',
+          status: 'DENIED',
+          module: 'results',
+          entityId: id,
+          reason: 'Student attempted to view another student result.',
+        });
         return res.status(403).json({ success: false, message: 'Unauthorized: Cannot view another student’s result.' });
       }
       if (result.workflowStatus !== 'PUBLISHED') {
@@ -99,15 +185,19 @@ async function getResultById(req, res) {
       }
     }
 
-    return res.json({ success: true, data: { id: snap.id, ...result } });
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const allowedClasses = await getTeacherClassIds(req.user);
+      if (!allowedClasses.includes(String(result.classId))) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Result belongs to an unassigned class.' });
+      }
+    }
+
+    return res.json({ success: true, data: result });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Calculate results for an entire class-section based on entered marks and subject configs
- */
 async function calculateResults(req, res) {
   try {
     const { classId, sectionId, sessionId } = req.body;
@@ -115,40 +205,67 @@ async function calculateResults(req, res) {
     if (!classId || !sessionId) {
       return res.status(400).json({
         success: false,
-        message: 'classId and sessionId are required.'
+        message: 'classId and sessionId are required.',
       });
     }
 
-    // 1. Fetch Students
-    let sQuery = db.collection(COLLECTIONS.STUDENTS).where('currentClassId', '==', classId);
-    if (sectionId) sQuery = sQuery.where('currentSectionId', '==', sectionId);
-    const studentSnap = await sQuery.get();
-    const students = studentSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const allowed = await getTeacherClassIds(req.user);
+      if (!allowed.includes(String(classId))) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
+      }
+    }
+
+    let students = [];
+    let subjects = [];
+    let allMarks = [];
+    let schoolSettings = { passingPercentage: 33 };
+
+    if (isMongoConnected()) {
+      const stuFilter = { classId, status: { $ne: 'inactive' } };
+      if (sectionId) stuFilter.sectionId = sectionId;
+      const mFilter = { classId, sessionId };
+      if (sectionId) mFilter.sectionId = sectionId;
+
+      const [stuDocs, subDocs, marksDocs, settingsDoc] = await Promise.all([
+        Student.find(stuFilter),
+        Subject.find({ classId, isActive: { $ne: false } }),
+        Marks.find(mFilter),
+        SchoolSetting.findOne({ singletonKey: 'default' }),
+      ]);
+
+      students = stuDocs.map((d) => d.toJSON());
+      subjects = subDocs.map((d) => d.toJSON());
+      allMarks = marksDocs.map((d) => d.toJSON());
+      if (settingsDoc) schoolSettings = settingsDoc.toJSON();
+    } else {
+      let sQuery = db.collection(COLLECTIONS.STUDENTS).where('currentClassId', '==', classId);
+      if (sectionId) sQuery = sQuery.where('currentSectionId', '==', sectionId);
+      const studentSnap = await sQuery.get();
+      students = studentSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      const subSnap = await db.collection(COLLECTIONS.SUBJECTS).where('classId', '==', classId).get();
+      subjects = subSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      let mQuery = db
+        .collection(COLLECTIONS.MARKS)
+        .where('classId', '==', classId)
+        .where('sessionId', '==', sessionId);
+      if (sectionId) mQuery = mQuery.where('sectionId', '==', sectionId);
+      const marksSnap = await mQuery.get();
+      allMarks = marksSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      const settingsSnap = await db.collection(COLLECTIONS.SCHOOL_SETTINGS).doc('default').get();
+      if (settingsSnap.exists) schoolSettings = settingsSnap.data();
+    }
 
     if (students.length === 0) {
       return res.status(404).json({ success: false, message: 'No students found in the specified class/section.' });
     }
 
-    // 2. Fetch Subjects
-    const subSnap = await db.collection(COLLECTIONS.SUBJECTS).where('classId', '==', classId).get();
-    const subjects = subSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-    // 3. Fetch Marks
-    let mQuery = db.collection(COLLECTIONS.MARKS)
-      .where('classId', '==', classId)
-      .where('sessionId', '==', sessionId);
-    if (sectionId) mQuery = mQuery.where('sectionId', '==', sectionId);
-    const marksSnap = await mQuery.get();
-    const allMarks = marksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-    // 4. Fetch School Settings (for passing percentage)
-    const settingsSnap = await db.collection(COLLECTIONS.SCHOOL_SETTINGS).doc('default').get();
-    const schoolSettings = settingsSnap.exists ? settingsSnap.data() : { passingPercentage: 33 };
-
-    // Group marks by studentId and subjectId
-    const marksLookup = new Map(); // key: `${studentId}_${subjectId}` -> { st1, st2, st3, finalTheory, practical, isAbsent }
+    const marksLookup = new Map();
     for (const m of allMarks) {
-      const key = `${m.studentId}_${m.subjectId}`;
+      const key = `${String(m.studentId)}_${String(m.subjectId)}`;
       if (!marksLookup.has(key)) {
         marksLookup.set(key, { st1: 0, st2: 0, st3: 0, finalTheory: 0, practical: 0, isAbsent: false });
       }
@@ -166,40 +283,40 @@ async function calculateResults(req, res) {
       }
     }
 
-    // 5. Calculate for each student
     const calculatedStudentResults = [];
     for (const student of students) {
       const subjectResults = [];
-
       for (const sub of subjects) {
-        const markEntry = marksLookup.get(`${student.id}_${sub.id}`) || {
+        const markEntry = marksLookup.get(`${String(student.id)}_${String(sub.id)}`) || {
           st1: 0,
           st2: 0,
           st3: 0,
           finalTheory: 0,
           practical: 0,
-          isAbsent: false
+          isAbsent: false,
         };
 
         const subRes = calculateSubjectResult(markEntry, sub, {
           passingPercentage: schoolSettings.passingPercentage,
-          stMethod: 'BEST_OF_3'
+          stMethod: 'BEST_OF_3',
         });
         subjectResults.push(subRes);
       }
 
       const fullResult = calculateStudentResult(student, subjectResults, schoolSettings);
+      fullResult.sessionId = sessionId;
+      fullResult.classId = classId;
+      if (sectionId) fullResult.sectionId = sectionId;
       calculatedStudentResults.push(fullResult);
     }
 
-    // 6. Assign class ranks
     const finalRankedResults = assignClassRanks(calculatedStudentResults);
 
     return res.json({
       success: true,
       message: 'Results calculated successfully.',
       count: finalRankedResults.length,
-      data: finalRankedResults
+      data: finalRankedResults,
     });
   } catch (error) {
     console.error('[Calculate Results Error]:', error);
@@ -207,14 +324,66 @@ async function calculateResults(req, res) {
   }
 }
 
-/**
- * Save calculated results as DRAFT
- */
 async function saveDraftResults(req, res) {
   try {
-    const { results } = req.body; // Array of calculated student results
+    const { results } = req.body;
     if (!Array.isArray(results) || results.length === 0) {
       return res.status(400).json({ success: false, message: 'Invalid or empty results array.' });
+    }
+
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const allowed = await getTeacherClassIds(req.user);
+      for (const r of results) {
+        if (!allowed.includes(String(r.classId))) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
+        }
+      }
+    }
+
+    if (isMongoConnected()) {
+      const saved = await withMongoTransaction(async (session) => {
+        const out = [];
+        for (const r of results) {
+          const existing = await Result.findOne(
+            { studentId: r.studentId, sessionId: r.sessionId, classId: r.classId },
+            null,
+            session ? { session } : {}
+          );
+          if (existing && existing.workflowStatus === 'PUBLISHED') {
+            throw new Error(`Published result for ${r.studentName || r.studentId} cannot be overwritten directly.`);
+          }
+          const nextStatus = existing?.workflowStatus === 'REJECTED' ? 'REJECTED' : 'DRAFT';
+          const doc = await Result.findOneAndUpdate(
+            { studentId: r.studentId, sessionId: r.sessionId, classId: r.classId },
+            {
+              $set: {
+                ...r,
+                workflowStatus: nextStatus,
+              },
+            },
+            { upsert: true, new: true, ...(session ? { session } : {}) }
+          );
+          out.push(doc.toJSON());
+        }
+
+        await recordAudit(
+          req,
+          {
+            action: 'SAVE_DRAFT_RESULTS',
+            module: 'results',
+            entityType: 'result',
+            newValues: { count: out.length },
+          },
+          { session }
+        );
+        return out;
+      });
+
+      return res.json({
+        success: true,
+        message: `Saved ${saved.length} result(s) as Draft.`,
+        data: saved,
+      });
     }
 
     const batch = db.batch();
@@ -227,11 +396,18 @@ async function saveDraftResults(req, res) {
       const existingSnap = await docRef.get();
       const prevData = existingSnap.exists ? existingSnap.data() : null;
 
+      if (prevData?.workflowStatus === 'PUBLISHED') {
+        return res.status(409).json({
+          success: false,
+          message: `Published result for ${r.studentName || r.studentId} cannot be overwritten directly.`,
+        });
+      }
+
       const resultPayload = {
         ...r,
         id: resultDocId,
         workflowStatus: prevData?.workflowStatus === 'REJECTED' ? 'REJECTED' : 'DRAFT',
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       };
 
       batch.set(docRef, resultPayload, { merge: true });
@@ -240,36 +416,79 @@ async function saveDraftResults(req, res) {
 
     await batch.commit();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'SAVE_DRAFT_RESULTS',
-      resource: 'results',
-      details: { count: saved.length }
+      module: 'results',
+      entityType: 'result',
+      newValues: { count: saved.length },
     });
 
     return res.json({
       success: true,
       message: `Saved ${saved.length} result(s) as Draft.`,
-      data: saved
+      data: saved,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Submit results to Admin for verification (Teacher action)
- * Transitions from DRAFT or REJECTED -> SUBMITTED
- */
 async function submitResults(req, res) {
   try {
-    const { resultIds } = req.body; // Array of result IDs
+    const { resultIds } = req.body;
     if (!Array.isArray(resultIds) || resultIds.length === 0) {
       return res.status(400).json({ success: false, message: 'resultIds array is required.' });
     }
 
-    const batch = db.batch();
     const now = new Date().toISOString();
 
+    if (isMongoConnected()) {
+      let submittedCount = 0;
+      await withMongoTransaction(async (session) => {
+        for (const id of resultIds) {
+          const doc = await Result.findById(id, null, session ? { session } : {});
+          if (!doc) continue;
+          const prevStatus = doc.workflowStatus || 'DRAFT';
+          if (!['DRAFT', 'REJECTED'].includes(prevStatus)) continue;
+
+          doc.workflowStatus = 'SUBMITTED';
+          doc.submittedByEmail = req.user.email;
+          doc.submittedAt = now;
+          doc.rejectionReason = null;
+          await doc.save(session ? { session } : {});
+
+          await recordResultHistoryEntry(
+            doc._id,
+            {
+              previousStatus: prevStatus,
+              newStatus: 'SUBMITTED',
+              action: 'SUBMIT_FOR_VERIFICATION',
+              performedBy: req.user,
+            },
+            session
+          );
+          submittedCount++;
+        }
+
+        await recordAudit(
+          req,
+          {
+            action: 'SUBMIT_RESULTS',
+            module: 'results',
+            entityType: 'result',
+            newValues: { resultIds, submittedCount },
+          },
+          { session }
+        );
+      });
+
+      return res.json({
+        success: true,
+        message: `Submitted ${submittedCount} result(s) to Admin for review.`,
+      });
+    }
+
+    const batch = db.batch();
     for (const id of resultIds) {
       const docRef = db.collection(COLLECTIONS.RESULTS).doc(id);
       const snap = await docRef.get();
@@ -283,38 +502,35 @@ async function submitResults(req, res) {
         submittedBy: req.user.uid,
         submittedByEmail: req.user.email,
         submittedAt: now,
-        rejectionReason: null
+        rejectionReason: null,
       });
 
-      await recordResultHistory(id, {
+      await recordResultHistoryEntry(id, {
         previousStatus: prevStatus,
         newStatus: 'SUBMITTED',
         action: 'SUBMIT_FOR_VERIFICATION',
-        performedBy: req.user
+        performedBy: req.user,
       });
     }
 
     await batch.commit();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'SUBMIT_RESULTS',
-      resource: 'results',
-      details: { resultCount: resultIds.length }
+      module: 'results',
+      entityType: 'result',
+      newValues: { resultCount: resultIds.length },
     });
 
     return res.json({
       success: true,
-      message: `Submitted ${resultIds.length} result(s) to Admin for review.`
+      message: `Submitted ${resultIds.length} result(s) to Admin for review.`,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Verify results (Admin action)
- * Transitions from SUBMITTED -> VERIFIED
- */
 async function verifyResults(req, res) {
   try {
     const { resultIds } = req.body;
@@ -322,9 +538,54 @@ async function verifyResults(req, res) {
       return res.status(400).json({ success: false, message: 'resultIds array is required.' });
     }
 
-    const batch = db.batch();
     const now = new Date().toISOString();
 
+    if (isMongoConnected()) {
+      let verifiedCount = 0;
+      await withMongoTransaction(async (session) => {
+        for (const id of resultIds) {
+          const doc = await Result.findById(id, null, session ? { session } : {});
+          if (!doc) continue;
+          const prevStatus = doc.workflowStatus;
+          if (prevStatus !== 'SUBMITTED') continue;
+
+          doc.workflowStatus = 'VERIFIED';
+          doc.verifiedByEmail = req.user.email;
+          doc.verifiedAt = now;
+          await doc.save(session ? { session } : {});
+
+          await recordResultHistoryEntry(
+            doc._id,
+            {
+              previousStatus: prevStatus,
+              newStatus: 'VERIFIED',
+              action: 'VERIFY_RESULT',
+              performedBy: req.user,
+            },
+            session
+          );
+          verifiedCount++;
+        }
+
+        await recordAudit(
+          req,
+          {
+            action: 'VERIFY_RESULTS',
+            module: 'results',
+            entityType: 'result',
+            newValues: { resultIds, verifiedCount },
+          },
+          { session }
+        );
+      });
+
+      return res.json({
+        success: true,
+        message: `Verified ${verifiedCount} result(s). They are now ready for publication.`,
+      });
+    }
+
+    const batch = db.batch();
     for (const id of resultIds) {
       const docRef = db.collection(COLLECTIONS.RESULTS).doc(id);
       const snap = await docRef.get();
@@ -337,51 +598,94 @@ async function verifyResults(req, res) {
         workflowStatus: 'VERIFIED',
         verifiedBy: req.user.uid,
         verifiedByEmail: req.user.email,
-        verifiedAt: now
+        verifiedAt: now,
       });
 
-      await recordResultHistory(id, {
+      await recordResultHistoryEntry(id, {
         previousStatus: prevStatus,
         newStatus: 'VERIFIED',
         action: 'VERIFY_RESULT',
-        performedBy: req.user
+        performedBy: req.user,
       });
     }
 
     await batch.commit();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'VERIFY_RESULTS',
-      resource: 'results',
-      details: { resultCount: resultIds.length }
+      module: 'results',
+      entityType: 'result',
+      newValues: { resultCount: resultIds.length },
     });
 
     return res.json({
       success: true,
-      message: `Verified ${resultIds.length} result(s). They are now ready for publication.`
+      message: `Verified ${resultIds.length} result(s). They are now ready for publication.`,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Reject results with mandatory reason (Admin action)
- * Transitions from SUBMITTED -> REJECTED
- */
 async function rejectResults(req, res) {
   try {
     const { resultIds, rejectionReason } = req.body;
     if (!Array.isArray(resultIds) || resultIds.length === 0 || !rejectionReason) {
       return res.status(400).json({
         success: false,
-        message: 'resultIds array and a mandatory rejectionReason are required.'
+        message: 'resultIds array and a mandatory rejectionReason are required.',
+      });
+    }
+
+    const now = new Date().toISOString();
+    const cleanReason = String(rejectionReason).trim();
+
+    if (isMongoConnected()) {
+      let rejectedCount = 0;
+      await withMongoTransaction(async (session) => {
+        for (const id of resultIds) {
+          const doc = await Result.findById(id, null, session ? { session } : {});
+          if (!doc) continue;
+          const prevStatus = doc.workflowStatus;
+
+          doc.workflowStatus = 'REJECTED';
+          doc.rejectionReason = cleanReason;
+          await doc.save(session ? { session } : {});
+
+          await recordResultHistoryEntry(
+            doc._id,
+            {
+              previousStatus: prevStatus,
+              newStatus: 'REJECTED',
+              action: 'REJECT_RESULT',
+              performedBy: req.user,
+              reason: cleanReason,
+            },
+            session
+          );
+          rejectedCount++;
+        }
+
+        await recordAudit(
+          req,
+          {
+            action: 'REJECT_RESULTS',
+            module: 'results',
+            entityType: 'result',
+            reason: cleanReason,
+            newValues: { resultIds, rejectedCount },
+          },
+          { session }
+        );
+      });
+
+      return res.json({
+        success: true,
+        message: `Rejected ${rejectedCount} result(s) with feedback for teacher correction.`,
       });
     }
 
     const batch = db.batch();
-    const now = new Date().toISOString();
-
     for (const id of resultIds) {
       const docRef = db.collection(COLLECTIONS.RESULTS).doc(id);
       const snap = await docRef.get();
@@ -392,43 +696,40 @@ async function rejectResults(req, res) {
 
       batch.update(docRef, {
         workflowStatus: 'REJECTED',
-        rejectionReason: rejectionReason.trim(),
+        rejectionReason: cleanReason,
         rejectedBy: req.user.uid,
         rejectedByEmail: req.user.email,
-        rejectedAt: now
+        rejectedAt: now,
       });
 
-      await recordResultHistory(id, {
+      await recordResultHistoryEntry(id, {
         previousStatus: prevStatus,
         newStatus: 'REJECTED',
         action: 'REJECT_RESULT',
         performedBy: req.user,
-        reason: rejectionReason.trim()
+        reason: cleanReason,
       });
     }
 
     await batch.commit();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'REJECT_RESULTS',
-      resource: 'results',
-      details: { resultCount: resultIds.length, reason: rejectionReason }
+      module: 'results',
+      entityType: 'result',
+      reason: cleanReason,
+      newValues: { resultCount: resultIds.length },
     });
 
     return res.json({
       success: true,
-      message: `Rejected ${resultIds.length} result(s) with feedback for teacher correction.`
+      message: `Rejected ${resultIds.length} result(s) with feedback for teacher correction.`,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Publish verified results (Admin action)
- * Transitions from VERIFIED -> PUBLISHED
- * Makes results officially visible to students
- */
 async function publishResults(req, res) {
   try {
     const { resultIds } = req.body;
@@ -436,8 +737,72 @@ async function publishResults(req, res) {
       return res.status(400).json({ success: false, message: 'resultIds array is required.' });
     }
 
-    const batch = db.batch();
     const now = new Date().toISOString();
+
+    if (isMongoConnected()) {
+      let publishedCount = 0;
+      await withMongoTransaction(async (session) => {
+        for (const id of resultIds) {
+          const doc = await Result.findById(id, null, session ? { session } : {});
+          if (!doc || doc.workflowStatus !== 'VERIFIED') continue;
+
+          doc.workflowStatus = 'PUBLISHED';
+          doc.publishedByEmail = req.user.email;
+          doc.publishedAt = now;
+          await doc.save(session ? { session } : {});
+
+          await recordResultHistoryEntry(
+            doc._id,
+            {
+              previousStatus: 'VERIFIED',
+              newStatus: 'PUBLISHED',
+              action: 'PUBLISH_RESULT',
+              performedBy: req.user,
+            },
+            session
+          );
+
+          if (doc.studentId) {
+            const stu = await Student.findById(doc.studentId).select('userId');
+            if (stu?.userId) {
+              await Notification.create(
+                [
+                  {
+                    recipientUserId: stu.userId,
+                    title: 'Result Published',
+                    message: `Your result (${doc.percentage}% - ${doc.overallStatus}) has been published.`,
+                    module: 'results',
+                    referenceId: doc._id.toString(),
+                  },
+                ],
+                session ? { session } : {}
+              );
+            }
+          }
+
+          publishedCount++;
+        }
+
+        await recordAudit(
+          req,
+          {
+            action: 'PUBLISH_RESULTS',
+            module: 'results',
+            entityType: 'result',
+            newValues: { resultIds, publishedCount, timestamp: now },
+          },
+          { session }
+        );
+      });
+
+      return res.json({
+        success: true,
+        message: `Successfully published ${publishedCount} result(s). They are now visible on the Student Portal.`,
+        publishedCount,
+      });
+    }
+
+    const batch = db.batch();
     let publishedCount = 0;
 
     for (const id of resultIds) {
@@ -446,23 +811,20 @@ async function publishResults(req, res) {
       if (!snap.exists) continue;
 
       const current = snap.data();
-      // Only verified results can be published
-      if (current.workflowStatus !== 'VERIFIED') {
-        continue;
-      }
+      if (current.workflowStatus !== 'VERIFIED') continue;
 
       batch.update(docRef, {
         workflowStatus: 'PUBLISHED',
         publishedBy: req.user.uid,
         publishedByEmail: req.user.email,
-        publishedAt: now
+        publishedAt: now,
       });
 
-      await recordResultHistory(id, {
+      await recordResultHistoryEntry(id, {
         previousStatus: current.workflowStatus,
         newStatus: 'PUBLISHED',
         action: 'PUBLISH_RESULT',
-        performedBy: req.user
+        performedBy: req.user,
       });
 
       publishedCount++;
@@ -470,33 +832,34 @@ async function publishResults(req, res) {
 
     await batch.commit();
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'PUBLISH_RESULTS',
-      resource: 'results',
-      details: { publishedCount, timestamp: now }
+      module: 'results',
+      entityType: 'result',
+      newValues: { publishedCount, timestamp: now },
     });
 
     return res.json({
       success: true,
       message: `Successfully published ${publishedCount} result(s). They are now visible on the Student Portal.`,
-      publishedCount
+      publishedCount,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 }
 
-/**
- * Get Result Transition Audit History
- */
 async function getResultHistory(req, res) {
   try {
     const { id } = req.params;
-    const snap = await db.collection(COLLECTIONS.RESULT_HISTORY)
-      .where('resultId', '==', id)
-      .get();
 
-    const history = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (isMongoConnected()) {
+      const docs = await ResultHistory.find({ resultId: id }).sort({ createdAt: -1 });
+      return res.json({ success: true, count: docs.length, data: docs.map((d) => d.toJSON()) });
+    }
+
+    const snap = await db.collection(COLLECTIONS.RESULT_HISTORY).where('resultId', '==', id).get();
+    const history = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     history.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
     return res.json({ success: true, count: history.length, data: history });
@@ -514,5 +877,5 @@ module.exports = {
   verifyResults,
   rejectResults,
   publishResults,
-  getResultHistory
+  getResultHistory,
 };

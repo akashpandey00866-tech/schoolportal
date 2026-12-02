@@ -1,20 +1,24 @@
 const { db, COLLECTIONS } = require('../config/firebase');
-const { logAudit } = require('../services/auditService');
+const { isMongoConnected } = require('../config/database');
+const Examination = require('../models/Examination');
+const { recordAudit } = require('../services/auditService');
 
 async function getExaminations(req, res) {
   try {
-    const snap = await db.collection(COLLECTIONS.EXAMINATIONS).get();
-    let exams = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const { sessionId } = req.query;
 
-    if (exams.length === 0) {
-      // Default examinations if none created yet
-      exams = [
-        { id: 'exam_st1', code: 'ST1', title: 'Periodic Test 1 (ST1)', weightage: 20, isActive: true },
-        { id: 'exam_st2', code: 'ST2', title: 'Periodic Test 2 (ST2 / Mid-Term)', weightage: 20, isActive: true },
-        { id: 'exam_st3', code: 'ST3', title: 'Periodic Test 3 (ST3 / Pre-Board)', weightage: 20, isActive: true },
-        { id: 'exam_final', code: 'FINAL', title: 'Annual Final Examination', weightage: 60, isActive: true }
-      ];
+    if (isMongoConnected()) {
+      const filter = {};
+      if (sessionId) filter.sessionId = sessionId;
+      const docs = await Examination.find(filter).sort({ createdAt: 1 });
+      const exams = docs.map((d) => d.toJSON());
+      return res.json({ success: true, count: exams.length, data: exams });
     }
+
+    let query = db.collection(COLLECTIONS.EXAMINATIONS);
+    if (sessionId) query = query.where('sessionId', '==', sessionId);
+    const snap = await query.get();
+    const exams = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
     return res.json({ success: true, count: exams.length, data: exams });
   } catch (error) {
@@ -29,29 +33,66 @@ async function createExamination(req, res) {
       return res.status(400).json({ success: false, message: 'Exam Code and Title are required.' });
     }
 
+    const cleanCode = String(code).trim().toUpperCase();
+    const cleanTitle = String(title).trim();
+
+    if (isMongoConnected()) {
+      const existing = await Examination.findOne({ sessionId: sessionId || null, code: cleanCode });
+      if (existing) {
+        return res.status(409).json({ success: false, message: 'Examination code already exists for this session.' });
+      }
+      const created = await Examination.create({
+        code: cleanCode,
+        title: cleanTitle,
+        weightage: Number(weightage || 0),
+        sessionId: sessionId || null,
+        startDate: startDate || '',
+        endDate: endDate || '',
+        isActive: true,
+      });
+
+      await recordAudit(req, {
+        action: 'CREATE_EXAMINATION',
+        module: 'examinations',
+        entityType: 'examination',
+        entityId: created._id.toString(),
+        recordReference: cleanCode,
+        newValues: created.toJSON(),
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: 'Examination created successfully.',
+        data: created.toJSON(),
+      });
+    }
+
     const examData = {
-      code: code.trim().toUpperCase(),
-      title: title.trim(),
+      code: cleanCode,
+      title: cleanTitle,
       weightage: Number(weightage || 0),
       sessionId: sessionId || null,
       startDate: startDate || '',
       endDate: endDate || '',
       isActive: true,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     };
 
     const docRef = await db.collection(COLLECTIONS.EXAMINATIONS).add(examData);
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'CREATE_EXAMINATION',
-      resource: 'examinations',
-      details: { examId: docRef.id, code, title }
+      module: 'examinations',
+      entityType: 'examination',
+      entityId: docRef.id,
+      recordReference: cleanCode,
+      newValues: { examId: docRef.id, code: cleanCode, title: cleanTitle },
     });
 
     return res.status(201).json({
       success: true,
       message: 'Examination created successfully.',
-      data: { id: docRef.id, ...examData }
+      data: { id: docRef.id, ...examData },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -60,5 +101,5 @@ async function createExamination(req, res) {
 
 module.exports = {
   getExaminations,
-  createExamination
+  createExamination,
 };

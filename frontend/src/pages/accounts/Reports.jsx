@@ -1,69 +1,195 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Download } from 'lucide-react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/LoadingSpinner.jsx';
 
-// Simple helper to format currency
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
+const ALL_REPORT_TYPES = [
+  { value: 'fee_collection_summary', label: 'Fee Collection Summary' },
+  { value: 'daily_collection', label: 'Daily Collection' },
+  { value: 'monthly_collection', label: 'Monthly Collection' },
+  { value: 'class_wise_collection', label: 'Class-wise Collection' },
+  { value: 'payment_mode_breakdown', label: 'Payment Mode Breakdown' },
+  { value: 'outstanding_fees', label: 'Outstanding / Pending Fees' },
+  { value: 'student_fee_status', label: 'Student Fee Status' },
+  { value: 'discount_scholarship', label: 'Discount & Scholarship' },
+  { value: 'expense_summary', label: 'Expense Summary' },
+  { value: 'salary_summary', label: 'Salary Summary', restrictedFromStaff: true },
+  { value: 'income_vs_expense', label: 'Income vs Expense' },
+];
+
 export default function Reports() {
-  const [reports, setReports] = useState([]);
+  const { user } = useAuth();
+  const isStaff = user?.role === 'accounts_staff';
+  const reportTypes = ALL_REPORT_TYPES.filter((rt) => !(isStaff && rt.restrictedFromStaff));
+
+  const [columns, setColumns] = useState([]);
+  const [rows, setRows] = useState([]);
+  const [summaryCards, setSummaryCards] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [reportMeta, setReportMeta] = useState(null);
   const [error, setError] = useState('');
   const [filters, setFilters] = useState({ from: '', to: '', type: 'fee_collection_summary' });
-  const reportTypes = [
-    { value: 'fee_collection_summary', label: 'Fee Collection Summary' },
-    { value: 'outstanding_fees', label: 'Outstanding Fees' },
-    { value: 'expense_summary', label: 'Expense Summary' },
-    { value: 'salary_summary', label: 'Salary Summary' },
-    { value: 'income_vs_expense', label: 'Income vs Expense' },
-    { value: 'student_fee_status', label: 'Student Fee Status' },
-    { value: 'daily_collection', label: 'Daily Collection' },
-    { value: 'discount_scholarship', label: 'Discount & Scholarship' },
-  ];
   const [exporting, setExporting] = useState(false);
+
+  const normalizeReportView = (type, data) => {
+    switch (type) {
+      case 'fee_collection_summary':
+      case 'daily_collection':
+        return {
+          cards: [
+            { label: 'Total Collected', value: fmt(data.totalAmount ?? data.total ?? 0) },
+            { label: 'Transactions', value: data.count ?? (data.payments || []).length },
+          ],
+          cols: [
+            { key: 'paymentDate', label: 'Date' },
+            { key: 'receiptNumber', label: 'Receipt' },
+            { key: 'studentName', label: 'Student' },
+            { key: 'paymentMethod', label: 'Mode' },
+            { key: 'amount', label: 'Amount', align: 'right', money: true },
+          ],
+          rows: data.payments || [],
+        };
+      case 'monthly_collection':
+        return {
+          cards: [{ label: 'Total Collected', value: fmt(data.totalAmount || 0) }],
+          cols: [
+            { key: 'month', label: 'Month' },
+            { key: 'count', label: 'Payments', align: 'right' },
+            { key: 'amount', label: 'Collected', align: 'right', money: true },
+          ],
+          rows: data.monthly || [],
+        };
+      case 'class_wise_collection':
+        return {
+          cards: [{ label: 'Classes Covered', value: (data.classSummary || []).length }],
+          cols: [
+            { key: 'classId', label: 'Class' },
+            { key: 'students', label: 'Students', align: 'right' },
+            { key: 'netPayable', label: 'Net Payable', align: 'right', money: true },
+            { key: 'collected', label: 'Collected', align: 'right', money: true },
+            { key: 'pending', label: 'Pending', align: 'right', money: true },
+          ],
+          rows: data.classSummary || [],
+        };
+      case 'payment_mode_breakdown':
+        return {
+          cards: [{ label: 'Total Collected', value: fmt(data.totalAmount || 0) }],
+          cols: [
+            { key: 'paymentMethod', label: 'Payment Method' },
+            { key: 'count', label: 'Transactions', align: 'right' },
+            { key: 'amount', label: 'Amount', align: 'right', money: true },
+          ],
+          rows: data.modeSummary || [],
+        };
+      case 'outstanding_fees':
+      case 'student_fee_status': {
+        const list = data.fees || data.all || [];
+        return {
+          cards: [
+            { label: 'Records', value: list.length },
+            ...(data.totalOutstanding !== undefined
+              ? [{ label: 'Total Outstanding', value: fmt(data.totalOutstanding) }]
+              : []),
+          ],
+          cols: [
+            { key: 'studentName', label: 'Student' },
+            { key: 'studentEnrollment', label: 'Enrollment' },
+            { key: 'netPayable', label: 'Net Payable', align: 'right', money: true },
+            { key: 'paidAmount', label: 'Paid', align: 'right', money: true },
+            { key: 'pendingBalance', label: 'Pending', align: 'right', money: true },
+            { key: 'status', label: 'Status' },
+          ],
+          rows: list,
+        };
+      }
+      case 'expense_summary':
+        return {
+          cards: [
+            { label: 'Total Expenses', value: fmt(data.totalAmount || 0) },
+            { label: 'Entries', value: data.count || 0 },
+          ],
+          cols: [
+            { key: 'expenseDate', label: 'Date' },
+            { key: 'category', label: 'Category' },
+            { key: 'title', label: 'Description' },
+            { key: 'amount', label: 'Amount', align: 'right', money: true },
+          ],
+          rows: (data.expenses || []).map((e) => ({ ...e, title: e.title || e.description || '—' })),
+        };
+      case 'salary_summary':
+        return {
+          cards: [
+            { label: 'Total Net Salary', value: fmt(data.totalNet || 0) },
+            { label: 'Slips Issued', value: data.count || 0 },
+          ],
+          cols: [
+            { key: 'paymentDate', label: 'Date' },
+            { key: 'employeeName', label: 'Staff Name' },
+            { key: 'basicSalary', label: 'Basic', align: 'right', money: true },
+            { key: 'allowances', label: 'Allowances', align: 'right', money: true },
+            { key: 'deductions', label: 'Deductions', align: 'right', money: true },
+            { key: 'netSalary', label: 'Net Paid', align: 'right', money: true },
+          ],
+          rows: data.salaries || [],
+        };
+      case 'discount_scholarship':
+        return {
+          cards: [
+            { label: 'Total Concession', value: fmt(data.totalDiscount || 0) },
+            { label: 'Beneficiaries', value: data.count || 0 },
+          ],
+          cols: [
+            { key: 'studentName', label: 'Student' },
+            { key: 'studentEnrollment', label: 'Enrollment' },
+            { key: 'discountAmount', label: 'Discount', align: 'right', money: true },
+            { key: 'scholarshipAmount', label: 'Scholarship', align: 'right', money: true },
+            { key: 'netPayable', label: 'Net Payable', align: 'right', money: true },
+          ],
+          rows: data.records || [],
+        };
+      case 'income_vs_expense':
+        return {
+          cards: [
+            { label: 'Total Income', value: fmt(data.totalIncome || 0) },
+            { label: 'Total Expense', value: fmt(data.totalExpense || 0) },
+            { label: 'Net Balance', value: fmt(data.netBalance || 0) },
+          ],
+          cols: [
+            { key: 'metric', label: 'Category' },
+            { key: 'amount', label: 'Amount', align: 'right', money: true },
+          ],
+          rows: [
+            { id: 'inc', metric: 'Total Fee Income', amount: data.totalIncome || 0 },
+            { id: 'op', metric: 'Operating Expenses', amount: data.totalOperatingExpense || 0 },
+            { id: 'sal', metric: 'Salary Expenses', amount: data.totalSalaryExpense || 0 },
+            { id: 'net', metric: 'Net Balance', amount: data.netBalance || 0 },
+          ],
+        };
+      default:
+        return { cards: [], cols: [], rows: [] };
+    }
+  };
+
+  const buildQueryParams = () => ({
+    type: filters.type,
+    from: filters.from,
+    to: filters.to,
+    fromDate: filters.from,
+    toDate: filters.to,
+  });
 
   const load = async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/accounts/reports', { params: filters });
+      const res = await api.get('/accounts/reports', { params: buildQueryParams() });
       const data = res.data.data || {};
-      let rows = [];
-      switch (filters.type) {
-        case 'fee_collection_summary':
-          rows = data.payments || [];
-          break;
-        case 'outstanding_fees':
-          rows = data.fees || [];
-          break;
-        case 'expense_summary':
-          rows = data.expenses || [];
-          break;
-        case 'salary_summary':
-          rows = data.salaries || [];
-          break;
-        case 'income_vs_expense':
-          rows = [{
-            date: '',
-            description: 'Income vs Expense',
-            income: data.totalIncome,
-            expense: data.totalExpense,
-            balance: data.netBalance,
-          }];
-          break;
-        case 'daily_collection':
-          rows = data.payments || [];
-          break;
-        case 'discount_scholarship':
-          rows = data.records || [];
-          break;
-        default:
-          rows = [];
-      }
-      setReports(rows);
-      setReportMeta(data);
+      const view = normalizeReportView(filters.type, data);
+      setSummaryCards(view.cards);
+      setColumns(view.cols);
+      setRows(view.rows);
     } catch (e) {
       setError(e.response?.data?.message || e.message);
     } finally {
@@ -76,23 +202,23 @@ export default function Reports() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-
-  const handleExport = async (type) => {
-    // type: 'pdf' or 'excel'
+  const handleExport = async (format) => {
     setExporting(true);
+    setError('');
     try {
-      const res = await api.get(`/accounts/reports/export/${type}`, {
-        params: filters,
+      const res = await api.get(`/accounts/reports/export/${format}`, {
+        params: buildQueryParams(),
         responseType: 'blob',
       });
+      const ext = format === 'excel' ? 'xlsx' : 'pdf';
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const link = document.createElement('a');
       link.href = url;
-      const filename = `accounts_report_${type}_${Date.now()}`;
-      link.setAttribute('download', filename);
+      link.setAttribute('download', `${filters.type}_${Date.now()}.${ext}`);
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (e) {
       setError(e.response?.data?.message || e.message);
     } finally {
@@ -105,98 +231,114 @@ export default function Reports() {
     setFilters((f) => ({ ...f, [name]: value }));
   };
 
-  const applyFilters = () => load();
-
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Financial Reports</h1>
+      <div>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">Financial Reports</h1>
+        <p className="text-xs text-slate-500 mt-0.5">Live reports generated from database records with PDF and Excel export</p>
+      </div>
 
       {/* Filter bar */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
         <div className="flex items-center space-x-2">
           <Calendar className="w-4 h-4 text-slate-600" />
-          <label className="text-sm">From</label>
+          <label className="text-xs">From</label>
           <input
             type="date"
             name="from"
             value={filters.from}
             onChange={handleFilterChange}
-            className="border px-2 py-1 rounded"
+            className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
           />
         </div>
         <div className="flex items-center space-x-2">
           <Calendar className="w-4 h-4 text-slate-600" />
-          <label className="text-sm">To</label>
+          <label className="text-xs">To</label>
           <input
             type="date"
             name="to"
             value={filters.to}
             onChange={handleFilterChange}
-            className="border px-2 py-1 rounded"
+            className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
           />
         </div>
         <select
           name="type"
           value={filters.type}
           onChange={handleFilterChange}
-          className="border px-2 py-1 rounded text-sm"
+          className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
         >
           {reportTypes.map((rt) => (
             <option key={rt.value} value={rt.value}>{rt.label}</option>
           ))}
         </select>
         <button
-          onClick={applyFilters}
-          className="px-3 py-1 bg-teal-600 text-white rounded text-sm"
+          onClick={load}
+          className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-medium"
         >
           Apply
         </button>
         <button
           onClick={() => handleExport('pdf')}
           disabled={exporting}
-          className="px-3 py-1 bg-indigo-600 text-white rounded text-sm flex items-center gap-1"
+          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-medium flex items-center gap-1 disabled:opacity-50"
         >
-          <Download className="w-4 h-4" /> PDF
+          <Download className="w-3.5 h-3.5" /> PDF
         </button>
         <button
           onClick={() => handleExport('excel')}
           disabled={exporting}
-          className="px-3 py-1 bg-green-600 text-white rounded text-sm flex items-center gap-1"
+          className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded text-xs font-medium flex items-center gap-1 disabled:opacity-50"
         >
-          <Download className="w-4 h-4" /> Excel
+          <Download className="w-3.5 h-3.5" /> Excel
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm">{error}</div>
+        <div className="p-3 rounded bg-red-50 border border-red-200 text-red-700 text-xs">{error}</div>
+      )}
+
+      {summaryCards.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {summaryCards.map((c) => (
+            <div key={c.label} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+              <p className="text-xs text-slate-500">{c.label}</p>
+              <p className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">{c.value}</p>
+            </div>
+          ))}
+        </div>
       )}
 
       {loading ? (
         <LoadingSpinner />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm border">
-            <thead className="bg-slate-100 dark:bg-slate-800">
-              <tr>
-                <th className="px-4 py-2 text-left">Date</th>
-                <th className="px-4 py-2 text-left">Description</th>
-                <th className="px-4 py-2 text-right">Income (₹)</th>
-                <th className="px-4 py-2 text-right">Expense (₹)</th>
-                <th className="px-4 py-2 text-right">Balance (₹)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reports.map((r) => (
-                <tr key={r.id} className="border-t">
-                  <td className="px-4 py-2">{r.date}</td>
-                  <td className="px-4 py-2">{r.description}</td>
-                  <td className="px-4 py-2 text-right">{fmt(r.income)}</td>
-                  <td className="px-4 py-2 text-right">{fmt(r.expense)}</td>
-                  <td className="px-4 py-2 text-right font-medium">{fmt(r.balance)}</td>
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+          {rows.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400">No records match the selected report filters.</div>
+          ) : (
+            <table className="w-full text-xs">
+              <thead className="bg-slate-100 dark:bg-slate-800">
+                <tr>
+                  {columns.map((col) => (
+                    <th key={col.key} className={`px-4 py-2.5 font-semibold ${col.align === 'right' ? 'text-right' : 'text-left'}`}>
+                      {col.label}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((r, idx) => (
+                  <tr key={r.id || idx} className="border-t border-slate-100 dark:border-slate-800">
+                    {columns.map((col) => (
+                      <td key={col.key} className={`px-4 py-2.5 ${col.align === 'right' ? 'text-right font-medium' : ''}`}>
+                        {col.money ? fmt(r[col.key]) : (r[col.key] ?? '—')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       )}
     </div>

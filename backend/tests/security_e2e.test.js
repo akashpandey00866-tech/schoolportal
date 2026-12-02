@@ -1,0 +1,247 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+process.env.NODE_ENV = 'test';
+const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_sec_e2e_${process.pid}_${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TEST_DB_FILE;
+
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const app = require('../src/server');
+const runSeed = require('../src/scripts/seed');
+const { verifyPaymentSignature, verifyWebhookSignature } = require('../src/services/razorpayService');
+const config = require('../src/config/env');
+
+let server;
+let baseUrl;
+
+before(async () => {
+  await runSeed();
+  return new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      baseUrl = `http://127.0.0.1:${port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  if (fs.existsSync(TEST_DB_FILE)) {
+    fs.unlinkSync(TEST_DB_FILE);
+  }
+});
+
+async function loginAs(identifier, password = 'password123') {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier, password }),
+  });
+  const body = await res.json();
+  return { status: res.status, body };
+}
+
+describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', () => {
+  let ownerToken = '';
+  let adminToken = '';
+  let accountsAdminToken = '';
+  let accountsStaffToken = '';
+  let teacherToken = '';
+  let studentToken = '';
+  let secondStudentToken = '';
+
+  test('Super Admin logs in and provisions Admin, Accounts Admin, Accounts Staff, and Student-2', async () => {
+    const owner = await loginAs('akashpandey00866@gmail.com');
+    assert.strictEqual(owner.status, 200);
+    ownerToken = owner.body.token;
+
+    // Create Admin, Accounts Admin, Accounts Staff
+    const usersToCreate = [
+      { email: 'admin@school.edu', fullName: 'School Admin', role: 'admin', password: 'password123' },
+      { email: 'accadmin@school.edu', fullName: 'Accounts Head', role: 'accounts_admin', password: 'password123' },
+      { email: 'accstaff@school.edu', fullName: 'Accounts Clerk', role: 'accounts_staff', password: 'password123' },
+    ];
+    for (const u of usersToCreate) {
+      const res = await fetch(`${baseUrl}/api/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify(u),
+      });
+      assert.strictEqual(res.status, 201);
+    }
+
+    adminToken = (await loginAs('admin@school.edu')).body.token;
+    accountsAdminToken = (await loginAs('accadmin@school.edu')).body.token;
+    accountsStaffToken = (await loginAs('accstaff@school.edu')).body.token;
+    teacherToken = (await loginAs('ramesh.gupta@school.edu')).body.token;
+    studentToken = (await loginAs('ENR-2025-001')).body.token;
+    secondStudentToken = (await loginAs('ENR-2025-002')).body.token;
+
+    assert.ok(adminToken && accountsAdminToken && accountsStaffToken && teacherToken && studentToken && secondStudentToken);
+  });
+
+  test('Admin cannot create super_admin or accounts_admin (Privilege escalation blocked)', async () => {
+    const res1 = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ email: 'rogue_sa@school.edu', fullName: 'Rogue', role: 'super_admin', password: 'password123' }),
+    });
+    assert.strictEqual(res1.status, 403);
+
+    const res2 = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ email: 'rogue_aa@school.edu', fullName: 'Rogue Acc', role: 'accounts_admin', password: 'password123' }),
+    });
+    assert.strictEqual(res2.status, 403);
+  });
+
+  test('Accounts Staff cannot view salaries or salary_summary report; Accounts Admin can', async () => {
+    const staffSal = await fetch(`${baseUrl}/api/accounts/salaries`, {
+      headers: { Authorization: `Bearer ${accountsStaffToken}` },
+    });
+    assert.strictEqual(staffSal.status, 403);
+
+    const staffReport = await fetch(`${baseUrl}/api/accounts/reports?type=salary_summary`, {
+      headers: { Authorization: `Bearer ${accountsStaffToken}` },
+    });
+    assert.strictEqual(staffReport.status, 403);
+
+    const adminSal = await fetch(`${baseUrl}/api/accounts/salaries`, {
+      headers: { Authorization: `Bearer ${accountsAdminToken}` },
+    });
+    assert.strictEqual(adminSal.status, 200);
+  });
+
+  test('Student ownership checks: Student 1 cannot view Student 2 fees or profile, and cannot view audit logs', async () => {
+    const otherProfile = await fetch(`${baseUrl}/api/students/std_002`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(otherProfile.status, 403);
+
+    const ownProfile = await fetch(`${baseUrl}/api/students/std_001`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(ownProfile.status, 200);
+
+    // Student 1 querying studentFees only sees std_001 records
+    const feeRes = await fetch(`${baseUrl}/api/accounts/student-fees`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(feeRes.status, 200);
+    const feeBody = await feeRes.json();
+    assert.ok(feeBody.data.length > 0);
+    for (const f of feeBody.data) {
+      assert.strictEqual(f.studentId, 'std_001');
+    }
+
+    // Student cannot read audit logs
+    const auditRes = await fetch(`${baseUrl}/api/audit-logs`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(auditRes.status, 403);
+  });
+
+  test('Audit logs are strictly append-only (PUT/PATCH/DELETE rejected and audited)', async () => {
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      const res = await fetch(`${baseUrl}/api/audit-logs/some_id`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ action: 'TAMPER' }),
+      });
+      assert.strictEqual(res.status, 403);
+    }
+
+    const logsRes = await fetch(`${baseUrl}/api/audit-logs?action=AUDIT_TAMPER_ATTEMPT`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.strictEqual(logsRes.status, 200);
+    const logsBody = await logsRes.json();
+    assert.ok(logsBody.data.length >= 3);
+  });
+
+  test('Reports JSON, PDF export, and Excel export endpoints work cleanly', async () => {
+    const jsonRes = await fetch(`${baseUrl}/api/accounts/reports?type=fee_collection_summary`, {
+      headers: { Authorization: `Bearer ${accountsStaffToken}` },
+    });
+    assert.strictEqual(jsonRes.status, 200);
+
+    const pdfRes = await fetch(`${baseUrl}/api/accounts/reports/export/pdf?type=fee_collection_summary`, {
+      headers: { Authorization: `Bearer ${accountsStaffToken}` },
+    });
+    assert.strictEqual(pdfRes.status, 200);
+    assert.ok(pdfRes.headers.get('content-type').includes('application/pdf'));
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    assert.ok(pdfBuf.slice(0, 4).toString() === '%PDF');
+
+    const xlsxRes = await fetch(`${baseUrl}/api/accounts/reports/export/excel?type=fee_collection_summary`, {
+      headers: { Authorization: `Bearer ${accountsStaffToken}` },
+    });
+    assert.strictEqual(xlsxRes.status, 200);
+    assert.ok(xlsxRes.headers.get('content-type').includes('spreadsheetml'));
+  });
+
+  test('Razorpay order & webhook HMAC-SHA256 verification and attendance/notification APIs work', async () => {
+    const origSecret = config.razorpay.keySecret;
+    const origWebhookSecret = config.razorpay.webhookSecret;
+    config.razorpay.keySecret = 'rzp_test_secret_12345';
+    config.razorpay.webhookSecret = 'whsec_test_12345';
+
+    try {
+      const orderId = 'order_Test123';
+      const paymentId = 'pay_Test456';
+      const validSig = crypto
+        .createHmac('sha256', config.razorpay.keySecret)
+        .update(`${orderId}|${paymentId}`)
+        .digest('hex');
+
+      assert.strictEqual(verifyPaymentSignature({ orderId, paymentId, signature: validSig }), true);
+      assert.strictEqual(verifyPaymentSignature({ orderId, paymentId, signature: 'bad_sig' }), false);
+
+      const rawPayload = Buffer.from(JSON.stringify({ event: 'payment.captured' }));
+      const validWhSig = crypto
+        .createHmac('sha256', config.razorpay.webhookSecret)
+        .update(rawPayload)
+        .digest('hex');
+
+      assert.strictEqual(verifyWebhookSignature(rawPayload, validWhSig), true);
+      assert.strictEqual(verifyWebhookSignature(rawPayload, 'bad_wh_sig'), false);
+    } finally {
+      config.razorpay.keySecret = origSecret;
+      config.razorpay.webhookSecret = origWebhookSecret;
+    }
+
+    // Teacher marks attendance for assigned class_10, rejected for unassigned class_9
+    const attOk = await fetch(`${baseUrl}/api/attendance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${teacherToken}` },
+      body: JSON.stringify({
+        classId: 'class_10',
+        sectionId: 'sec_10_A',
+        date: '2026-12-01',
+        records: [{ studentId: 'std_001', status: 'PRESENT' }],
+      }),
+    });
+    assert.strictEqual(attOk.status, 200);
+
+    const stuAtt = await fetch(`${baseUrl}/api/attendance`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(stuAtt.status, 200);
+    const stuAttBody = await stuAtt.json();
+    assert.strictEqual(stuAttBody.data.length, 1);
+    assert.strictEqual(stuAttBody.data[0].status, 'PRESENT');
+
+    // Notifications endpoint accessible
+    const notifRes = await fetch(`${baseUrl}/api/notifications`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(notifRes.status, 200);
+  });
+});

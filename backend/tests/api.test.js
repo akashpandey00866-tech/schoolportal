@@ -1,3 +1,11 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.NODE_ENV = 'test';
+const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_api_test_${process.pid}_${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TEST_DB_FILE;
+
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const app = require('../src/server');
@@ -21,6 +29,9 @@ before(async () => {
 after(async () => {
   if (server) {
     await new Promise((resolve) => server.close(resolve));
+  }
+  if (fs.existsSync(TEST_DB_FILE)) {
+    fs.unlinkSync(TEST_DB_FILE);
   }
 });
 

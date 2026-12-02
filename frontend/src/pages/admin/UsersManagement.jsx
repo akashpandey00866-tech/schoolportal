@@ -12,7 +12,7 @@ export default function UsersManagement() {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState('teacher');
-  const [password, setPassword] = useState('password123');
+  const [password, setPassword] = useState('');
 
   const fetchUsers = async () => {
     try {
@@ -33,10 +33,11 @@ export default function UsersManagement() {
   const handleCreateUser = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/users', { email, name, role, password });
+      await api.post('/users', { email, fullName: name, name, role, ...(password ? { password } : {}) });
       setIsAddModalOpen(false);
       setEmail('');
       setName('');
+      setPassword('');
       fetchUsers();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to create user.');
@@ -112,7 +113,7 @@ export default function UsersManagement() {
                         </div>
                         <div>
                           <p className="font-bold text-slate-900 dark:text-white leading-tight flex items-center space-x-1.5">
-                            <span>{u.name || 'Unnamed User'}</span>
+                            <span>{u.fullName || u.name || 'Unnamed User'}</span>
                             {u.isOwner && (
                               <span className="text-[10px] font-bold px-1.5 py-0.2 bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-400 rounded">
                                 OWNER
@@ -133,6 +134,8 @@ export default function UsersManagement() {
                           className="text-xs p-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300"
                         >
                           <option value="admin">Admin</option>
+                          <option value="accounts_admin">Accounts Admin</option>
+                          <option value="accounts_staff">Accounts Staff</option>
                           <option value="teacher">Teacher</option>
                           <option value="student">Student</option>
                         </select>
@@ -224,6 +227,8 @@ export default function UsersManagement() {
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="admin">Administrator</option>
+                  <option value="accounts_admin">Accounts Admin</option>
+                  <option value="accounts_staff">Accounts Staff</option>
                   <option value="teacher">Teacher</option>
                   <option value="student">Student</option>
                 </select>

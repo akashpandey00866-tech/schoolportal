@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
+import { downloadReceiptPDF } from '../../services/receiptPdfService';
+import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
 import MarksheetModal from '../../components/MarksheetModal';
 import {
   GraduationCap,
@@ -10,47 +12,112 @@ import {
   Download,
   Printer,
   Calendar,
-  CheckCircle2,
-  AlertCircle,
   Eye,
-  FileText
+  Wallet,
+  CreditCard,
+  Bell,
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
+
+const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function StudentDashboard() {
   const { user } = useAuth();
   const [profile, setProfile] = useState(null);
   const [results, setResults] = useState([]);
+  const [fees, setFees] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [razorpayStatus, setRazorpayStatus] = useState({ configured: false });
   const [schoolSettings, setSchoolSettings] = useState({});
   const [loading, setLoading] = useState(true);
+  const [payingFeeId, setPayingFeeId] = useState(null);
+  const [paymentMessage, setPaymentMessage] = useState('');
+  const [paymentError, setPaymentError] = useState('');
   const [previewResult, setPreviewResult] = useState(null);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        setLoading(true);
-        // Student can only see their own published results
-        const [resRes, setRes, meRes] = await Promise.all([
-          api.get('/results'),
-          api.get('/settings'),
-          api.get('/auth/me')
-        ]);
+  const loadData = async () => {
+    try {
+      setLoading(true);
+      const [resRes, setRes, meRes, feesRes, payRes, attRes, notifRes, rzpRes] = await Promise.allSettled([
+        api.get('/results'),
+        api.get('/settings'),
+        api.get('/auth/me'),
+        api.get('/accounts/student-fees'),
+        api.get('/accounts/fee-payments'),
+        api.get('/attendance'),
+        api.get('/notifications'),
+        api.get('/accounts/razorpay/config'),
+      ]);
 
-        if (resRes.data.success) setResults(resRes.data.data);
-        if (setRes.data.success) setSchoolSettings(setRes.data.data);
-        if (meRes.data.success && meRes.data.user.linkedProfile) {
-          setProfile(meRes.data.user.linkedProfile);
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+      if (resRes.status === 'fulfilled' && resRes.value.data.success) setResults(resRes.value.data.data || []);
+      if (setRes.status === 'fulfilled' && setRes.value.data.success) setSchoolSettings(setRes.value.data.data || {});
+      if (meRes.status === 'fulfilled' && meRes.value.data.success && meRes.value.data.user?.linkedProfile) {
+        setProfile(meRes.value.data.user.linkedProfile);
       }
+      if (feesRes.status === 'fulfilled' && feesRes.value.data.success) setFees(feesRes.value.data.data || []);
+      if (payRes.status === 'fulfilled' && payRes.value.data.success) setPayments(payRes.value.data.data || []);
+      if (attRes.status === 'fulfilled' && attRes.value.data.success) setAttendance(attRes.value.data.data || []);
+      if (notifRes.status === 'fulfilled' && notifRes.value.data.success) setNotifications(notifRes.value.data.data || []);
+      if (rzpRes.status === 'fulfilled' && rzpRes.value.data.success) setRazorpayStatus(rzpRes.value.data.data || { configured: false });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadData();
   }, []);
 
+  const handlePayOnline = async (fee) => {
+    setPaymentError('');
+    setPaymentMessage('');
+    setPayingFeeId(fee.id);
+    await payFeeWithRazorpay({
+      studentFeeId: fee.id,
+      amount: fee.pendingBalance,
+      studentName: profile?.fullName || user?.fullName || user?.name,
+      email: profile?.email || user?.email,
+      contact: profile?.guardianPhone || '',
+      onSuccess: async (receiptData) => {
+        setPayingFeeId(null);
+        setPaymentMessage(`Payment verified! Receipt ${receiptData?.receiptNumber || ''} generated.`);
+        await loadData();
+      },
+      onError: (err) => {
+        setPayingFeeId(null);
+        setPaymentError(err?.response?.data?.message || err?.message || 'Online payment was not completed.');
+      },
+    });
+  };
+
+  const handleMarkNotificationRead = async (id) => {
+    try {
+      await api.patch(`/notifications/${id}/read`);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    } catch {
+      // Non-fatal
+    }
+  };
+
   const latestResult = results[0] || null;
   const isPass = latestResult?.overallStatus === 'PASS';
+  const totalPayable = fees.reduce((s, f) => s + Number(f.netPayable || 0), 0);
+  const totalPaid = fees.reduce((s, f) => s + Number(f.paidAmount || 0), 0);
+  const totalPending = fees.reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
+  const presentDays = attendance.filter((a) => a.status === 'PRESENT' || a.status === 'LATE').length;
+  const attendancePct = attendance.length > 0 ? ((presentDays / attendance.length) * 100).toFixed(1) : null;
+
+  const classLabel =
+    profile?.classId?.name ||
+    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : '—');
+  const sectionLabel =
+    profile?.sectionId?.name ||
+    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : '—');
 
   if (loading) {
     return <div className="p-8 text-center text-slate-400">Loading your student dashboard...</div>;
@@ -67,18 +134,18 @@ export default function StudentDashboard() {
           <div>
             <div className="flex items-center space-x-2">
               <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-                {profile?.fullName || user?.name || 'Enrolled Student'}
+                {profile?.fullName || user?.fullName || user?.name || 'Student Profile'}
               </h1>
-              <StatusBadge status="ACTIVE" />
+              <StatusBadge status={profile?.status ? profile.status.toUpperCase() : 'ACTIVE'} />
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-1">
-              <span>Enrollment: <strong className="font-mono text-slate-700 dark:text-slate-300">{profile?.enrollmentNumber || 'ENR-2025'}</strong></span>
+              <span>Enrollment: <strong className="font-mono text-slate-700 dark:text-slate-300">{profile?.enrollmentNumber || '—'}</strong></span>
               <span>&bull;</span>
-              <span>Roll No: <strong className="text-slate-700 dark:text-slate-300">{profile?.rollNumber || '1'}</strong></span>
+              <span>Roll No: <strong className="text-slate-700 dark:text-slate-300">{profile?.rollNumber || '—'}</strong></span>
               <span>&bull;</span>
-              <span>Class: <strong className="text-slate-700 dark:text-slate-300">{profile?.currentClassId?.replace('class_', 'Class ') || 'Class 10'}</strong></span>
+              <span>Class: <strong className="text-slate-700 dark:text-slate-300">{classLabel}</strong></span>
               <span>&bull;</span>
-              <span>Section: <strong className="text-slate-700 dark:text-slate-300">{profile?.currentSectionId?.replace(/.*_/, '') || 'A'}</strong></span>
+              <span>Section: <strong className="text-slate-700 dark:text-slate-300">{sectionLabel}</strong></span>
             </div>
           </div>
         </div>
@@ -102,6 +169,162 @@ export default function StudentDashboard() {
           </div>
         )}
       </div>
+
+      {/* Overview Metric Row: Fees & Attendance */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Fee Summary</span>
+            <Wallet className="w-4 h-4 text-teal-600" />
+          </div>
+          <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
+            {totalPending > 0 ? `${fmt(totalPending)} Due` : totalPayable > 0 ? 'All Fees Settled' : 'No Fees Assigned'}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            Paid: {fmt(totalPaid)} of {fmt(totalPayable)}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Attendance Record</span>
+            <Calendar className="w-4 h-4 text-indigo-600" />
+          </div>
+          <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
+            {attendancePct !== null ? `${attendancePct}%` : 'No Records'}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            {attendance.length > 0 ? `${presentDays} / ${attendance.length} days present` : 'Attendance tracking pending'}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Notifications</span>
+            <Bell className="w-4 h-4 text-amber-600" />
+          </div>
+          <p className="text-lg font-bold text-slate-900 dark:text-white mt-1">
+            {notifications.filter((n) => !n.isRead).length} Unread
+          </p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            {notifications.length} total announcement(s)
+          </p>
+        </div>
+      </div>
+
+      {/* Notifications List (if any) */}
+      {notifications.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-2">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Bell className="w-4 h-4 text-amber-600" /> Recent Notifications
+          </h2>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {notifications.slice(0, 5).map((n) => (
+              <div key={n.id} className="py-2 flex items-center justify-between gap-3">
+                <div>
+                  <p className={`text-xs ${n.isRead ? 'text-slate-600 dark:text-slate-400' : 'font-semibold text-slate-900 dark:text-white'}`}>
+                    {n.title}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{n.message}</p>
+                </div>
+                {!n.isRead && (
+                  <button
+                    onClick={() => handleMarkNotificationRead(n.id)}
+                    className="text-[11px] text-indigo-600 hover:underline shrink-0"
+                  >
+                    Mark Read
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Fee & Payment Status */}
+      {(paymentMessage || paymentError) && (
+        <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+          paymentMessage
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+            : 'bg-rose-50 border-rose-200 text-rose-700'
+        }`}>
+          {paymentMessage ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+          <span>{paymentMessage || paymentError}</span>
+        </div>
+      )}
+
+      {fees.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Wallet className="w-5 h-5 text-teal-600" />
+              <span>Fee Dues & Online Payment</span>
+            </h2>
+            {!razorpayStatus.configured && (
+              <span className="text-[11px] text-slate-400">Online payment gateway not configured</span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500 text-left">
+                  <th className="py-2 pr-3">Academic Year</th>
+                  <th className="py-2 px-3">Net Payable</th>
+                  <th className="py-2 px-3">Paid</th>
+                  <th className="py-2 px-3">Pending</th>
+                  <th className="py-2 px-3">Status</th>
+                  <th className="py-2 pl-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {fees.map((f) => (
+                  <tr key={f.id}>
+                    <td className="py-2.5 pr-3 font-medium">{f.academicYear}</td>
+                    <td className="py-2.5 px-3">{fmt(f.netPayable)}</td>
+                    <td className="py-2.5 px-3 text-emerald-600 font-semibold">{fmt(f.paidAmount)}</td>
+                    <td className="py-2.5 px-3 text-rose-600 font-semibold">{fmt(f.pendingBalance)}</td>
+                    <td className="py-2.5 px-3"><StatusBadge status={f.status} /></td>
+                    <td className="py-2.5 pl-3 text-right">
+                      {f.pendingBalance > 0 && razorpayStatus.configured && (
+                        <button
+                          onClick={() => handlePayOnline(f)}
+                          disabled={payingFeeId === f.id}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          {payingFeeId === f.id ? 'Opening...' : 'Pay Now'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {payments.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+              <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">Payment History & Receipts</h3>
+              <div className="space-y-1.5">
+                {payments.filter((p) => p.status === 'COMPLETED').map((p) => (
+                  <div key={p.id} className="flex items-center justify-between text-xs py-1">
+                    <span>
+                      <span className="font-mono font-semibold">{p.receiptNumber}</span> &bull; {p.paymentDate} &bull; {fmt(p.amount)}
+                    </span>
+                    <button
+                      onClick={() => downloadReceiptPDF(p, schoolSettings)}
+                      className="text-indigo-600 hover:underline flex items-center gap-1 text-[11px]"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Receipt PDF
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Latest Published Performance Highlights */}
       {latestResult ? (
@@ -128,7 +351,6 @@ export default function StudentDashboard() {
             </div>
           </div>
 
-          {/* Metric cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
               <span className="text-xs text-slate-400 font-medium">Grand Score</span>
@@ -160,7 +382,6 @@ export default function StudentDashboard() {
             </div>
           </div>
 
-          {/* Subject Breakdown */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold uppercase">
@@ -230,7 +451,6 @@ export default function StudentDashboard() {
         </div>
       )}
 
-      {/* Marksheet Modal Preview */}
       <MarksheetModal
         isOpen={Boolean(previewResult)}
         result={previewResult}

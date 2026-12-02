@@ -59,9 +59,9 @@ export default function AdminDashboard() {
     { title: 'Pending Promotions', value: stats?.pendingPromotionRequests ?? 0, icon: ArrowUpRight, color: 'text-rose-600', bg: 'bg-rose-50 dark:bg-rose-950/40', link: '/admin/promotions' },
   ];
 
-  // Distribution chart data
+  // Distribution chart data strictly from real DB stats
   const chartData = [
-    { name: 'Draft', count: stats?.resultsPendingVerification ? Math.max(stats.resultsPendingVerification - 2, 0) : 1 },
+    { name: 'Draft', count: stats?.draftResults ?? 0 },
     { name: 'Submitted', count: stats?.resultsPendingVerification ?? 0 },
     { name: 'Verified', count: stats?.verifiedResults ?? 0 },
     { name: 'Published', count: stats?.publishedResults ?? 0 },

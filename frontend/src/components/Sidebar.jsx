@@ -17,13 +17,13 @@ import {
   History,
   ClipboardList,
   CheckCircle2,
-  XCircle,
-  HelpCircle,
+  Wallet,
   X
 } from 'lucide-react';
 
 export default function Sidebar({ isOpen, onClose }) {
-  const { activePortal, isSuperAdmin, switchPortal } = useAuth();
+  const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal } = useAuth();
+  const isAccountsStaff = user?.role === 'accounts_staff';
 
   const adminNav = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
@@ -40,46 +40,58 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
     { name: 'School Settings', path: '/admin/settings', icon: Settings },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: History },
-    // Accounts Department
-    { name: 'Accounts Dashboard', path: '/admin/accounts', icon: LayoutDashboard },
+    // Accounts Department shortcut links for Admin/Super Admin
+    { name: 'Accounts Dashboard', path: '/admin/accounts', icon: Wallet },
     { name: 'Fee Structures', path: '/admin/accounts/fee-structures', icon: FileCheck2 },
     { name: 'Student Fees', path: '/admin/accounts/student-fees', icon: FileText },
     { name: 'Fee Collection', path: '/admin/accounts/fee-collection', icon: ClipboardList },
     { name: 'Receipts', path: '/admin/accounts/receipts', icon: Award },
     { name: 'Expenses', path: '/admin/accounts/expenses', icon: Settings },
-    { name: 'Salaries', path: '/admin/accounts/salaries', icon: Users },
+    ...(isAccountsAdmin ? [{ name: 'Salaries', path: '/admin/accounts/salaries', icon: Users }] : []),
     { name: 'Discounts', path: '/admin/accounts/discounts', icon: ArrowUpRight },
-    { name: 'Reports', path: '/admin/accounts/reports', icon: FileCheck2 }
+    { name: 'Reports', path: '/admin/accounts/reports', icon: FileCheck2 },
+  ];
+
+  const accountsNav = [
+    { name: 'Accounts Dashboard', path: '/accounts', icon: Wallet },
+    { name: 'Fee Structures', path: '/accounts/fee-structures', icon: FileCheck2 },
+    { name: 'Student Fees', path: '/accounts/student-fees', icon: FileText },
+    { name: 'Fee Collection', path: '/accounts/fee-collection', icon: ClipboardList },
+    { name: 'Receipts', path: '/accounts/receipts', icon: Award },
+    { name: 'Expenses', path: '/accounts/expenses', icon: Settings },
+    ...(!isAccountsStaff ? [{ name: 'Salaries', path: '/accounts/salaries', icon: Users }] : []),
+    { name: 'Discounts', path: '/accounts/discounts', icon: ArrowUpRight },
+    { name: 'Financial Reports', path: '/accounts/reports', icon: FileCheck2 },
   ];
 
   const teacherNav = [
     { name: 'Teacher Dashboard', path: '/teacher', icon: LayoutDashboard },
     { name: 'Marks Entry Sheet', path: '/teacher/marks-entry', icon: ClipboardList },
     { name: 'Results & Submissions', path: '/teacher/results', icon: FileCheck2 },
-    { name: 'Promotion Requests', path: '/teacher/promotions', icon: ArrowUpRight }
+    { name: 'Promotion Requests', path: '/teacher/promotions', icon: ArrowUpRight },
   ];
 
   const studentNav = [
     { name: 'Student Dashboard', path: '/student', icon: LayoutDashboard },
     { name: 'My Marksheets', path: '/student/marksheets', icon: Award },
-    { name: 'Academic History', path: '/student/history', icon: History }
+    { name: 'Academic History', path: '/student/history', icon: History },
   ];
 
   const publicationNav = [
     { name: 'Publication Hub', path: '/publication', icon: Award },
     { name: 'Submitted Queue', path: '/publication/submitted', icon: ClipboardList },
     { name: 'Verified Results', path: '/publication/verified', icon: CheckCircle2 },
-    { name: 'Publication Log', path: '/publication/history', icon: History }
+    { name: 'Publication Log', path: '/publication/history', icon: History },
   ];
 
   let currentNav = adminNav;
-  if (activePortal === 'teacher') currentNav = teacherNav;
+  if (activePortal === 'accounts') currentNav = accountsNav;
+  else if (activePortal === 'teacher') currentNav = teacherNav;
   else if (activePortal === 'student') currentNav = studentNav;
   else if (activePortal === 'result_publication') currentNav = publicationNav;
 
   return (
     <>
-      {/* Mobile overlay backdrop */}
       {isOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm lg:hidden"
@@ -104,7 +116,6 @@ export default function Sidebar({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* Portal Scope Indicator */}
         <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800">
           <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             Active Workspace
@@ -112,6 +123,7 @@ export default function Sidebar({ isOpen, onClose }) {
           <div className="flex items-center justify-between mt-1">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
               {activePortal === 'admin' && 'ADMINISTRATION'}
+              {activePortal === 'accounts' && 'ACCOUNTS & FINANCE'}
               {activePortal === 'teacher' && 'TEACHER DESK'}
               {activePortal === 'student' && 'STUDENT PORTAL'}
               {activePortal === 'result_publication' && 'RESULT PUBLICATION'}
@@ -127,7 +139,6 @@ export default function Sidebar({ isOpen, onClose }) {
           </div>
         </div>
 
-        {/* Navigation list */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
           {currentNav.map((item) => {
             const Icon = item.icon;
@@ -135,7 +146,13 @@ export default function Sidebar({ isOpen, onClose }) {
               <NavLink
                 key={item.path}
                 to={item.path}
-                end={item.path === '/admin' || item.path === '/teacher' || item.path === '/student' || item.path === '/publication'}
+                end={
+                  item.path === '/admin' ||
+                  item.path === '/accounts' ||
+                  item.path === '/teacher' ||
+                  item.path === '/student' ||
+                  item.path === '/publication'
+                }
                 onClick={() => onClose && onClose()}
                 className={({ isActive }) =>
                   `flex items-center px-3 py-2 rounded-lg text-xs font-medium transition-all ${
@@ -152,11 +169,10 @@ export default function Sidebar({ isOpen, onClose }) {
           })}
         </nav>
 
-        {/* Footer info badge */}
         <div className="p-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
           <span>CBSE Academic Core</span>
           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono text-[10px]">
-            v2.4
+            v3.0
           </span>
         </div>
       </aside>

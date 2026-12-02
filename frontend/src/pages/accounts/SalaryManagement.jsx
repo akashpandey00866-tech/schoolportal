@@ -28,7 +28,7 @@ export default function SalaryManagement() {
 
   const now = new Date();
   const [form, setForm] = useState({
-    teacherId: '', month: now.getMonth(), year: now.getFullYear(),
+    teacherId: '', month: now.getMonth() + 1, year: now.getFullYear(),
     financialYear: '2026-2027', basicSalary: '', allowances: '',
     deductions: '', paymentMethod: 'bank_transfer',
     paymentDate: now.toISOString().split('T')[0],
@@ -83,7 +83,7 @@ export default function SalaryManagement() {
         deductions: Number(form.deductions || 0)
       });
       setShowForm(false);
-      setForm({ teacherId: '', month: now.getMonth(), year: now.getFullYear(), financialYear: '2026-2027', basicSalary: '', allowances: '', deductions: '', paymentMethod: 'bank_transfer', paymentDate: now.toISOString().split('T')[0], bankAccountNumber: '', remarks: '' });
+      setForm({ teacherId: '', month: now.getMonth() + 1, year: now.getFullYear(), financialYear: '2026-2027', basicSalary: '', allowances: '', deductions: '', paymentMethod: 'bank_transfer', paymentDate: now.toISOString().split('T')[0], bankAccountNumber: '', remarks: '' });
       load();
     } catch (e) { setError(e.response?.data?.message || e.message); }
     finally { setSaving(false); }

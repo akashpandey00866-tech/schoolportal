@@ -36,10 +36,10 @@ export default function TeacherDashboard() {
   }
 
   const statCards = [
-    { title: 'Assigned Classes', value: stats?.assignedClassesCount || 1, icon: BookOpen, color: 'text-indigo-600', bg: 'bg-indigo-50 dark:bg-indigo-950/40', link: '/teacher/marks-entry' },
-    { title: 'Draft Results', value: stats?.draftResults || 0, icon: ClipboardList, color: 'text-slate-600', bg: 'bg-slate-100 dark:bg-slate-800', link: '/teacher/results' },
-    { title: 'Submitted to Admin', value: stats?.submittedResults || 0, icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-950/40', link: '/teacher/results' },
-    { title: 'Rejected / Needs Fix', value: stats?.rejectedResults || 0, icon: AlertTriangle, color: 'text-rose-600', bg: 'bg-rose-50 dark:bg-rose-950/40', link: '/teacher/results' },
+    { title: 'Assigned Classes', value: stats?.assignedClassesCount ?? 0, icon: BookOpen, color: 'text-indigo-600', bg: 'bg-indigo-50 dark:bg-indigo-950/40', link: '/teacher/marks-entry' },
+    { title: 'Assigned Students', value: stats?.assignedStudentsCount ?? 0, icon: FileCheck2, color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-950/40', link: '/teacher/marks-entry' },
+    { title: 'Submitted to Admin', value: stats?.submittedResults ?? 0, icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-950/40', link: '/teacher/results' },
+    { title: 'Rejected / Needs Fix', value: stats?.rejectedResults ?? 0, icon: AlertTriangle, color: 'text-rose-600', bg: 'bg-rose-50 dark:bg-rose-950/40', link: '/teacher/results' },
   ];
 
   return (

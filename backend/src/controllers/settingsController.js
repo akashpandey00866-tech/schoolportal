@@ -1,5 +1,7 @@
 const { db, COLLECTIONS } = require('../config/firebase');
-const { logAudit } = require('../services/auditService');
+const { isMongoConnected } = require('../config/database');
+const SchoolSetting = require('../models/SchoolSetting');
+const { recordAudit } = require('../services/auditService');
 
 const DEFAULT_SETTINGS = {
   schoolName: 'St. Xavier Public Senior Secondary School',
@@ -13,11 +15,21 @@ const DEFAULT_SETTINGS = {
   passingPercentage: 33,
   enableRankDisplay: true,
   principalName: 'Dr. S. K. Sharma, M.Sc., Ph.D.',
-  principalSignatureText: 'Authorized Signatory / Principal'
+  principalSignatureText: 'Authorized Signatory / Principal',
 };
+
+const ALLOWED_FIELDS = new Set(Object.keys(DEFAULT_SETTINGS));
 
 async function getSettings(req, res) {
   try {
+    if (isMongoConnected()) {
+      let settings = await SchoolSetting.findOne({ singletonKey: 'default' });
+      if (!settings) {
+        settings = await SchoolSetting.create({ singletonKey: 'default', ...DEFAULT_SETTINGS });
+      }
+      return res.json({ success: true, data: settings.toJSON() });
+    }
+
     const snap = await db.collection(COLLECTIONS.SCHOOL_SETTINGS).doc('default').get();
     if (!snap.exists) {
       await db.collection(COLLECTIONS.SCHOOL_SETTINGS).doc('default').set(DEFAULT_SETTINGS);
@@ -31,26 +43,61 @@ async function getSettings(req, res) {
 
 async function updateSettings(req, res) {
   try {
-    const updates = req.body;
+    const rawUpdates = req.body || {};
+    const updates = {};
+    for (const [k, v] of Object.entries(rawUpdates)) {
+      if (ALLOWED_FIELDS.has(k)) {
+        updates[k] = v;
+      }
+    }
+
+    if (isMongoConnected()) {
+      const prev = await SchoolSetting.findOne({ singletonKey: 'default' });
+      const updated = await SchoolSetting.findOneAndUpdate(
+        { singletonKey: 'default' },
+        { $set: { ...updates, singletonKey: 'default' } },
+        { upsert: true, new: true }
+      );
+
+      await recordAudit(req, {
+        action: 'UPDATE_SCHOOL_SETTINGS',
+        module: 'schoolSettings',
+        entityType: 'schoolSetting',
+        entityId: updated._id.toString(),
+        previousValues: prev ? prev.toJSON() : null,
+        newValues: updates,
+      });
+
+      return res.json({
+        success: true,
+        message: 'School settings updated successfully.',
+        data: updated.toJSON(),
+      });
+    }
+
     const docRef = db.collection(COLLECTIONS.SCHOOL_SETTINGS).doc('default');
+    const prevSnap = await docRef.get();
 
     await docRef.set(
       {
         ...updates,
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       },
       { merge: true }
     );
 
-    await logAudit(req, {
+    await recordAudit(req, {
       action: 'UPDATE_SCHOOL_SETTINGS',
-      resource: 'schoolSettings',
-      details: updates
+      module: 'schoolSettings',
+      entityType: 'schoolSetting',
+      entityId: 'default',
+      previousValues: prevSnap.exists ? prevSnap.data() : null,
+      newValues: updates,
     });
 
     return res.json({
       success: true,
-      message: 'School settings updated successfully.'
+      message: 'School settings updated successfully.',
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -59,5 +106,5 @@ async function updateSettings(req, res) {
 
 module.exports = {
   getSettings,
-  updateSettings
+  updateSettings,
 };

@@ -111,7 +111,7 @@ export default function AccountsDashboard() {
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Recent Fee Payments</h2>
-            <Link to="/accounts/fee-collection" className="text-xs text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1">
+            <Link to="fee-collection" className="text-xs text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1">
               View all <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
