@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
 const { requireAccountsAccess, requireAccountsAdmin, requireSensitiveFinance } = require('../middleware/roleMiddleware');
+const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const {
   createDiscount,
   getAllDiscounts,
@@ -10,11 +11,13 @@ const {
   deleteDiscount
 } = require('../controllers/discountController');
 
-router.get('/', authenticate, requireAccountsAccess, getAllDiscounts);
-router.get('/:id', authenticate, requireAccountsAccess, getDiscountById);
-router.post('/', authenticate, requireAccountsAdmin, createDiscount);
-router.put('/:id', authenticate, requireAccountsAdmin, updateDiscount);
-router.delete('/:id', authenticate, requireSensitiveFinance, deleteDiscount);
+router.use(authenticate, requirePortalAccess('accounts'));
+
+router.get('/', requireAccountsAccess, getAllDiscounts);
+router.get('/:id', requireAccountsAccess, getDiscountById);
+router.post('/', requireAccountsAdmin, createDiscount);
+router.put('/:id', requireAccountsAdmin, updateDiscount);
+router.delete('/:id', requireSensitiveFinance, deleteDiscount);
 
 module.exports = router;
 

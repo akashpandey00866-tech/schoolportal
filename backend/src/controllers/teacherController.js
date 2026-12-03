@@ -6,7 +6,7 @@ const ClassModel = require('../models/Class');
 const Section = require('../models/Section');
 const Subject = require('../models/Subject');
 const bcrypt = require('bcryptjs');
-const { recordAudit } = require('../services/auditService');
+const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { sendInvitation } = require('../services/invitationService');
 
 async function getTeachers(req, res) {
@@ -123,6 +123,9 @@ async function createTeacher(req, res) {
     }
 
     const cleanEmail = email.toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+    }
     const finalEmpCode = (employeeCode || employeeId || `TCH-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
 
     if (isMongoConnected()) {
@@ -163,7 +166,15 @@ async function createTeacher(req, res) {
           );
           userDoc = createdU;
         } else {
-          userDoc.role = 'teacher';
+          // Never convert an existing privileged or academic account into a
+          // teacher by email. Reuse only an existing teacher account.
+          if (userDoc.isOwner || userDoc.role !== 'teacher' || userDoc.teacherId) {
+            const err = new Error('This email already belongs to a different portal account. Use a different email or resolve the existing account first.');
+            err.statusCode = 409;
+            err.errorCode = 'EMAIL_IN_USE_BY_OTHER_ROLE';
+            throw err;
+          }
+          userDoc.isActive = true;
           userDoc.portalAccess = ['teacher'];
           await userDoc.save(opts);
         }
@@ -240,10 +251,19 @@ async function createTeacher(req, res) {
       });
       userId = userRef.id;
     } else {
+      const existingUser = userSnap.docs[0].data();
+      if (existingUser.isOwner || existingUser.role !== 'teacher' || existingUser.teacherId) {
+        return res.status(409).json({
+          success: false,
+          message: 'This email already belongs to a different portal account. Use a different email or resolve the existing account first.',
+          errorCode: 'EMAIL_IN_USE_BY_OTHER_ROLE',
+        });
+      }
       userId = userSnap.docs[0].id;
       await db.collection(COLLECTIONS.USERS).doc(userId).update({
-        role: 'teacher',
+        isActive: true,
         portalAccess: ['teacher'],
+        updatedAt: new Date().toISOString(),
       });
     }
 
@@ -281,7 +301,11 @@ async function createTeacher(req, res) {
     if (createdFbUid && isUsingLiveFirebase()) {
       await auth.deleteUser(createdFbUid).catch(() => {});
     }
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.message,
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 

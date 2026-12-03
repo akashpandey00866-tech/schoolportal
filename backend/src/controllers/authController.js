@@ -106,6 +106,7 @@ async function setupOwner(req, res) {
 
     let uid = null;
     let mongoUser = null;
+    let createdFbUid = null;
 
     if (isUsingLiveFirebase()) {
       const created = await auth.createUser({
@@ -115,43 +116,50 @@ async function setupOwner(req, res) {
         emailVerified: true,
       });
       uid = created.uid;
+      createdFbUid = created.uid;
       await auth.setCustomUserClaims(uid, { role: 'super_admin', isOwner: true });
     }
 
-    if (isMongoConnected()) {
-      mongoUser = await User.findOneAndUpdate(
-        { email: cleanEmail },
-        {
-          firebaseUid: uid || undefined,
-          email: cleanEmail,
-          fullName,
-          role: 'super_admin',
-          isOwner: true,
-          isActive: true,
-          portalAccess,
-          inviteStatus: 'ACTIVE',
-        },
-        { upsert: true, new: true }
-      );
-      uid = mongoUser.firebaseUid || mongoUser._id.toString();
-    } else {
-      uid = uid || `owner_${Date.now()}`;
-      const salt = await bcrypt.genSalt(10);
-      const passwordHash = await bcrypt.hash(password, salt);
-      await db.collection(COLLECTIONS.USERS).doc(uid).set(
-        {
-          uid,
-          email: cleanEmail,
-          name: fullName,
-          role: 'super_admin',
-          isOwner: true,
-          isActive: true,
-          passwordHash,
-          portalAccess,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+    try {
+      if (isMongoConnected()) {
+        mongoUser = await User.findOneAndUpdate(
+          { email: cleanEmail },
+          {
+            firebaseUid: uid || undefined,
+            email: cleanEmail,
+            fullName,
+            role: 'super_admin',
+            isOwner: true,
+            isActive: true,
+            portalAccess,
+            inviteStatus: 'ACTIVE',
+          },
+          { upsert: true, new: true }
+        );
+        uid = mongoUser.firebaseUid || mongoUser._id.toString();
+      } else {
+        uid = uid || `owner_${Date.now()}`;
+        const salt = await bcrypt.genSalt(10);
+        const passwordHash = await bcrypt.hash(password, salt);
+        await db.collection(COLLECTIONS.USERS).doc(uid).set(
+          {
+            uid,
+            email: cleanEmail,
+            name: fullName,
+            role: 'super_admin',
+            isOwner: true,
+            isActive: true,
+            passwordHash,
+            portalAccess,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      }
+    } catch (dbErr) {
+      // Do not leave a half-provisioned Firebase owner behind.
+      if (createdFbUid) await auth.deleteUser(createdFbUid).catch(() => {});
+      throw dbErr;
     }
 
     let token = null;

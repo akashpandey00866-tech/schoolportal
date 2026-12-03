@@ -135,6 +135,8 @@ app.use('/api', (req, res, next) => {
 
 // API Routes
 app.use('/api/auth', authRoutes);
+
+// Academic Routes - shared between admin and teacher portals (role middleware handles scoping)
 app.use('/api/students', studentRoutes);
 app.use('/api/teachers', teacherRoutes);
 app.use('/api/classes', classRoutes);
@@ -149,7 +151,6 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/attendance', attendanceRoutes);
-app.use('/api/notifications', notificationRoutes);
 
 // Accounts Department API Routes
 app.use('/api/accounts/dashboard', accountsDashboardRoutes);
@@ -162,6 +163,9 @@ app.use('/api/accounts/discounts', discountRoutes);
 app.use('/api/accounts/transactions', transactionRoutes);
 app.use('/api/accounts/reports', accountsReportRoutes);
 app.use('/api/accounts/razorpay', razorpayRoutes);
+
+// Result Publication Portal Routes
+app.use('/api/publication', notificationRoutes);
 
 // Razorpay Webhook (uses raw body captured above)
 const { handleWebhook } = require('./controllers/razorpayController');

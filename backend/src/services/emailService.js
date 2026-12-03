@@ -115,6 +115,16 @@ async function sendFirebasePasswordResetEmail({ email, continueUrl }) {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       const reason = (data && data.error && data.error.message) || `HTTP_${response.status}`;
+      // If the configured continue URL domain is not authorized, retry using
+      // Firebase's default action handler instead of failing the invitation.
+      if (
+        continueUrl &&
+        (reason.includes('UNAUTHORIZED_DOMAIN') ||
+          reason.includes('INVALID_CONTINUE_URI') ||
+          reason.includes('unauthorized-continue-uri'))
+      ) {
+        return sendFirebasePasswordResetEmail({ email });
+      }
       return { sent: false, reason };
     }
     return { sent: true, provider: 'firebase' };

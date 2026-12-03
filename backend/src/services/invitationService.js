@@ -24,7 +24,13 @@ async function sendInvitation({ email, name, role }) {
       url: `${config.appBaseUrl}/login`,
     });
   } catch (err) {
-    // Non-fatal: Firebase-hosted email may still work below.
+    // Retry without a custom continue URL if the configured domain is not
+    // authorized in Firebase. The default Firebase action page still works.
+    try {
+      resetLink = await auth.generatePasswordResetLink(email);
+    } catch (innerErr) {
+      // Non-fatal: Firebase-hosted email may still work below.
+    }
   }
 
   if (resetLink) {

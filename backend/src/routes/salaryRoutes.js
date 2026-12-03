@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
 const { requireSensitiveFinance, requireAccountsAccess } = require('../middleware/roleMiddleware');
+const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const {
   createSalaryRecord,
   getAllSalaryRecords,
@@ -9,10 +10,12 @@ const {
   getTeachersForSalary
 } = require('../controllers/salaryController');
 
-router.get('/teachers', authenticate, requireSensitiveFinance, getTeachersForSalary);
-router.get('/', authenticate, requireSensitiveFinance, getAllSalaryRecords);
-router.get('/:id', authenticate, requireSensitiveFinance, getSalaryById);
-router.post('/', authenticate, requireSensitiveFinance, createSalaryRecord);
+router.use(authenticate, requirePortalAccess('accounts'));
+
+router.get('/teachers', requireSensitiveFinance, getTeachersForSalary);
+router.get('/', requireSensitiveFinance, getAllSalaryRecords);
+router.get('/:id', requireSensitiveFinance, getSalaryById);
+router.post('/', requireSensitiveFinance, createSalaryRecord);
 
 module.exports = router;
 

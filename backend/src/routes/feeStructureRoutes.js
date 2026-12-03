@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
 const { requireAccountsAccess, requireAccountsAdmin } = require('../middleware/roleMiddleware');
+const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const {
   createFeeStructure,
   getAllFeeStructures,
@@ -10,11 +11,13 @@ const {
   deleteFeeStructure
 } = require('../controllers/feeStructureController');
 
-router.get('/', authenticate, requireAccountsAccess, getAllFeeStructures);
-router.get('/:id', authenticate, requireAccountsAccess, getFeeStructureById);
-router.post('/', authenticate, requireAccountsAdmin, createFeeStructure);
-router.put('/:id', authenticate, requireAccountsAdmin, updateFeeStructure);
-router.delete('/:id', authenticate, requireAccountsAdmin, deleteFeeStructure);
+router.use(authenticate, requirePortalAccess('accounts'));
+
+router.get('/', requireAccountsAccess, getAllFeeStructures);
+router.get('/:id', requireAccountsAccess, getFeeStructureById);
+router.post('/', requireAccountsAdmin, createFeeStructure);
+router.put('/:id', requireAccountsAdmin, updateFeeStructure);
+router.delete('/:id', requireAccountsAdmin, deleteFeeStructure);
 
 module.exports = router;
 

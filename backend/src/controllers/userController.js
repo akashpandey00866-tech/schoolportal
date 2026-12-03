@@ -5,6 +5,7 @@ const config = require('../config/env');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { sendInvitation } = require('../services/invitationService');
+const { canManageRole, canAssignRole } = require('../services/authorizationService');
 
 function derivePortalAccess(role, isOwner) {
   if (isOwner || role === 'super_admin') {
@@ -21,14 +22,6 @@ function derivePortalAccess(role, isOwner) {
     default:
       return ['student'];
   }
-}
-
-function canAdminManageRole(actor, targetRole) {
-  if (actor.isOwner || actor.role === 'super_admin') return true;
-  if (actor.role === 'admin') {
-    return ['teacher', 'student', 'accounts_staff'].includes(targetRole);
-  }
-  return false;
 }
 
 async function getUsers(req, res) {
@@ -62,6 +55,13 @@ async function createUser(req, res) {
     if (!ROLES.includes(role)) {
       return res.status(400).json({ success: false, message: `Invalid role. Allowed: ${ROLES.join(', ')}` });
     }
+    if (role === 'teacher' || role === 'student') {
+      return res.status(400).json({
+        success: false,
+        message: `Create ${role} accounts from the ${role === 'teacher' ? 'Teachers' : 'Students'} module so their academic profile is linked.`,
+        errorCode: 'USE_DEDICATED_ENDPOINT',
+      });
+    }
 
     const cleanEmail = email.toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -83,7 +83,7 @@ async function createUser(req, res) {
       });
     }
 
-    if (!canAdminManageRole(req.user, role)) {
+    if (!canAssignRole(req.user, role)) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_ROLE_ASSIGNMENT',
         status: 'DENIED',
@@ -228,11 +228,14 @@ async function updateUserRole(req, res) {
       targetUser = snap.data();
     }
 
-    if (targetUser.email === config.ownerEmail && role !== 'super_admin') {
+    if ((targetUser.email === config.ownerEmail || targetUser.isOwner) && !req.user.isOwner) {
+      return res.status(403).json({ success: false, message: 'Only the primary owner can modify the owner account.' });
+    }
+    if ((targetUser.email === config.ownerEmail || targetUser.isOwner) && role !== 'super_admin') {
       return res.status(403).json({ success: false, message: 'The primary owner account cannot be demoted from Super Admin.' });
     }
 
-    if (!canAdminManageRole(req.user, targetUser.role) || !canAdminManageRole(req.user, role)) {
+    if (!canManageRole(req.user, targetUser.role) || !canAssignRole(req.user, role)) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_ROLE_CHANGE',
         status: 'DENIED',
@@ -297,10 +300,20 @@ async function toggleUserStatus(req, res) {
       targetUser = snap.data();
     }
 
-    if (targetUser.email === config.ownerEmail) {
+    if (targetUser.email === config.ownerEmail || targetUser.isOwner) {
       return res.status(403).json({ success: false, message: 'Primary owner account cannot be deactivated.' });
     }
-    if (!canAdminManageRole(req.user, targetUser.role)) {
+    if (typeof isActive !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'isActive must be true or false.' });
+    }
+    if (!canManageRole(req.user, targetUser.role)) {
+      await recordSecurityEvent(req, {
+        action: 'UNAUTHORIZED_STATUS_CHANGE',
+        status: 'DENIED',
+        module: 'users',
+        reason: `Role '${req.user.role}' attempted to change status of '${targetUser.role}'.`,
+        details: { targetUserId: id, targetEmail: targetUser.email },
+      });
       return res.status(403).json({ success: false, message: 'Forbidden: Cannot change status for this role.' });
     }
 

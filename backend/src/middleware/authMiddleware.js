@@ -4,6 +4,7 @@ const { User } = require('../models/User');
 const config = require('../config/env');
 const jwt = require('jsonwebtoken');
 const { recordSecurityEvent } = require('../services/auditService');
+const { canAccessPortal } = require('../services/authorizationService');
 
 function derivePortalAccess(role, isOwner, existing = []) {
   if (isOwner || role === 'super_admin') {
@@ -95,7 +96,14 @@ async function authenticate(req, res, next) {
 
     const uid = decodedToken.uid || decodedToken.sub;
     const email = (decodedToken.email || '').toLowerCase().trim();
-    const isOwnerEmail = Boolean(email && email === config.ownerEmail);
+    // Owner privileges require a verified email when live Firebase is active.
+    // This prevents a self-created, unverified Firebase identity from claiming
+    // the configured owner address.
+    const isOwnerEmail = Boolean(
+      email &&
+        email === config.ownerEmail &&
+        (!isUsingLiveFirebase() || decodedToken.email_verified === true)
+    );
 
     let userData = null;
 
@@ -103,6 +111,26 @@ async function authenticate(req, res, next) {
       let mongoUser = await User.findOne({ firebaseUid: uid });
       if (!mongoUser && email) {
         mongoUser = await User.findOne({ email });
+        if (
+          mongoUser &&
+          (mongoUser.isOwner || mongoUser.role === 'super_admin') &&
+          isUsingLiveFirebase() &&
+          decodedToken.email_verified !== true
+        ) {
+          await recordSecurityEvent(req, {
+            action: 'UNVERIFIED_OWNER_EMAIL',
+            status: 'DENIED',
+            module: 'auth',
+            userId: uid,
+            reason: 'Unverified Firebase email attempted to access a Super Admin profile.',
+            details: { email },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Please verify your email address before signing in.',
+            errorCode: 'EMAIL_VERIFICATION_REQUIRED',
+          });
+        }
         if (mongoUser && uid && String(mongoUser.firebaseUid || '') !== String(uid)) {
           // Bind (or repair) the Firebase UID for a pre-invited profile.
           // Firebase Admin has already verified ownership of this email address.
@@ -114,6 +142,25 @@ async function authenticate(req, res, next) {
           await mongoUser.save();
         }
       } else if (mongoUser) {
+        if (
+          (mongoUser.isOwner || mongoUser.role === 'super_admin') &&
+          isUsingLiveFirebase() &&
+          decodedToken.email_verified !== true
+        ) {
+          await recordSecurityEvent(req, {
+            action: 'UNVERIFIED_OWNER_EMAIL',
+            status: 'DENIED',
+            module: 'auth',
+            userId: uid,
+            reason: 'Unverified Firebase email attempted to access a Super Admin profile.',
+            details: { email },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Please verify your email address before signing in.',
+            errorCode: 'EMAIL_VERIFICATION_REQUIRED',
+          });
+        }
         // First successful authenticated session activates an invited account.
         let changed = false;
         if (mongoUser.inviteStatus === 'PENDING') {

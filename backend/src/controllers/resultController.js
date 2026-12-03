@@ -78,6 +78,22 @@ async function getResults(req, res) {
   try {
     const { classId, sectionId, sessionId, workflowStatus, studentId } = req.query;
 
+    if (
+      !req.user.isOwner &&
+      ['accounts_admin', 'accounts_staff'].includes(req.user.role)
+    ) {
+      await recordSecurityEvent(req, {
+        action: 'UNAUTHORIZED_RESULT_VIEW',
+        status: 'DENIED',
+        module: 'results',
+        reason: 'Accounts staff attempted to access academic results.',
+      });
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Accounts staff cannot access academic results.',
+      });
+    }
+
     if (isMongoConnected()) {
       const filter = {};
       if (req.user.role === 'student' && !req.user.isOwner) {

@@ -173,6 +173,9 @@ async function createStudent(req, res) {
 
     const cleanEnrollment = enrollmentNumber.trim().toUpperCase();
     const cleanEmail = email ? email.toLowerCase().trim() : `${cleanEnrollment.toLowerCase()}@school.internal`;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+    }
 
     if (isMongoConnected()) {
       const created = await withMongoTransaction(async (session) => {
@@ -234,6 +237,19 @@ async function createStudent(req, res) {
             opts
           );
           userDoc = createdU;
+        } else {
+          // Do not attach a Student profile to a privileged or already-linked
+          // account. This previously allowed an admin account to be reused as
+          // a student while retaining its elevated role.
+          if (userDoc.isOwner || userDoc.role !== 'student' || userDoc.studentId) {
+            const err = new Error('This email already belongs to a different portal account. Use a different email or resolve the existing account first.');
+            err.statusCode = 409;
+            err.errorCode = 'EMAIL_IN_USE_BY_OTHER_ROLE';
+            throw err;
+          }
+          userDoc.isActive = true;
+          userDoc.portalAccess = ['student'];
+          await userDoc.save(opts);
         }
 
         const [studentDoc] = await Student.create(
@@ -328,7 +344,20 @@ async function createStudent(req, res) {
       });
       userId = userRef.id;
     } else {
+      const existingUser = userSnap.docs[0].data();
+      if (existingUser.isOwner || existingUser.role !== 'student' || existingUser.studentId) {
+        return res.status(409).json({
+          success: false,
+          message: 'This email already belongs to a different portal account. Use a different email or resolve the existing account first.',
+          errorCode: 'EMAIL_IN_USE_BY_OTHER_ROLE',
+        });
+      }
       userId = userSnap.docs[0].id;
+      await db.collection(COLLECTIONS.USERS).doc(userId).update({
+        isActive: true,
+        portalAccess: ['student'],
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     const studentData = {
@@ -384,7 +413,11 @@ async function createStudent(req, res) {
     if (createdFbUid && isUsingLiveFirebase()) {
       await auth.deleteUser(createdFbUid).catch(() => {});
     }
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.message,
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
