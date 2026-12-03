@@ -158,6 +158,14 @@ async function createStudent(req, res) {
       currentSessionId,
       sessionId,
       password,
+      // New profile fields
+      admissionDate,
+      parentOccupation,
+      parentEmail,
+      emergencyContact,
+      bloodGroup,
+      photoUrl,
+      photoPublicId,
     } = req.body;
 
     const targetClassId = classId || currentClassId;
@@ -269,6 +277,15 @@ async function createStudent(req, res) {
               sectionId: targetSectionId,
               sessionId: targetSessionId,
               status: 'active',
+              admissionDate: admissionDate || new Date().toISOString().split('T')[0],
+              parentOccupation: parentOccupation || '',
+              parentEmail: parentEmail || '',
+              emergencyContact: emergencyContact || '',
+              bloodGroup: bloodGroup || '',
+              photoUrl: photoUrl || '',
+              photoPublicId: photoPublicId || '',
+              guardianName: guardianName || '',
+              guardianPhone: guardianPhone || '',
               history: [
                 {
                   sessionId: targetSessionId,
@@ -439,6 +456,14 @@ async function updateStudent(req, res) {
       currentSessionId,
       sessionId,
       status,
+      // New profile fields
+      admissionDate,
+      parentOccupation,
+      parentEmail,
+      emergencyContact,
+      bloodGroup,
+      photoUrl,
+      photoPublicId,
     } = req.body;
 
     const nextClassId = classId !== undefined ? classId : currentClassId;
@@ -467,6 +492,14 @@ async function updateStudent(req, res) {
         if (nextSectionId !== undefined) doc.sectionId = nextSectionId;
         if (nextSessionId !== undefined) doc.sessionId = nextSessionId;
         if (status !== undefined) doc.status = status;
+        // New profile fields
+        if (admissionDate !== undefined) doc.admissionDate = admissionDate;
+        if (parentOccupation !== undefined) doc.parentOccupation = parentOccupation;
+        if (parentEmail !== undefined) doc.parentEmail = parentEmail;
+        if (emergencyContact !== undefined) doc.emergencyContact = emergencyContact;
+        if (bloodGroup !== undefined) doc.bloodGroup = bloodGroup;
+        if (photoUrl !== undefined) doc.photoUrl = photoUrl;
+        if (photoPublicId !== undefined) doc.photoPublicId = photoPublicId;
 
         await doc.save(opts);
 

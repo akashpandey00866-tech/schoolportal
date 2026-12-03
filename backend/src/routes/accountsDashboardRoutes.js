@@ -5,7 +5,9 @@ const { requireAccountsAccess } = require('../middleware/roleMiddleware');
 const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const { getAccountsDashboardStats } = require('../controllers/accountsDashboardController');
 
-router.get('/stats', authenticate, requirePortalAccess('accounts'), requireAccountsAccess, getAccountsDashboardStats);
+router.use(authenticate, requirePortalAccess('accounts'));
+
+router.get('/stats', requireAccountsAccess, getAccountsDashboardStats);
 
 module.exports = router;
 

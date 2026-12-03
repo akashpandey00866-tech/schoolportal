@@ -83,6 +83,13 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Profile fields
+    phone: { type: String, default: '' },
+    address: { type: String, default: '' },
+    dateOfBirth: { type: String, default: '' },
+    gender: { type: String, default: 'Not Specified' },
+    photoUrl: { type: String, default: '' },
+    photoPublicId: { type: String, default: '' },
   },
   {
     timestamps: true,

@@ -5,6 +5,7 @@ const assignedClassSchema = new mongoose.Schema(
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
     sectionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Section', default: null },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', default: null },
+    isClassTeacher: { type: Boolean, default: false },
   },
   { _id: false }
 );
@@ -39,6 +40,12 @@ const teacherSchema = new mongoose.Schema(
       type: [assignedClassSchema],
       default: [],
     },
+    address: { type: String, default: '' },
+    dateOfBirth: { type: String, default: '' },
+    gender: { type: String, default: 'Not Specified' },
+    dateOfJoining: { type: String, default: '' },
+    photoUrl: { type: String, default: '' },
+    photoPublicId: { type: String, default: '' },
     status: {
       type: String,
       enum: ['active', 'inactive'],

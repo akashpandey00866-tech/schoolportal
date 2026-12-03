@@ -8,6 +8,7 @@ const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./confi
 const { isUsingLiveFirebase } = require('./config/firebase');
 const requestContextMiddleware = require('./middleware/requestContextMiddleware');
 const { mongoSanitizeMiddleware } = require('./middleware/sanitizeMiddleware');
+const { requirePortalAccess } = require('./middleware/portalMiddleware');
 
 // Import routes
 const authRoutes = require('./routes/authRoutes');
@@ -26,6 +27,7 @@ const auditRoutes = require('./routes/auditRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const attendanceRoutes = require('./routes/attendanceRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const photoRoutes = require('./routes/photoRoutes');
 
 // Accounts Department Routes
 const accountsDashboardRoutes = require('./routes/accountsDashboardRoutes');
@@ -151,21 +153,26 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/attendance', attendanceRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/photo', photoRoutes);
 
 // Accounts Department API Routes
+// Portal middleware applied at route level (after authenticate)
 app.use('/api/accounts/dashboard', accountsDashboardRoutes);
 app.use('/api/accounts/fee-structures', feeStructureRoutes);
-app.use('/api/accounts/student-fees', studentFeeRoutes);
-app.use('/api/accounts/fee-payments', feePaymentRoutes);
 app.use('/api/accounts/expenses', expenseRoutes);
 app.use('/api/accounts/salaries', salaryRoutes);
 app.use('/api/accounts/discounts', discountRoutes);
 app.use('/api/accounts/transactions', transactionRoutes);
 app.use('/api/accounts/reports', accountsReportRoutes);
+
+// Student-facing accounts routes - accessible to students with ownership checks
+app.use('/api/accounts/student-fees', studentFeeRoutes);
+app.use('/api/accounts/fee-payments', feePaymentRoutes);
 app.use('/api/accounts/razorpay', razorpayRoutes);
 
-// Result Publication Portal Routes
-app.use('/api/publication', notificationRoutes);
+// Result Publication Portal Routes - exclusive to admin/super_admin (portal middleware enforces)
+app.use('/api/publication', requirePortalAccess('result_publication'), notificationRoutes);
 
 // Razorpay Webhook (uses raw body captured above)
 const { handleWebhook } = require('./controllers/razorpayController');

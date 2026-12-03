@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
 import ConfirmationModal from '../../components/ConfirmationModal';
+import PhotoUpload from '../../components/PhotoUpload';
 import {
   GraduationCap,
   Plus,
@@ -46,7 +47,9 @@ export default function StudentsManagement() {
     address: '',
     currentClassId: '',
     currentSectionId: '',
-    currentSessionId: ''
+    currentSessionId: '',
+    photoUrl: '',
+    photoPublicId: ''
   });
 
   const fetchData = async () => {
@@ -482,6 +485,20 @@ export default function StudentsManagement() {
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                   rows={2}
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Profile Photo
+                </label>
+                <PhotoUpload
+                  currentPhotoUrl={formData.photoUrl}
+                  currentPhotoPublicId={formData.photoPublicId}
+                  onPhotoUpdate={(url, publicId) => setFormData(prev => ({ ...prev, photoUrl: url, photoPublicId: publicId }))}
+                  userId=""
+                  role="student"
+                  size="medium"
                 />
               </div>
 

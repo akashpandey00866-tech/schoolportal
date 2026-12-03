@@ -64,6 +64,14 @@ const studentSchema = new mongoose.Schema(
       type: [studentHistorySchema],
       default: [],
     },
+    // Profile fields
+    admissionDate: { type: String, default: '' },
+    parentOccupation: { type: String, default: '' },
+    parentEmail: { type: String, default: '' },
+    emergencyContact: { type: String, default: '' },
+    bloodGroup: { type: String, default: '' },
+    photoUrl: { type: String, default: '' },
+    photoPublicId: { type: String, default: '' },
   },
   {
     timestamps: true,

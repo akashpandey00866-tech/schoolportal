@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
 const { requireStudentOrAccounts, requireAccountsStaff, requireSensitiveFinance } = require('../middleware/roleMiddleware');
-const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const {
   processFeePayment,
   getAllFeePayments,
@@ -11,7 +10,7 @@ const {
   cancelPayment,
 } = require('../controllers/feePaymentController');
 
-router.use(authenticate, requirePortalAccess('accounts'));
+router.use(authenticate);
 
 router.get('/', requireStudentOrAccounts, getAllFeePayments);
 router.get('/receipt/:receiptNumber', requireStudentOrAccounts, getReceiptByNumber);

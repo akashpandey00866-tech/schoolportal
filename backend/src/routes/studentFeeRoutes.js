@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
 const { requireStudentOrAccounts, requireAccountsStaff, requireAccountsAdmin } = require('../middleware/roleMiddleware');
-const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const {
   assignFeeStructureToStudent,
   getStudentFees,
@@ -10,7 +9,7 @@ const {
   updateStudentFee,
 } = require('../controllers/studentFeeController');
 
-router.use(authenticate, requirePortalAccess('accounts'));
+router.use(authenticate);
 
 router.get('/', requireStudentOrAccounts, getStudentFees);
 router.get('/:id', requireStudentOrAccounts, getStudentFeeById);

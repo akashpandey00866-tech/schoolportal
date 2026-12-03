@@ -47,7 +47,20 @@ async function getUsers(req, res) {
 async function createUser(req, res) {
   let createdFirebaseUid = null;
   try {
-    const { email, name, fullName, role, password } = req.body;
+    const { 
+      email, 
+      name, 
+      fullName, 
+      role, 
+      password,
+      // Profile fields
+      phone,
+      address,
+      dateOfBirth,
+      gender,
+      photoUrl,
+      photoPublicId,
+    } = req.body;
     const displayName = String(fullName || name || '').trim();
     if (!email || !displayName || !role) {
       return res.status(400).json({ success: false, message: 'Email, full name, and role are required.' });
@@ -148,6 +161,13 @@ async function createUser(req, res) {
         portalAccess,
         inviteStatus: isUsingLiveFirebase() && !password ? 'PENDING' : 'ACTIVE',
         authProvider: 'invited',
+        // Profile fields
+        phone: phone || '',
+        address: address || '',
+        dateOfBirth: dateOfBirth || '',
+        gender: gender || 'Not Specified',
+        photoUrl: photoUrl || '',
+        photoPublicId: photoPublicId || '',
       });
       createdRecord = doc.toJSON();
     } else {
@@ -164,6 +184,13 @@ async function createUser(req, res) {
         portalAccess,
         ...(passwordHash ? { passwordHash } : {}),
         createdAt: new Date().toISOString(),
+        // Profile fields
+        phone: phone || '',
+        address: address || '',
+        dateOfBirth: dateOfBirth || '',
+        gender: gender || 'Not Specified',
+        photoUrl: photoUrl || '',
+        photoPublicId: photoPublicId || '',
       };
       const docRef = createdFirebaseUid
         ? db.collection(COLLECTIONS.USERS).doc(createdFirebaseUid)

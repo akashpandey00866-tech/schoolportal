@@ -116,6 +116,12 @@ async function createTeacher(req, res) {
       assignedSubjects = [],
       assignedClasses = [],
       password,
+      address = '',
+      dateOfBirth = '',
+      gender = 'Not Specified',
+      dateOfJoining = '',
+      isClassTeacher = false,
+      classTeacherClassId = null,
     } = req.body;
 
     if (!fullName || !email) {
@@ -127,6 +133,29 @@ async function createTeacher(req, res) {
       return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
     }
     const finalEmpCode = (employeeCode || employeeId || `TCH-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
+
+    // Process assignedClasses to handle isClassTeacher flag
+    const processedAssignedClasses = Array.isArray(assignedClasses) ? assignedClasses.map(ac => ({
+      classId: ac.classId,
+      sectionId: ac.sectionId || null,
+      subjectId: ac.subjectId || null,
+      isClassTeacher: Boolean(ac.isClassTeacher),
+    })) : [];
+
+    // If isClassTeacher is true and classTeacherClassId provided, ensure that class has isClassTeacher=true
+    if (isClassTeacher && classTeacherClassId) {
+      const classIndex = processedAssignedClasses.findIndex(ac => String(ac.classId) === String(classTeacherClassId));
+      if (classIndex >= 0) {
+        processedAssignedClasses[classIndex].isClassTeacher = true;
+      } else {
+        processedAssignedClasses.push({
+          classId: classTeacherClassId,
+          sectionId: null,
+          subjectId: null,
+          isClassTeacher: true,
+        });
+      }
+    }
 
     if (isMongoConnected()) {
       const created = await withMongoTransaction(async (session) => {
@@ -187,11 +216,15 @@ async function createTeacher(req, res) {
               fullName: fullName.trim(),
               email: cleanEmail,
               phone: phone || '',
-              designation,
-              department,
+              designation: designation || '',
+              department: department || '',
               basicSalary: Number(basicSalary || 0),
               assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
-              assignedClasses: Array.isArray(assignedClasses) ? assignedClasses : [],
+              assignedClasses: processedAssignedClasses,
+              address: address || '',
+              dateOfBirth: dateOfBirth || '',
+              gender: gender || 'Not Specified',
+              dateOfJoining: dateOfJoining || new Date().toISOString().split('T')[0],
               status: 'active',
             },
           ],
@@ -273,11 +306,15 @@ async function createTeacher(req, res) {
       fullName: fullName.trim(),
       email: cleanEmail,
       phone: phone || '',
-      designation,
-      department,
+      designation: designation || '',
+      department: department || '',
       basicSalary: Number(basicSalary || 0),
       assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
-      assignedClasses: Array.isArray(assignedClasses) ? assignedClasses : [],
+      assignedClasses: processedAssignedClasses,
+      address: address || '',
+      dateOfBirth: dateOfBirth || '',
+      gender: gender || 'Not Specified',
+      dateOfJoining: dateOfJoining || new Date().toISOString().split('T')[0],
       status: 'active',
       createdAt: new Date().toISOString(),
     };
@@ -312,7 +349,51 @@ async function createTeacher(req, res) {
 async function updateTeacher(req, res) {
   try {
     const { id } = req.params;
-    const { fullName, employeeCode, phone, designation, department, basicSalary, assignedSubjects, assignedClasses, status } = req.body;
+    const {
+      fullName,
+      employeeCode,
+      phone,
+      designation,
+      department,
+      basicSalary,
+      assignedSubjects,
+      assignedClasses,
+      status,
+      address,
+      dateOfBirth,
+      gender,
+      dateOfJoining,
+      photoUrl,
+      photoPublicId,
+      isClassTeacher,
+      classTeacherClassId,
+    } = req.body;
+
+    // Process assignedClasses to handle isClassTeacher flag
+    let processedAssignedClasses = assignedClasses;
+    if (assignedClasses !== undefined) {
+      processedAssignedClasses = Array.isArray(assignedClasses) ? assignedClasses.map(ac => ({
+        classId: ac.classId,
+        sectionId: ac.sectionId || null,
+        subjectId: ac.subjectId || null,
+        isClassTeacher: Boolean(ac.isClassTeacher),
+      })) : [];
+
+      // If isClassTeacher is true and classTeacherClassId provided, ensure that class has isClassTeacher=true
+      if (isClassTeacher && classTeacherClassId) {
+        const classIndex = processedAssignedClasses.findIndex(ac => String(ac.classId) === String(classTeacherClassId));
+        if (classIndex >= 0) {
+          processedAssignedClasses[classIndex].isClassTeacher = true;
+        } else {
+          processedAssignedClasses.push({
+            classId: classTeacherClassId,
+            sectionId: null,
+            subjectId: null,
+            isClassTeacher: true,
+          });
+        }
+      }
+    }
 
     if (isMongoConnected()) {
       const doc = await Teacher.findById(id);
@@ -326,8 +407,14 @@ async function updateTeacher(req, res) {
       if (department !== undefined) doc.department = department;
       if (basicSalary !== undefined) doc.basicSalary = Number(basicSalary);
       if (assignedSubjects !== undefined) doc.assignedSubjects = assignedSubjects;
-      if (assignedClasses !== undefined) doc.assignedClasses = assignedClasses;
+      if (processedAssignedClasses !== undefined) doc.assignedClasses = processedAssignedClasses;
       if (status !== undefined) doc.status = status;
+      if (address !== undefined) doc.address = address;
+      if (dateOfBirth !== undefined) doc.dateOfBirth = dateOfBirth;
+      if (gender !== undefined) doc.gender = gender;
+      if (dateOfJoining !== undefined) doc.dateOfJoining = dateOfJoining;
+      if (photoUrl !== undefined) doc.photoUrl = photoUrl;
+      if (photoPublicId !== undefined) doc.photoPublicId = photoPublicId;
       await doc.save();
 
       await recordAudit(req, {
@@ -356,8 +443,14 @@ async function updateTeacher(req, res) {
     if (department !== undefined) updates.department = department;
     if (basicSalary !== undefined) updates.basicSalary = Number(basicSalary);
     if (assignedSubjects !== undefined) updates.assignedSubjects = assignedSubjects;
-    if (assignedClasses !== undefined) updates.assignedClasses = assignedClasses;
+    if (processedAssignedClasses !== undefined) updates.assignedClasses = processedAssignedClasses;
     if (status !== undefined) updates.status = status;
+    if (address !== undefined) updates.address = address;
+    if (dateOfBirth !== undefined) updates.dateOfBirth = dateOfBirth;
+    if (gender !== undefined) updates.gender = gender;
+    if (dateOfJoining !== undefined) updates.dateOfJoining = dateOfJoining;
+    if (photoUrl !== undefined) updates.photoUrl = photoUrl;
+    if (photoPublicId !== undefined) updates.photoPublicId = photoPublicId;
 
     await teacherRef.update(updates);
     const updatedSnap = await teacherRef.get();

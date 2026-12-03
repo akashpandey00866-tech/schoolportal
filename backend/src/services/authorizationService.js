@@ -7,6 +7,7 @@
  */
 
 const ADMIN_MANAGED_ROLES = Object.freeze(['teacher', 'student', 'accounts_staff']);
+const ACCOUNTS_ADMIN_MANAGED_ROLES = Object.freeze(['accounts_staff']);
 
 function isPrimaryOwner(actor) {
   return Boolean(actor && actor.isOwner === true);
@@ -17,14 +18,15 @@ function isPrimaryOwner(actor) {
  * The owner may manage every role. A non-owner super admin may manage every
  * role except super admin, so a second super admin can never be created or
  * demoted by another super admin. Admins are limited to the operational roles
- * they are allowed to provision.
+ * they are allowed to provision. Accounts admins can manage accounts_staff.
  */
 function canManageRole(actor, targetRole) {
   if (!actor) return false;
   if (isPrimaryOwner(actor)) return true;
-  if (actor.role !== 'super_admin' && actor.role !== 'admin') return false;
   if (actor.role === 'super_admin') return targetRole !== 'super_admin';
-  return ADMIN_MANAGED_ROLES.includes(targetRole);
+  if (actor.role === 'admin') return ADMIN_MANAGED_ROLES.includes(targetRole);
+  if (actor.role === 'accounts_admin') return ACCOUNTS_ADMIN_MANAGED_ROLES.includes(targetRole);
+  return false;
 }
 
 /**
@@ -32,7 +34,8 @@ function canManageRole(actor, targetRole) {
  *
  * Assigning a role is stricter than managing an existing account:
  * - super_admin may only be assigned by the primary owner;
- * - admins may assign only their operational roles.
+ * - admins may assign only their operational roles;
+ * - accounts_admin may assign accounts_staff.
  */
 function canAssignRole(actor, targetRole) {
   if (!actor) return false;
@@ -66,9 +69,10 @@ function canAccessPortal(actor, portal) {
     return portal === 'teacher';
   }
   
-  // Student has student portal AND accounts portal (for viewing own fees/payments)
+  // Student ONLY has student portal
+  // Student fee/payment access is via /api/student/... routes with ownership checks
   if (actor.role === 'student') {
-    return ['student', 'accounts'].includes(portal);
+    return portal === 'student';
   }
   
   return false;
@@ -76,6 +80,7 @@ function canAccessPortal(actor, portal) {
 
 module.exports = {
   ADMIN_MANAGED_ROLES,
+  ACCOUNTS_ADMIN_MANAGED_ROLES,
   canManageRole,
   canAssignRole,
   isPrimaryOwner,

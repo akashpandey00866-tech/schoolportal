@@ -1,5 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
+import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -16,14 +17,16 @@ export const isFirebaseConfigured = Boolean(
 
 let firebaseApp = null;
 let firebaseAuth = null;
+let firebaseStorage = null;
 
 if (isFirebaseConfigured) {
   try {
     firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
     firebaseAuth = getAuth(firebaseApp);
+    firebaseStorage = getStorage(firebaseApp);
   } catch (err) {
     console.warn('[Firebase Client] Initialization failed:', err.message);
   }
 }
 
-export { firebaseApp, firebaseAuth };
+export { firebaseApp, firebaseAuth, firebaseStorage };

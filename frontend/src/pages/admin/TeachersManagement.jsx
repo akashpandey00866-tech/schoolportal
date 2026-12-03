@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
 import ConfirmationModal from '../../components/ConfirmationModal';
+import PhotoUpload from '../../components/PhotoUpload';
 import {
   Users,
   Plus,
@@ -34,7 +35,9 @@ export default function TeachersManagement() {
     employeeCode: '',
     email: '',
     phone: '',
-    password: 'password123'
+    password: 'password123',
+    photoUrl: '',
+    photoPublicId: ''
   });
 
   // Assignment states
@@ -70,7 +73,7 @@ export default function TeachersManagement() {
     try {
       await api.post('/teachers', formData);
       setIsAddModalOpen(false);
-      setFormData({ fullName: '', employeeCode: '', email: '', phone: '', password: 'password123' });
+      setFormData({ fullName: '', employeeCode: '', email: '', phone: '', password: 'password123', photoUrl: '', photoPublicId: '' });
       fetchData();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to create teacher.');
@@ -198,8 +201,18 @@ export default function TeachersManagement() {
               <div>
                 <div className="flex items-start justify-between">
                   <div className="flex items-center space-x-3">
-                    <div className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-sm">
-                      {teacher.fullName ? teacher.fullName[0].toUpperCase() : 'T'}
+                    <div className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-sm overflow-hidden">
+                      {teacher.photoUrl ? (
+                        <img
+                          src={teacher.photoUrl}
+                          alt={teacher.fullName}
+                          className="w-full h-full object-cover rounded-full"
+                        />
+                      ) : (
+                        <span className="font-bold text-sm text-indigo-600 dark:text-indigo-400">
+                          {teacher.fullName ? teacher.fullName[0].toUpperCase() : 'T'}
+                        </span>
+                      )}
                     </div>
                     <div>
                       <h3 className="font-bold text-sm text-slate-900 dark:text-white">
@@ -347,6 +360,20 @@ export default function TeachersManagement() {
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   placeholder="+91 98765 43210"
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Profile Photo
+                </label>
+                <PhotoUpload
+                  currentPhotoUrl={formData.photoUrl}
+                  currentPhotoPublicId={formData.photoPublicId}
+                  onPhotoUpdate={(url, publicId) => setFormData(prev => ({ ...prev, photoUrl: url, photoPublicId: publicId }))}
+                  userId=""
+                  role="teacher"
+                  size="medium"
                 />
               </div>
 
