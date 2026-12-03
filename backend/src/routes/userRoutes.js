@@ -10,7 +10,11 @@ const userCreationLimiter = rateLimit({
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { success: false, message: 'Too many account creation requests. Please try again later.' },
+  message: {
+    success: false,
+    message: 'Too many account creation requests. Please try again later.',
+    errorCode: 'RATE_LIMITED',
+  },
 });
 
 router.use(authenticate, requireAdmin);

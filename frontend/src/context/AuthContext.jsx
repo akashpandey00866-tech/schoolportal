@@ -20,6 +20,31 @@ function resolveDefaultPortal(user) {
   return 'student';
 }
 
+function friendlyFirebaseAuthError(err) {
+  const code = err?.code || '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email/enrollment number or password.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your connection and try again.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in was cancelled.';
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google sign-in popup. Please allow popups and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'This email is already registered with a password. Sign in with your password instead.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is not enabled for the project. Contact the administrator.';
+    default:
+      return err?.response?.data?.message || err?.message || 'Authentication failed. Please try again.';
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
@@ -100,37 +125,43 @@ export function AuthProvider({ children }) {
     const cleanIdentifier = String(identifier || '').trim();
 
     if (isFirebaseConfigured && firebaseAuth) {
-      // Resolve email from enrollment number if needed
-      let emailToSignIn = cleanIdentifier;
-      if (!cleanIdentifier.includes('@')) {
-        const resolveRes = await api.post('/auth/resolve-identifier', { identifier: cleanIdentifier });
-        if (!resolveRes.data?.success || !resolveRes.data?.data?.email) {
-          return { success: false, message: 'Enrollment number not found.' };
+      try {
+        // Resolve email from enrollment number if needed
+        let emailToSignIn = cleanIdentifier;
+        if (!cleanIdentifier.includes('@')) {
+          const resolveRes = await api.post('/auth/resolve-identifier', { identifier: cleanIdentifier });
+          if (!resolveRes.data?.success || !resolveRes.data?.data?.email) {
+            return { success: false, message: 'Enrollment number not found.' };
+          }
+          emailToSignIn = resolveRes.data.data.email;
         }
-        emailToSignIn = resolveRes.data.data.email;
-      }
 
-      const cred = await signInWithEmailAndPassword(firebaseAuth, emailToSignIn, password);
-      const idToken = await cred.user.getIdToken();
-      localStorage.setItem('token', idToken);
+        const cred = await signInWithEmailAndPassword(firebaseAuth, emailToSignIn, password);
+        const idToken = await cred.user.getIdToken();
+        localStorage.setItem('token', idToken);
 
-      const sessionRes = await api.post(
-        '/auth/session',
-        {},
-        { headers: { Authorization: `Bearer ${idToken}` } }
-      );
-      if (sessionRes.data?.success && sessionRes.data?.user) {
-        const receivedUser = sessionRes.data.user;
-        setToken(idToken);
-        setUser(receivedUser);
-        localStorage.setItem('user', JSON.stringify(receivedUser));
-        const initialPortal = resolveDefaultPortal(receivedUser);
-        setActivePortal(initialPortal);
-        localStorage.setItem('active_portal', initialPortal);
-        return { success: true, user: receivedUser, initialPortal };
+        const sessionRes = await api.post(
+          '/auth/session',
+          {},
+          { headers: { Authorization: `Bearer ${idToken}` } }
+        );
+        if (sessionRes.data?.success && sessionRes.data?.user) {
+          const receivedUser = sessionRes.data.user;
+          setToken(idToken);
+          setUser(receivedUser);
+          localStorage.setItem('user', JSON.stringify(receivedUser));
+          const initialPortal = resolveDefaultPortal(receivedUser);
+          setActivePortal(initialPortal);
+          localStorage.setItem('active_portal', initialPortal);
+          return { success: true, user: receivedUser, initialPortal };
+        }
+        await clearSessionState();
+        return { success: false, message: sessionRes.data?.message || 'Session exchange failed.' };
+      } catch (err) {
+        // Never leave a Firebase session alive after a failed portal exchange.
+        await clearSessionState();
+        return { success: false, message: friendlyFirebaseAuthError(err), errorCode: err?.response?.data?.errorCode };
       }
-      await clearSessionState();
-      return { success: false, message: sessionRes.data?.message || 'Session exchange failed.' };
     }
 
     // Local JWT fallback when Firebase client credentials are not configured
@@ -158,30 +189,35 @@ export function AuthProvider({ children }) {
       };
     }
 
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
 
-    const cred = await signInWithPopup(firebaseAuth, provider);
-    const idToken = await cred.user.getIdToken();
-    localStorage.setItem('token', idToken);
+      const cred = await signInWithPopup(firebaseAuth, provider);
+      const idToken = await cred.user.getIdToken();
+      localStorage.setItem('token', idToken);
 
-    const sessionRes = await api.post(
-      '/auth/session',
-      {},
-      { headers: { Authorization: `Bearer ${idToken}` } }
-    );
-    if (sessionRes.data?.success && sessionRes.data?.user) {
-      const receivedUser = sessionRes.data.user;
-      setToken(idToken);
-      setUser(receivedUser);
-      localStorage.setItem('user', JSON.stringify(receivedUser));
-      const initialPortal = resolveDefaultPortal(receivedUser);
-      setActivePortal(initialPortal);
-      localStorage.setItem('active_portal', initialPortal);
-      return { success: true, user: receivedUser, initialPortal };
+      const sessionRes = await api.post(
+        '/auth/session',
+        {},
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      if (sessionRes.data?.success && sessionRes.data?.user) {
+        const receivedUser = sessionRes.data.user;
+        setToken(idToken);
+        setUser(receivedUser);
+        localStorage.setItem('user', JSON.stringify(receivedUser));
+        const initialPortal = resolveDefaultPortal(receivedUser);
+        setActivePortal(initialPortal);
+        localStorage.setItem('active_portal', initialPortal);
+        return { success: true, user: receivedUser, initialPortal };
+      }
+      await clearSessionState();
+      return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
+    } catch (err) {
+      await clearSessionState();
+      return { success: false, message: friendlyFirebaseAuthError(err), errorCode: err?.response?.data?.errorCode };
     }
-    await clearSessionState();
-    return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
   };
 
   const setupOwner = async ({ email, password, name }) => {
@@ -202,48 +238,24 @@ export function AuthProvider({ children }) {
     return { success: false, message: res.data.message };
   };
 
-  const loginWithGoogle = async () => {
-    if (!isFirebaseConfigured || !firebaseAuth) {
-      return {
-        success: false,
-        message: 'Google Sign-In requires Firebase Authentication to be configured.',
-      };
-    }
-
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-
-    const cred = await signInWithPopup(firebaseAuth, provider);
-    const idToken = await cred.user.getIdToken();
-    localStorage.setItem('token', idToken);
-
-    const sessionRes = await api.post(
-      '/auth/session',
-      {},
-      { headers: { Authorization: `Bearer ${idToken}` } }
-    );
-    if (sessionRes.data?.success && sessionRes.data?.user) {
-      const receivedUser = sessionRes.data.user;
-      setToken(idToken);
-      setUser(receivedUser);
-      localStorage.setItem('user', JSON.stringify(receivedUser));
-      const initialPortal = resolveDefaultPortal(receivedUser);
-      setActivePortal(initialPortal);
-      localStorage.setItem('active_portal', initialPortal);
-      return { success: true, user: receivedUser, initialPortal };
-    }
-    await clearSessionState();
-    return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
-  };
-
   const forgotPassword = async (email) => {
     const cleanEmail = String(email || '').toLowerCase().trim();
     if (isFirebaseConfigured && firebaseAuth) {
-      await sendPasswordResetEmail(firebaseAuth, cleanEmail);
+      try {
+        await sendPasswordResetEmail(firebaseAuth, cleanEmail, {
+          url: `${window.location.origin}/login`,
+          handleCodeInApp: false,
+        });
+      } catch (err) {
+        // Do not reveal whether the account exists.
+        if (err?.code !== 'auth/user-not-found') {
+          throw err;
+        }
+      }
       await api.post('/auth/forgot-password', { email: cleanEmail }).catch(() => {});
       return {
         success: true,
-        message: 'Password reset email sent. Please check your inbox.',
+        message: 'If an active account matches that email, password reset instructions have been issued.',
       };
     }
     const res = await api.post('/auth/forgot-password', { email: cleanEmail });

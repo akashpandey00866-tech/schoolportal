@@ -103,8 +103,9 @@ async function authenticate(req, res, next) {
       let mongoUser = await User.findOne({ firebaseUid: uid });
       if (!mongoUser && email) {
         mongoUser = await User.findOne({ email });
-        if (mongoUser && !mongoUser.firebaseUid && uid) {
-          // Bind Firebase UID to pre-invited existing MongoDB profile
+        if (mongoUser && uid && String(mongoUser.firebaseUid || '') !== String(uid)) {
+          // Bind (or repair) the Firebase UID for a pre-invited profile.
+          // Firebase Admin has already verified ownership of this email address.
           mongoUser.firebaseUid = uid;
           mongoUser.emailVerified = Boolean(decodedToken.email_verified);
           if (mongoUser.inviteStatus === 'PENDING') {
@@ -112,6 +113,18 @@ async function authenticate(req, res, next) {
           }
           await mongoUser.save();
         }
+      } else if (mongoUser) {
+        // First successful authenticated session activates an invited account.
+        let changed = false;
+        if (mongoUser.inviteStatus === 'PENDING') {
+          mongoUser.inviteStatus = 'ACTIVE';
+          changed = true;
+        }
+        if (decodedToken.email_verified && !mongoUser.emailVerified) {
+          mongoUser.emailVerified = true;
+          changed = true;
+        }
+        if (changed) await mongoUser.save();
       }
 
       if (!mongoUser) {

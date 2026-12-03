@@ -59,27 +59,62 @@ async function setupOwner(req, res) {
 
     const fullName = (name || 'Akash Pandey').trim();
     const portalAccess = getPortalAccess('super_admin', true);
-    let uid = `owner_${Date.now()}`;
+
+    // ---------------------------------------------------------------------
+    // Takeover protection: owner setup is a ONE-TIME bootstrap.
+    // If the owner already exists in Firebase Auth or MongoDB, refuse to
+    // continue. This prevents anyone who only knows the owner email from
+    // resetting the Super Admin password through this public endpoint.
+    // ---------------------------------------------------------------------
+    let fbOwnerExists = false;
+    if (isUsingLiveFirebase()) {
+      try {
+        await auth.getUserByEmail(cleanEmail);
+        fbOwnerExists = true;
+      } catch (err) {
+        if (err.code !== 'auth/user-not-found') throw err;
+      }
+    }
+
+    let mongoOwnerExists = false;
+    if (isMongoConnected()) {
+      const existingOwner = await User.findOne({ email: cleanEmail });
+      mongoOwnerExists = Boolean(
+        existingOwner &&
+          (existingOwner.isOwner || existingOwner.role === 'super_admin' || existingOwner.firebaseUid)
+      );
+    } else {
+      const ownerSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', cleanEmail).get();
+      mongoOwnerExists = !ownerSnap.empty;
+    }
+
+    if (fbOwnerExists || mongoOwnerExists) {
+      await recordSecurityEvent(req, {
+        action: 'OWNER_SETUP_ALREADY_INITIALIZED',
+        status: 'DENIED',
+        module: 'auth',
+        reason: 'Owner setup attempted after the owner account was already initialized.',
+        details: { email: cleanEmail, fbOwnerExists, mongoOwnerExists },
+      });
+      return res.status(409).json({
+        success: false,
+        message:
+          'Owner account is already initialized. Use the normal sign-in or password-reset flow instead of owner setup.',
+        errorCode: 'OWNER_ALREADY_INITIALIZED',
+      });
+    }
+
+    let uid = null;
     let mongoUser = null;
 
     if (isUsingLiveFirebase()) {
-      try {
-        const existingFb = await auth.getUserByEmail(cleanEmail);
-        uid = existingFb.uid;
-        await auth.updateUser(uid, { password, displayName: fullName, disabled: false });
-      } catch (err) {
-        if (err.code === 'auth/user-not-found') {
-          const created = await auth.createUser({
-            email: cleanEmail,
-            password,
-            displayName: fullName,
-            emailVerified: true,
-          });
-          uid = created.uid;
-        } else {
-          throw err;
-        }
-      }
+      const created = await auth.createUser({
+        email: cleanEmail,
+        password,
+        displayName: fullName,
+        emailVerified: true,
+      });
+      uid = created.uid;
       await auth.setCustomUserClaims(uid, { role: 'super_admin', isOwner: true });
     }
 
@@ -87,7 +122,7 @@ async function setupOwner(req, res) {
       mongoUser = await User.findOneAndUpdate(
         { email: cleanEmail },
         {
-          firebaseUid: uid,
+          firebaseUid: uid || undefined,
           email: cleanEmail,
           fullName,
           role: 'super_admin',
@@ -100,17 +135,12 @@ async function setupOwner(req, res) {
       );
       uid = mongoUser.firebaseUid || mongoUser._id.toString();
     } else {
-      const userSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', cleanEmail).get();
-      let docId = uid;
-      if (!userSnap.empty) {
-        docId = userSnap.docs[0].id;
-        uid = docId;
-      }
+      uid = uid || `owner_${Date.now()}`;
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash(password, salt);
-      await db.collection(COLLECTIONS.USERS).doc(docId).set(
+      await db.collection(COLLECTIONS.USERS).doc(uid).set(
         {
-          uid: docId,
+          uid,
           email: cleanEmail,
           name: fullName,
           role: 'super_admin',

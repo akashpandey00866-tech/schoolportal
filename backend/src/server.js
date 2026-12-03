@@ -41,6 +41,12 @@ const razorpayRoutes = require('./routes/razorpayRoutes');
 
 const app = express();
 
+// Only trust proxy headers when explicitly configured; otherwise a client
+// could spoof X-Forwarded-For and evade the rate limiters below.
+if (config.trustProxy !== false) {
+  app.set('trust proxy', config.trustProxy);
+}
+
 // Security middleware
 app.use(helmet());
 app.use(cors({

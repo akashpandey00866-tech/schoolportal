@@ -4,7 +4,7 @@ const { User, ROLES } = require('../models/User');
 const config = require('../config/env');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
-const { sendAccountSetupEmail } = require('../services/emailService');
+const { sendInvitation } = require('../services/invitationService');
 
 function derivePortalAccess(role, isOwner) {
   if (isOwner || role === 'super_admin') {
@@ -113,21 +113,26 @@ async function createUser(req, res) {
       }
     }
 
-    let resetLink = null;
     if (isUsingLiveFirebase()) {
-      const fbUser = await auth.createUser({
-        email: cleanEmail,
-        displayName,
-        emailVerified: false,
-        disabled: false,
-        ...(password ? { password } : {}),
-      });
-      createdFirebaseUid = fbUser.uid;
-      await auth.setCustomUserClaims(createdFirebaseUid, { role: finalRole, isOwner });
       try {
-        resetLink = await auth.generatePasswordResetLink(cleanEmail);
-      } catch (e) {
-        // Non-fatal if action link generation is unconfigured
+        const fbUser = await auth.createUser({
+          email: cleanEmail,
+          displayName,
+          emailVerified: false,
+          disabled: false,
+          ...(password ? { password } : {}),
+        });
+        createdFirebaseUid = fbUser.uid;
+        await auth.setCustomUserClaims(createdFirebaseUid, { role: finalRole, isOwner });
+      } catch (fbErr) {
+        if (fbErr.code === 'auth/email-already-exists') {
+          return res.status(409).json({
+            success: false,
+            message: 'A Firebase account with this email already exists. Sign in or reset its password instead.',
+            errorCode: 'FIREBASE_USER_EXISTS',
+          });
+        }
+        throw fbErr;
       }
     }
 
@@ -177,23 +182,24 @@ async function createUser(req, res) {
       newValues: { email: cleanEmail, fullName: displayName, role: finalRole, portalAccess },
     });
 
-    let invitationEmailSent = false;
-    if (resetLink) {
-      const emailRes = await sendAccountSetupEmail({
-        to: cleanEmail,
-        name: displayName,
-        role: finalRole,
-        resetLink,
-      });
-      invitationEmailSent = Boolean(emailRes && emailRes.sent);
+    let invitation = { sent: false, linkGenerated: false };
+    if (isUsingLiveFirebase()) {
+      try {
+        invitation = await sendInvitation({ email: cleanEmail, name: displayName, role: finalRole });
+      } catch (inviteErr) {
+        // Account creation must not fail just because delivery failed.
+        invitation = { sent: false, linkGenerated: false, reason: 'INVITATION_SEND_FAILED' };
+      }
     }
 
     return res.status(201).json({
       success: true,
       message: 'User created successfully.',
       data: createdRecord,
-      invitationLinkGenerated: Boolean(resetLink),
-      invitationEmailSent,
+      invitationLinkGenerated: Boolean(invitation.linkGenerated),
+      invitationEmailSent: Boolean(invitation.sent),
+      invitationEmailProvider: invitation.provider || null,
+      invitationEmailReason: invitation.sent ? null : invitation.reason || null,
     });
   } catch (error) {
     // Compensating rollback of Firebase Auth user if MongoDB/DB step fails

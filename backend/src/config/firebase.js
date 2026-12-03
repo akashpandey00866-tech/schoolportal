@@ -1,4 +1,5 @@
 const admin = require('firebase-admin');
+const fs = require('fs');
 const config = require('./env');
 const { localDb, FieldValue: LocalFieldValue } = require('./localDb');
 
@@ -6,21 +7,58 @@ let isUsingLiveFirebase = false;
 let dbInstance = null;
 let authInstance = null;
 let FieldValueInstance = LocalFieldValue;
+let firebaseInitError = null;
+
+/**
+ * Resolve Firebase Admin credentials from either explicit env vars or a
+ * service-account JSON file. Values are never logged.
+ */
+function resolveServiceAccount() {
+  const { projectId, clientEmail, privateKey } = config.firebase;
+  if (projectId && clientEmail && privateKey) {
+    return { source: 'env', projectId, clientEmail, privateKey };
+  }
+
+  const jsonPath = config.firebase.serviceAccountPath;
+  if (jsonPath && fs.existsSync(jsonPath)) {
+    try {
+      const sa = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      if (sa.project_id && sa.client_email && sa.private_key) {
+        return {
+          source: 'file',
+          projectId: sa.project_id,
+          clientEmail: sa.client_email,
+          privateKey: String(sa.private_key).replace(/\r\n/g, '\n'),
+        };
+      }
+      firebaseInitError = 'Service account JSON is missing project_id/client_email/private_key.';
+    } catch (err) {
+      firebaseInitError = `Unable to read service account JSON: ${err.message}`;
+    }
+  }
+  return null;
+}
+
+// Tests stay fully offline/deterministic unless explicitly opted in.
+const liveFirebaseAllowed = config.nodeEnv !== 'test' || config.firebase.allowLiveInTests;
+const serviceAccount = resolveServiceAccount();
+const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
+const projectId = config.firebase.projectId || (serviceAccount && serviceAccount.projectId) || '';
 
 // Try initializing Firebase Admin if credentials are provided
-if (config.firebase.projectId && (config.firebase.privateKey || process.env.FIRESTORE_EMULATOR_HOST)) {
+if (liveFirebaseAllowed && projectId && (serviceAccount || emulatorHost)) {
   try {
     if (admin.apps.length === 0) {
-      if (process.env.FIRESTORE_EMULATOR_HOST) {
+      if (emulatorHost) {
         admin.initializeApp({
-          projectId: config.firebase.projectId,
+          projectId,
         });
       } else {
         admin.initializeApp({
           credential: admin.credential.cert({
-            projectId: config.firebase.projectId,
-            clientEmail: config.firebase.clientEmail,
-            privateKey: config.firebase.privateKey,
+            projectId: serviceAccount.projectId,
+            clientEmail: serviceAccount.clientEmail,
+            privateKey: serviceAccount.privateKey,
           }),
           storageBucket: config.firebase.storageBucket,
         });
@@ -30,11 +68,16 @@ if (config.firebase.projectId && (config.firebase.privateKey || process.env.FIRE
     authInstance = admin.auth();
     FieldValueInstance = admin.firestore.FieldValue;
     isUsingLiveFirebase = true;
-    console.log(`[Firebase] Initialized live Firebase Admin SDK for project: ${config.firebase.projectId}`);
+    console.log(
+      `[Firebase] Initialized live Firebase Admin SDK for project: ${projectId} (credentials: ${serviceAccount ? serviceAccount.source : 'emulator'})`
+    );
   } catch (error) {
+    firebaseInitError = error.message;
     console.warn('[Firebase] Failed to initialize Firebase Admin with provided credentials:', error.message);
     console.warn('[Firebase] Falling back to high-fidelity local database provider.');
   }
+} else if (config.nodeEnv === 'test' && !liveFirebaseAllowed) {
+  firebaseInitError = 'Live Firebase Admin disabled during tests.';
 }
 
 if (!isUsingLiveFirebase) {
@@ -101,6 +144,9 @@ module.exports = {
   auth: authInstance,
   FieldValue: FieldValueInstance,
   isUsingLiveFirebase: () => isUsingLiveFirebase,
+  isLiveFirebaseAllowed: () => liveFirebaseAllowed,
+  getFirebaseInitError: () => firebaseInitError,
+  getFirebaseProjectId: () => projectId,
   COLLECTIONS: {
     USERS: 'users',
     STUDENTS: 'students',

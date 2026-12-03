@@ -11,6 +11,7 @@ const FeePayment = require('../models/FeePayment');
 const Result = require('../models/Result');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { sendInvitation } = require('../services/invitationService');
 
 async function getTeacherAllowedClassIds(user) {
   if (!user.teacherId) return [];
@@ -284,6 +285,14 @@ async function createStudent(req, res) {
 
         return studentDoc.toJSON();
       });
+
+      if (createdFbUid && isUsingLiveFirebase()) {
+        try {
+          await sendInvitation({ email: cleanEmail, name: fullName.trim(), role: 'student' });
+        } catch (inviteErr) {
+          // Invitation delivery is best-effort; admission succeeded.
+        }
+      }
 
       return res.status(201).json({
         success: true,

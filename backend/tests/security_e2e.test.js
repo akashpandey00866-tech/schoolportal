@@ -328,4 +328,141 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.strictEqual(userCreateRes.status, 400);
     assert.ok(userCreateRes.headers.get('ratelimit-limit'));
   });
+
+  test('Owner setup takeover is blocked once the owner account exists', async () => {
+    const res = await fetch(`${baseUrl}/api/auth/setup-owner`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'akashpandey00866@gmail.com',
+        password: 'attacker-password-123',
+        name: 'Attacker',
+      }),
+    });
+    assert.strictEqual(res.status, 409);
+    const body = await res.json();
+    assert.strictEqual(body.errorCode, 'OWNER_ALREADY_INITIALIZED');
+
+    // Original owner credentials must remain untouched.
+    const login = await loginAs('akashpandey00866@gmail.com', 'password123');
+    assert.strictEqual(login.status, 200);
+  });
+
+  test('Student isolation: results, fees, payments, receipts and notifications stay scoped', async () => {
+    // Own results only
+    const ownResultsRes = await fetch(`${baseUrl}/api/results`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(ownResultsRes.status, 200);
+    const ownResults = await ownResultsRes.json();
+    assert.ok(ownResults.data.length > 0);
+    for (const r of ownResults.data) {
+      assert.strictEqual(String(r.studentId), 'std_001');
+      assert.strictEqual(r.workflowStatus, 'PUBLISHED');
+    }
+
+    // Find a result belonging to Student 2 using an authorized admin token
+    const otherResultsRes = await fetch(`${baseUrl}/api/results?studentId=std_002`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const otherResults = await otherResultsRes.json();
+    if (otherResults.data && otherResults.data.length > 0) {
+      const otherResultId = otherResults.data[0].id;
+      const crossResult = await fetch(`${baseUrl}/api/results/${otherResultId}`, {
+        headers: { Authorization: `Bearer ${studentToken}` },
+      });
+      assert.strictEqual(crossResult.status, 403);
+    }
+
+    // Cross-student fee record
+    const crossFee = await fetch(`${baseUrl}/api/accounts/student-fees/sf_std_002`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(crossFee.status, 403);
+
+    // Cross-student payment + receipt
+    const crossPayment = await fetch(`${baseUrl}/api/accounts/fee-payments/pay_002`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(crossPayment.status, 403);
+
+    const crossReceipt = await fetch(
+      `${baseUrl}/api/accounts/fee-payments/receipt/REC-2026-1002`,
+      { headers: { Authorization: `Bearer ${studentToken}` } }
+    );
+    assert.strictEqual(crossReceipt.status, 403);
+
+    // Payment list is forced to the caller's studentId even with a query override
+    const paymentsRes = await fetch(`${baseUrl}/api/accounts/fee-payments?studentId=std_002`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(paymentsRes.status, 200);
+    const payments = await paymentsRes.json();
+    for (const p of payments.data) {
+      assert.strictEqual(String(p.studentId || p.legacyStudentId), 'std_001');
+    }
+
+    // Attendance query override must not leak Student 2 records
+    const attendanceRes = await fetch(`${baseUrl}/api/attendance?studentId=std_002`, {
+      headers: { Authorization: `Bearer ${studentToken}` },
+    });
+    assert.strictEqual(attendanceRes.status, 200);
+    const attendance = await attendanceRes.json();
+    for (const a of attendance.data) {
+      assert.notStrictEqual(String(a.studentId), 'std_002');
+    }
+  });
+
+  test('Rate limiting: login, password reset and account creation return 429 with RATE_LIMITED', async () => {
+    // Password reset: dedicated 5 per 15-minute budget.
+    let resetLimited = false;
+    for (let i = 0; i < 10; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: `ratelimit-reset-${i}@school.edu` }),
+      });
+      if (res.status === 429) {
+        const body = await res.json();
+        assert.strictEqual(body.errorCode, 'RATE_LIMITED');
+        resetLimited = true;
+        break;
+      }
+    }
+    assert.ok(resetLimited, 'password reset limiter should return 429');
+
+    // Login: existing strict limiter.
+    let loginLimited = false;
+    for (let i = 0; i < 25; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: 'nobody@school.edu', password: 'wrong-password' }),
+      });
+      if (res.status === 429) {
+        const body = await res.json();
+        assert.strictEqual(body.errorCode, 'RATE_LIMITED');
+        loginLimited = true;
+        break;
+      }
+    }
+    assert.ok(loginLimited, 'login limiter should return 429');
+
+    // Account creation limiter (authenticated admin, invalid body still counts).
+    let createLimited = false;
+    for (let i = 0; i < 25; i += 1) {
+      const res = await fetch(`${baseUrl}/api/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ email: '', role: 'teacher' }),
+      });
+      if (res.status === 429) {
+        const body = await res.json();
+        assert.strictEqual(body.errorCode, 'RATE_LIMITED');
+        createLimited = true;
+        break;
+      }
+    }
+    assert.ok(createLimited, 'account creation limiter should return 429');
+  });
 });

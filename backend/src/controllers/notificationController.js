@@ -39,12 +39,13 @@ async function markNotificationRead(req, res) {
     if (isMongoConnected()) {
       const doc = await Notification.findById(id);
       if (!doc) return res.status(404).json({ success: false, message: 'Notification not found.' });
-      if (
-        doc.recipientUserId &&
-        String(doc.recipientUserId) !== String(req.user._id) &&
-        !req.user.isOwner
-      ) {
-        return res.status(403).json({ success: false, message: 'Forbidden.' });
+      if (!req.user.isOwner) {
+        if (doc.recipientUserId && String(doc.recipientUserId) !== String(req.user._id)) {
+          return res.status(403).json({ success: false, message: 'Forbidden.' });
+        }
+        if (!doc.recipientUserId && doc.targetRole && doc.targetRole !== req.user.role) {
+          return res.status(403).json({ success: false, message: 'Forbidden.' });
+        }
       }
       doc.isRead = true;
       doc.readAt = now;
@@ -55,6 +56,15 @@ async function markNotificationRead(req, res) {
     const ref = db.collection(COLLECTIONS.NOTIFICATIONS).doc(id);
     const snap = await ref.get();
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Notification not found.' });
+    const notification = snap.data();
+    if (!req.user.isOwner) {
+      if (notification.recipientUserId && String(notification.recipientUserId) !== String(req.user.id)) {
+        return res.status(403).json({ success: false, message: 'Forbidden.' });
+      }
+      if (!notification.recipientUserId && notification.targetRole && notification.targetRole !== req.user.role) {
+        return res.status(403).json({ success: false, message: 'Forbidden.' });
+      }
+    }
     await ref.update({ isRead: true, readAt: now });
     return res.json({ success: true, message: 'Notification marked as read.' });
   } catch (error) {

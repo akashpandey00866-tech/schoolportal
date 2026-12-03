@@ -7,6 +7,7 @@ const Section = require('../models/Section');
 const Subject = require('../models/Subject');
 const bcrypt = require('bcryptjs');
 const { recordAudit } = require('../services/auditService');
+const { sendInvitation } = require('../services/invitationService');
 
 async function getTeachers(req, res) {
   try {
@@ -204,6 +205,14 @@ async function createTeacher(req, res) {
 
         return teacherDoc.toJSON();
       });
+
+      if (createdFbUid && isUsingLiveFirebase()) {
+        try {
+          await sendInvitation({ email: cleanEmail, name: fullName.trim(), role: 'teacher' });
+        } catch (inviteErr) {
+          // Invitation delivery is best-effort; account creation succeeded.
+        }
+      }
 
       return res.status(201).json({ success: true, message: 'Teacher added successfully.', data: created });
     }

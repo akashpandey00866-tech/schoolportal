@@ -88,6 +88,42 @@ async function sendAccountSetupEmail({ to, name, role, resetLink }) {
   }
 }
 
+/**
+ * Sends a Firebase-hosted password reset / invitation email using the public
+ * Identity Toolkit web API key. Used when SMTP is not configured.
+ * The raw reset link is never returned to the caller.
+ */
+async function sendFirebasePasswordResetEmail({ email, continueUrl }) {
+  if (!email) return { sent: false, reason: 'MISSING_EMAIL' };
+  if (!config.firebase || !config.firebase.webApiKey) {
+    return { sent: false, reason: 'FIREBASE_WEB_API_KEY_NOT_CONFIGURED' };
+  }
+
+  const endpoint = `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(
+    config.firebase.webApiKey
+  )}`;
+
+  const payload = { requestType: 'PASSWORD_RESET', email };
+  if (continueUrl) payload.continueUrl = continueUrl;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const reason = (data && data.error && data.error.message) || `HTTP_${response.status}`;
+      return { sent: false, reason };
+    }
+    return { sent: true, provider: 'firebase' };
+  } catch (err) {
+    return { sent: false, reason: 'FIREBASE_EMAIL_SEND_FAILED', error: err.message };
+  }
+}
+
 module.exports = {
   sendAccountSetupEmail,
+  sendFirebasePasswordResetEmail,
 };

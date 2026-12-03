@@ -16,11 +16,26 @@ const authStrictLimiter = rateLimit({
   },
 });
 
+// Password reset gets its own tighter budget. Responses are generic so the
+// limiter cannot be used to enumerate registered emails.
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  statusCode: 429,
+  message: {
+    success: false,
+    message: 'Too many password reset requests. Please wait 15 minutes and try again.',
+    errorCode: 'RATE_LIMITED',
+  },
+});
+
 // Public auth routes (strictly no public signup route!)
 router.post('/setup-owner', authStrictLimiter, authController.setupOwner);
 router.post('/login', authStrictLimiter, authController.login);
 router.post('/resolve-identifier', authStrictLimiter, authController.resolveIdentifier);
-router.post('/forgot-password', authStrictLimiter, authController.forgotPassword);
+router.post('/forgot-password', passwordResetLimiter, authController.forgotPassword);
 
 // Protected Firebase / JWT Session Routes
 router.post('/session', authenticate, authController.createFirebaseSession);

@@ -8,7 +8,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed": "node src/scripts/seed.js",
-    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/razorpay.test.js"
+    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/razorpay.test.js",
+    "verify:live": "node scripts/verifyLiveAuth.js"
   },
   "keywords": [
     "school-management",

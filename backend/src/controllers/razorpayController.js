@@ -405,6 +405,37 @@ async function verifyCheckoutPayment(req, res) {
       });
     }
 
+    // A student may only verify checkout for their own fee order.
+    if (req.user.role === 'student' && !req.user.isOwner) {
+      let intent = null;
+      if (isMongoConnected()) {
+        intent = await FeePayment.findOne({ razorpayOrderId: razorpay_order_id });
+      } else {
+        const snap = await db
+          .collection(COLLECTIONS.FEE_PAYMENTS)
+          .where('razorpayOrderId', '==', razorpay_order_id)
+          .get();
+        if (!snap.empty) intent = { id: snap.docs[0].id, ...snap.docs[0].data() };
+      }
+      if (intent) {
+        const ownerId = String(intent.studentId || intent.legacyStudentId || '');
+        if (!req.user.studentId || ownerId !== String(req.user.studentId)) {
+          await recordSecurityEvent(req, {
+            action: 'UNAUTHORIZED_RAZORPAY_VERIFY',
+            status: 'DENIED',
+            module: 'razorpay',
+            reason: 'Student attempted to verify another student Razorpay order.',
+            details: { razorpay_order_id },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You can only verify your own payments.',
+            errorCode: 'FORBIDDEN_STUDENT_PAYMENT',
+          });
+        }
+      }
+    }
+
     const result = await settleRazorpayOrder({
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
