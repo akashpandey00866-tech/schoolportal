@@ -247,8 +247,18 @@ export default function StudentsManagement() {
                     <tr key={student.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-2.5">
-                          <div className="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0">
-                            {student.fullName ? student.fullName[0].toUpperCase() : 'S'}
+                          <div className="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden">
+                            {student.photoUrl ? (
+                              <img
+                                src={student.photoUrl}
+                                alt={student.fullName}
+                                className="w-full h-full object-cover rounded-full"
+                              />
+                            ) : (
+                              <span className="font-bold text-xs text-indigo-700 dark:text-indigo-400">
+                                {student.fullName ? student.fullName[0].toUpperCase() : 'S'}
+                              </span>
+                            )}
                           </div>
                           <div>
                             <p className="font-bold text-slate-900 dark:text-white leading-tight">

@@ -199,5 +199,3 @@ export default function PhotoUpload({
     </div>
   );
 }
-
-export default PhotoUpload;
