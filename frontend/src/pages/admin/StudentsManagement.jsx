@@ -99,7 +99,9 @@ export default function StudentsManagement() {
       address: '',
       currentClassId: classes[0]?.id || '',
       currentSectionId: classes[0]?.sectionsList[0]?.id || '',
-      currentSessionId: sessions.find(s => s.isActive)?.id || ''
+      currentSessionId: sessions.find(s => s.isActive)?.id || '',
+      photoUrl: '',
+      photoPublicId: ''
     });
     setIsAddModalOpen(true);
   };
@@ -118,7 +120,9 @@ export default function StudentsManagement() {
       address: student.address || '',
       currentClassId: student.currentClassId || '',
       currentSectionId: student.currentSectionId || '',
-      currentSessionId: student.currentSessionId || ''
+      currentSessionId: student.currentSessionId || '',
+      photoUrl: student.photoUrl || '',
+      photoPublicId: student.photoPublicId || ''
     });
     setIsEditModalOpen(true);
   };
