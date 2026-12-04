@@ -4,6 +4,8 @@ const StudentFee = require('../models/StudentFee');
 const FeePayment = require('../models/FeePayment');
 const FeeReceipt = require('../models/FeeReceipt');
 const FinancialTransaction = require('../models/FinancialTransaction');
+const Class = require('../models/Class');
+const Section = require('../models/Section');
 const {
   generateReceiptNumber,
   generateTransactionId,
@@ -337,6 +339,23 @@ async function getAllFeePayments(req, res) {
       }
       let docs = await FeePayment.find(filter).sort({ createdAt: -1 });
       let records = docs.map((d) => d.toJSON());
+
+      // Populate class and section names
+      const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
+      const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
+      const [classes, sections] = await Promise.all([
+        Class.find({ _id: { $in: classIds } }).select('name'),
+        Section.find({ _id: { $in: sectionIds } }).select('name classId')
+      ]);
+      const classMap = new Map(classes.map(c => [String(c._id), c.name]));
+      const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
+
+      records = records.map(r => ({
+        ...r,
+        className: r.classId ? classMap.get(String(r.classId)) : '',
+        sectionName: r.sectionId ? sectionMap.get(String(r.sectionId)) : ''
+      }));
+
       if (search) {
         const s = search.toLowerCase();
         records = records.filter(
@@ -358,15 +377,33 @@ async function getAllFeePayments(req, res) {
     const snap = await q.get();
     let records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-    if (fromDate) records = records.filter((r) => r.paymentDate >= fromDate);
-    if (toDate) records = records.filter((r) => r.paymentDate <= toDate);
-    if (search) {
-      const s = search.toLowerCase();
-      records = records.filter(
-        (r) =>
-          (r.receiptNumber && r.receiptNumber.toLowerCase().includes(s)) ||
-          (r.studentName && r.studentName.toLowerCase().includes(s)) ||
-          (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
+    // Populate class and section names for local mode
+    if (records.length > 0) {
+      const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
+      const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
+
+      if (classIds.length > 0 || sectionIds.length > 0) {
+        const [classesSnap, sectionsSnap] = await Promise.all([
+          classIds.length > 0 ? db.collection(COLLECTIONS.CLASSES).where('__name__', 'in', classIds).select('name').get() : Promise.resolve({ docs: [] }),
+          sectionIds.length > 0 ? db.collection(COLLECTIONS.SECTIONS).where('__name__', 'in', sectionIds).select('name').get() : Promise.resolve({ docs: [] })
+        ]);
+        const classMap = new Map(classesSnap.docs.map(d => [d.id, d.data().name]));
+        const sectionMap = new Map(sectionsSnap.docs.map(d => [d.id, d.data().name]));
+
+        records = records.map(r => ({
+          ...r,
+          className: r.classId ? classMap.get(r.classId) : '',
+          sectionName: r.sectionId ? sectionMap.get(r.sectionId) : ''
+        }));
+      }
+
+      if (search) {
+        const searchLower = search.toLowerCase();
+        records = records.filter(
+          (r) =>
+            (r.receiptNumber && r.receiptNumber.toLowerCase().includes(searchLower)) ||
+            (r.studentName && r.studentName.toLowerCase().includes(searchLower)) ||
+            (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(searchLower))
       );
     }
 
@@ -388,6 +425,20 @@ async function getFeePaymentById(req, res) {
       if (snap.exists) record = { id: snap.id, ...snap.data() };
     }
     if (!record) return res.status(404).json({ success: false, message: 'Payment record not found.' });
+
+    // Populate class and section names
+    if (record.classId || record.sectionId) {
+      const classIds = record.classId ? [String(record.classId)] : [];
+      const sectionIds = record.sectionId ? [String(record.sectionId)] : [];
+      const [classes, sections] = await Promise.all([
+        classIds.length > 0 ? Class.find({ _id: { $in: classIds } }).select('name') : Promise.resolve([]),
+        record.sectionId ? Section.find({ _id: { $in: [String(record.sectionId)] } }).select('name classId') : Promise.resolve([])
+      ]);
+      const classMap = new Map(classes.map(c => [String(c._id), c.name]));
+      const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
+      record.className = record.classId ? classMap.get(String(record.classId)) : '';
+      record.sectionName = record.sectionId ? sectionMap.get(String(record.sectionId)) : '';
+    }
 
     if (req.user.role === 'student' && !req.user.isOwner) {
       const ownerId = String(record.studentId || record.legacyStudentId || '');
