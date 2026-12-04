@@ -38,7 +38,17 @@ export default function TeachersManagement() {
     phone: '',
     password: 'password123',
     photoUrl: '',
-    photoPublicId: ''
+    photoPublicId: '',
+    designation: '',
+    department: '',
+    basicSalary: 0,
+    assignedClasses: [],
+    assignedSubjects: [],
+    status: 'active',
+    address: '',
+    dateOfBirth: '',
+    gender: 'Not Specified',
+    dateOfJoining: '',
   });
 
   // Assignment states
@@ -94,30 +104,6 @@ export default function TeachersManagement() {
     }
   };
 
-  const handleOpenEdit = (teacher) => {
-    setSelectedTeacher(teacher);
-    setFormData({
-      fullName: teacher.fullName || '',
-      employeeCode: teacher.employeeCode || '',
-      email: teacher.email || '',
-      phone: teacher.phone || '',
-      password: '',
-      photoUrl: teacher.photoUrl || '',
-      photoPublicId: teacher.photoPublicId || '',
-      designation: teacher.designation || '',
-      department: teacher.department || '',
-      basicSalary: teacher.basicSalary || 0,
-      assignedClasses: teacher.assignedClasses || [],
-      assignedSubjects: teacher.assignedSubjects || [],
-      status: teacher.status || 'active',
-      address: teacher.address || '',
-      dateOfBirth: teacher.dateOfBirth || '',
-      gender: teacher.gender || 'Not Specified',
-      dateOfJoining: teacher.dateOfJoining || '',
-    });
-    setIsEditModalOpen(true);
-  };
-
   const handleOpenAssignModal = (teacher) => {
     setSelectedTeacher(teacher);
     setAssignmentClassId(classes[0]?.id || '');
@@ -140,7 +126,6 @@ export default function TeachersManagement() {
       subjectId: assignmentSubjectId || null
     };
 
-    // Prevent duplicate assignment
     const exists = currentAssignments.some(
       a => a.classId === newAssignment.classId && a.sectionId === newAssignment.sectionId && a.subjectId === newAssignment.subjectId
     );
@@ -187,13 +172,60 @@ export default function TeachersManagement() {
   const activeSections = activeClassObj?.sectionsList || [];
   const activeSubjects = subjects.filter(s => !assignmentClassId || s.classId === assignmentClassId);
 
+  const handleOpenAdd = () => {
+    setFormData({
+      fullName: '',
+      employeeCode: `TCH-${Date.now().toString().slice(-4)}`,
+      email: '',
+      phone: '',
+      password: 'password123',
+      photoUrl: '',
+      photoPublicId: '',
+      designation: '',
+      department: '',
+      basicSalary: 0,
+      assignedClasses: [],
+      assignedSubjects: [],
+      status: 'active',
+      address: '',
+      dateOfBirth: '',
+      gender: 'Not Specified',
+      dateOfJoining: '',
+    });
+    setIsAddModalOpen(true);
+  };
+
+  const handleOpenEdit = (teacher) => {
+    setSelectedTeacher(teacher);
+    setFormData({
+      fullName: teacher.fullName || '',
+      employeeCode: teacher.employeeCode || '',
+      email: teacher.email || '',
+      phone: teacher.phone || '',
+      password: '',
+      photoUrl: teacher.photoUrl || '',
+      photoPublicId: teacher.photoPublicId || '',
+      designation: teacher.designation || '',
+      department: teacher.department || '',
+      basicSalary: teacher.basicSalary || 0,
+      assignedClasses: teacher.assignedClasses || [],
+      assignedSubjects: teacher.assignedSubjects || [],
+      status: teacher.status || 'active',
+      address: teacher.address || '',
+      dateOfBirth: teacher.dateOfBirth || '',
+      gender: teacher.gender || 'Not Specified',
+      dateOfJoining: teacher.dateOfJoining || '',
+    });
+    setIsEditModalOpen(true);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2">
             <Users className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-            <span>Teacher Management & Assignments</span>
+            <span>Teacher Management &amp; Assignments</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Manage teaching faculty, credentials, and class-subject mappings
@@ -201,16 +233,7 @@ export default function TeachersManagement() {
         </div>
 
         <button
-          onClick={() => {
-            setFormData({
-              fullName: '',
-              employeeCode: `TCH-${Date.now().toString().slice(-4)}`,
-              email: '',
-              phone: '',
-              password: 'password123'
-            });
-            setIsAddModalOpen(true);
-          }}
+          onClick={handleOpenAdd}
           className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs transition"
         >
           <Plus className="w-4 h-4" />
@@ -278,7 +301,7 @@ export default function TeachersManagement() {
                 {/* Assigned Classes */}
                 <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
                   <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                    Class & Subject Assignments:
+                    Class &amp; Subject Assignments:
                   </p>
                   <div className="space-y-1.5">
                     {(teacher.assignedClasses || []).length === 0 ? (
@@ -355,7 +378,7 @@ export default function TeachersManagement() {
                   type="text"
                   required
                   value={formData.fullName}
-                  onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                  onChange={e => setFormData({ ...formData, fullName: e.target.value })}
                   placeholder="e.g. Ramesh Gupta"
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
@@ -369,7 +392,7 @@ export default function TeachersManagement() {
                   type="text"
                   required
                   value={formData.employeeCode}
-                  onChange={(e) => setFormData({ ...formData, employeeCode: e.target.value })}
+                  onChange={e => setFormData({ ...formData, employeeCode: e.target.value })}
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
                 />
               </div>
@@ -382,7 +405,7 @@ export default function TeachersManagement() {
                   type="email"
                   required
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  onChange={e => setFormData({ ...formData, email: e.target.value })}
                   placeholder="teacher@school.edu"
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
@@ -395,7 +418,7 @@ export default function TeachersManagement() {
                 <input
                   type="text"
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  onChange={e => setFormData({ ...formData, phone: e.target.value })}
                   placeholder="+91 98765 43210"
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
@@ -422,7 +445,7 @@ export default function TeachersManagement() {
                 <input
                   type="password"
                   value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  onChange={e => setFormData({ ...formData, password: e.target.value })}
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
@@ -440,93 +463,6 @@ export default function TeachersManagement() {
                   className="px-4 py-2 text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg shadow-xs"
                 >
                   Save Teacher
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Assign Class Modal */}
-      {isAssignModalOpen && selectedTeacher && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Assign Class to {selectedTeacher.fullName}
-              </h3>
-              <button onClick={() => setIsAssignModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddAssignment} className="space-y-4 mt-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Select Class *
-                </label>
-                <select
-                  required
-                  value={assignmentClassId}
-                  onChange={(e) => {
-                    const cId = e.target.value;
-                    const cObj = classes.find(c => c.id === cId);
-                    setAssignmentClassId(cId);
-                    setAssignmentSectionId(cObj?.sectionsList[0]?.id || '');
-                  }}
-                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  {classes.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Select Section
-                </label>
-                <select
-                  value={assignmentSectionId}
-                  onChange={(e) => setAssignmentSectionId(e.target.value)}
-                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">All Sections</option>
-                  {activeSections.map(s => (
-                    <option key={s.id} value={s.id}>Section {s.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Select Subject
-                </label>
-                <select
-                  value={assignmentSubjectId}
-                  onChange={(e) => setAssignmentSubjectId(e.target.value)}
-                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">All Class Subjects</option>
-                  {activeSubjects.map(sub => (
-                    <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsAssignModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg shadow-xs"
-                >
-                  Save Assignment
                 </button>
               </div>
             </form>
@@ -557,7 +493,7 @@ export default function TeachersManagement() {
                     type="text"
                     required
                     value={formData.fullName}
-                    onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                    onChange={e => setFormData({ ...formData, fullName: e.target.value })}
                     placeholder="e.g. Ramesh Gupta"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -571,7 +507,7 @@ export default function TeachersManagement() {
                     type="text"
                     required
                     value={formData.employeeCode}
-                    onChange={(e) => setFormData({ ...formData, employeeCode: e.target.value })}
+                    onChange={e => setFormData({ ...formData, employeeCode: e.target.value })}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
                   />
                 </div>
@@ -584,7 +520,7 @@ export default function TeachersManagement() {
                     type="email"
                     required
                     value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    onChange={e => setFormData({ ...formData, email: e.target.value })}
                     placeholder="teacher@school.edu"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -597,7 +533,7 @@ export default function TeachersManagement() {
                   <input
                     type="text"
                     value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value }))
+                    onChange={e => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="+91 98765 43210"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -610,7 +546,7 @@ export default function TeachersManagement() {
                   <input
                     type="text"
                     value={formData.designation}
-                    onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
+                    onChange={e => setFormData({ ...formData, designation: e.target.value })}
                     placeholder="e.g. Senior Teacher"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -623,7 +559,7 @@ export default function TeachersManagement() {
                   <input
                     type="text"
                     value={formData.department}
-                    onChange={(e) => setFormData({ ...formData, department: e.target.value }))
+                    onChange={e => setFormData({ ...formData, department: e.target.value })}
                     placeholder="e.g. Science"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -636,7 +572,7 @@ export default function TeachersManagement() {
                   <input
                     type="number"
                     value={formData.basicSalary}
-                    onChange={(e) => setFormData({ ...formData, basicSalary: Number(e.target.value) || 0 })}
+                    onChange={e => setFormData({ ...formData, basicSalary: Number(e.target.value) || 0 })}
                     min="0"
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -648,7 +584,7 @@ export default function TeachersManagement() {
                   </label>
                   <select
                     value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                    onChange={e => setFormData({ ...formData, status: e.target.value })}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="active">Active</option>
@@ -676,7 +612,7 @@ export default function TeachersManagement() {
                   </label>
                   <textarea
                     value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    onChange={e => setFormData({ ...formData, address: e.target.value })}
                     rows={2}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
@@ -689,7 +625,7 @@ export default function TeachersManagement() {
                   <input
                     type="date"
                     value={formData.dateOfBirth}
-                    onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
+                    onChange={e => setFormData({ ...formData, dateOfBirth: e.target.value })}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
@@ -700,7 +636,7 @@ export default function TeachersManagement() {
                   </label>
                   <select
                     value={formData.gender}
-                    onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                    onChange={e => setFormData({ ...formData, gender: e.target.value })}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="Male">Male</option>
@@ -717,7 +653,7 @@ export default function TeachersManagement() {
                   <input
                     type="date"
                     value={formData.dateOfJoining}
-                    onChange={(e) => setFormData({ ...formData, dateOfJoining: e.target.value })}
+                    onChange={e => setFormData({ ...formData, dateOfJoining: e.target.value })}
                     className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
@@ -729,7 +665,7 @@ export default function TeachersManagement() {
                   <select
                     multiple
                     value={formData.assignedSubjects}
-                    onChange={(e) => {
+                    onChange={e => {
                       const selected = Array.from(e.target.selectedOptions, opt => opt.value);
                       setFormData({ ...formData, assignedSubjects: selected });
                     }}
@@ -763,6 +699,93 @@ export default function TeachersManagement() {
           </div>
         </div>
       ) : null}
+
+      {/* Assign Class Modal */}
+      {isAssignModalOpen && selectedTeacher && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-6">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Assign Class to {selectedTeacher.fullName}
+              </h3>
+              <button onClick={() => setIsAssignModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddAssignment} className="space-y-4 mt-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Select Class *
+                </label>
+                <select
+                  required
+                  value={assignmentClassId}
+                  onChange={e => {
+                    const cId = e.target.value;
+                    const cObj = classes.find(c => c.id === cId);
+                    setAssignmentClassId(cId);
+                    setAssignmentSectionId(cObj?.sectionsList[0]?.id || '');
+                  }}
+                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {classes.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Select Section
+                </label>
+                <select
+                  value={assignmentSectionId}
+                  onChange={e => setAssignmentSectionId(e.target.value)}
+                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">All Sections</option>
+                  {activeSections.map(s => (
+                    <option key={s.id} value={s.id}>Section {s.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Select Subject
+                </label>
+                <select
+                  value={assignmentSubjectId}
+                  onChange={e => setAssignmentSubjectId(e.target.value)}
+                  className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">All Class Subjects</option>
+                  {activeSubjects.map(sub => (
+                    <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsAssignModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg shadow-xs"
+                >
+                  Save Assignment
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Deactivate confirmation */}
       <ConfirmationModal

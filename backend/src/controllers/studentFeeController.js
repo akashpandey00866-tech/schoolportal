@@ -222,6 +222,25 @@ async function getStudentFees(req, res) {
 
       const docs = await StudentFee.find(filter).sort({ createdAt: -1 });
       let records = docs.map((d) => d.toJSON());
+
+      // Populate class and section names
+      const Class = require('../models/Class');
+      const Section = require('../models/Section');
+      const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
+      const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
+      const [classes, sections] = await Promise.all([
+        Class.find({ _id: { $in: classIds } }).select('name'),
+        Section.find({ _id: { $in: sectionIds } }).select('name classId')
+      ]);
+      const classMap = new Map(classes.map(c => [String(c._id), c.name]));
+      const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
+
+      records = records.map(r => ({
+        ...r,
+        className: r.classId ? classMap.get(String(r.classId)) : '',
+        sectionName: r.sectionId ? sectionMap.get(String(r.sectionId)) : ''
+      }));
+
       if (search) {
         const s = search.toLowerCase();
         records = records.filter(
