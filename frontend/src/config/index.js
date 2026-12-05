@@ -47,7 +47,13 @@ export const config = mergeConfig(appConfig, envOverrides);
 
 // Helper functions
 export function getApiBaseUrl() {
-  return config.apiBaseUrl || 'http://localhost:5000/api';
+  // Explicit production URL via env var (highest priority)
+  if (config.apiBaseUrl) return config.apiBaseUrl;
+  // In production (HTTPS), use relative URL to avoid mixed content; in dev, use localhost
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    return '/api';
+  }
+  return 'http://localhost:5000/api';
 }
 
 export function getFirebaseConfig() {

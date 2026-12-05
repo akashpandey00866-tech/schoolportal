@@ -502,7 +502,7 @@ export default function StudentFees() {
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
               <h2 className="text-sm font-bold">Assign Fee Structure to Student</h2>
-              <button onClick={() => setShowAssign(false)}><X className="w-4 h-4" /></button>
+              <button onClick={() => setShowAssign(false)} aria-label="Close assign modal"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleAssignSubmit} className="space-y-3">
               <div>
@@ -600,7 +600,7 @@ export default function StudentFees() {
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
               <h2 className="text-sm font-bold">Adjust Fee Concession — {adjustTarget.studentName}</h2>
-              <button onClick={() => setAdjustTarget(null)}><X className="w-4 h-4" /></button>
+              <button onClick={() => setAdjustTarget(null)} aria-label="Close adjustment modal"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleAdjustSubmit} className="space-y-3">
               <div>

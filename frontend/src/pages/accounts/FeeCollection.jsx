@@ -274,37 +274,37 @@ export default function FeeCollection() {
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Filters</h2>
-            <button onClick={() => setShowFilters(false)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-4 h-4" /></button>
+            <button onClick={() => setShowFilters(false)} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Close filters panel"><X className="w-4 h-4" /></button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Academic Session</label>
-              <select value={filters.sessionId} onChange={e => setFilters(f => ({ ...f, sessionId: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-session-filter">Academic Session</label>
+              <select id="fee-session-filter" name="sessionId" value={filters.sessionId} onChange={e => setFilters(f => ({ ...f, sessionId: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Sessions</option>
                 {sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Class</label>
-              <select value={filters.classId} onChange={e => handleClassChange(e.target.value)}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-class-filter">Class</label>
+              <select id="fee-class-filter" name="classId" value={filters.classId} onChange={e => handleClassChange(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Classes</option>
                 {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Section</label>
-              <select value={filters.sectionId} onChange={e => setFilters(f => ({ ...f, sectionId: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-section-filter">Section</label>
+              <select id="fee-section-filter" name="sectionId" value={filters.sectionId} onChange={e => setFilters(f => ({ ...f, sectionId: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Sections</option>
                 {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Fee Structure</label>
-              <select value={filters.feeStructureId} onChange={e => setFilters(f => ({ ...f, feeStructureId: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-structure-filter">Fee Structure</label>
+              <select id="fee-structure-filter" name="feeStructureId" value={filters.feeStructureId} onChange={e => setFilters(f => ({ ...f, feeStructureId: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Fee Structures</option>
                 {feeStructures.map(fs => <option key={fs.id} value={fs.id}>{fs.name}</option>)}
@@ -314,24 +314,24 @@ export default function FeeCollection() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Status</label>
-              <select value={filters.paymentStatus} onChange={e => setFilters(f => ({ ...f, paymentStatus: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-payment-status-filter">Payment Status</label>
+              <select id="fee-payment-status-filter" name="paymentStatus" value={filters.paymentStatus} onChange={e => setFilters(f => ({ ...f, paymentStatus: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Status</option>
                 {PAYMENT_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Method</label>
-              <select value={filters.paymentMethod} onChange={e => setFilters(f => ({ ...f, paymentMethod: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-payment-method-filter">Payment Method</label>
+              <select id="fee-payment-method-filter" name="paymentMethod" value={filters.paymentMethod} onChange={e => setFilters(f => ({ ...f, paymentMethod: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <option value="">All Methods</option>
                 {PAYMENT_METHOD_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Date Range</label>
-              <select value={filters.dateRange} onChange={e => handleDateRangeChange(e.target.value)}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-date-range-filter">Date Range</label>
+              <select id="fee-date-range-filter" name="dateRange" value={filters.dateRange} onChange={e => handleDateRangeChange(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 {DATE_RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
@@ -346,21 +346,21 @@ export default function FeeCollection() {
           {filters.dateRange === 'custom' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">From Date</label>
-                <input type="date" value={filters.fromDate} onChange={e => setFilters(f => ({ ...f, fromDate: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-from-date">From Date</label>
+                <input type="date" id="fee-from-date" name="fromDate" value={filters.fromDate} onChange={e => setFilters(f => ({ ...f, fromDate: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">To Date</label>
-                <input type="date" value={filters.toDate} onChange={e => setFilters(f => ({ ...f, toDate: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-to-date">To Date</label>
+                <input type="date" id="fee-to-date" name="toDate" value={filters.toDate} onChange={e => setFilters(f => ({ ...f, toDate: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
               </div>
             </div>
           )}
 
           <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Search (Name, Enrollment, Receipt)</label>
-            <input type="text" value={filters.search} onChange={e => setFilters(f => ({ ...f, search: e.target.value }))}
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-search">Search (Name, Enrollment, Receipt)</label>
+            <input type="text" id="fee-search" name="search" value={filters.search} onChange={e => setFilters(f => ({ ...f, search: e.target.value }))}
               placeholder="Search student name, enrollment, or receipt number..."
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
           </div>
@@ -372,7 +372,7 @@ export default function FeeCollection() {
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Step 1: Find Student</h2>
           <form onSubmit={searchStudent} className="flex gap-2">
-            <input type="text" value={studentSearch} onChange={e => setStudentSearch(e.target.value)}
+            <input type="text" id="student-search" name="studentSearch" value={studentSearch} onChange={e => setStudentSearch(e.target.value)}
               required placeholder="Enter student name or enrollment number..."
               className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
             <button type="submit" disabled={loading}
@@ -443,27 +443,27 @@ export default function FeeCollection() {
                   <p className="text-[10px] text-slate-400 mt-0.5">Max: {formatCurrency(selectedFee.pendingBalance)}</p>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Date *</label>
-                  <input type="date" value={form.paymentDate} required
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-date">Payment Date *</label>
+                  <input type="date" id="payment-date" name="paymentDate" value={form.paymentDate} required
                     onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Method *</label>
-                  <select value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-method">Payment Method *</label>
+                  <select id="payment-method" name="paymentMethod" value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                     {PAYMENT_METHOD_OPTIONS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Transaction / Reference No</label>
-                  <input type="text" value={form.transactionRef} onChange={e => setForm(f => ({ ...f, transactionRef: e.target.value }))}
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="transaction-ref">Transaction / Reference No</label>
+                  <input type="text" id="transaction-ref" name="transactionRef" value={form.transactionRef} onChange={e => setForm(f => ({ ...f, transactionRef: e.target.value }))}
                     placeholder="UTR / Cheque No / UPI Ref"
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Remarks</label>
-                  <input type="text" value={form.remarks} onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-remarks">Remarks</label>
+                  <input type="text" id="payment-remarks" name="remarks" value={form.remarks} onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
                     placeholder="Optional remarks..."
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
                 </div>
@@ -523,7 +523,8 @@ export default function FeeCollection() {
         <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">Payment History ({filteredPayments.length})</h2>
           <div className="flex items-center gap-2">
-            <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+            <label htmlFor="fee-page-size" className="sr-only">Items per page</label>
+            <select id="fee-page-size" name="pageSize" value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
               className="px-2 py-1 text-xs border rounded">
               <option value={10}>10 per page</option>
               <option value={20}>20 per page</option>

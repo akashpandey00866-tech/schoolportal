@@ -122,14 +122,15 @@ export default function ExpenseManagement() {
       {/* Filters */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
         <div className="flex flex-wrap gap-3 items-end">
-          <select value={catFilter} onChange={e => setCatFilter(e.target.value)}
+          <label htmlFor="expense-category-filter" className="sr-only">Category filter</label>
+          <select id="expense-category-filter" name="catFilter" value={catFilter} onChange={e => setCatFilter(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none">
             <option value="">All Categories</option>
             {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
-          <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
+          <input type="date" id="expense-from-date" name="fromDate" value={fromDate} onChange={e => setFromDate(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
-          <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
+          <input type="date" id="expense-to-date" name="toDate" value={toDate} onChange={e => setToDate(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
           {(catFilter || fromDate || toDate) && (
             <button onClick={() => { setCatFilter(''); setFromDate(''); setToDate(''); }}
@@ -147,8 +148,8 @@ export default function ExpenseManagement() {
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-4">{editId ? 'Edit Expense' : 'Add Expense'}</h2>
           <form onSubmit={handleSubmit} className="grid grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Category *</label>
-              <select value={form.category} required onChange={e => setForm(f => ({ ...f, category: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="expense-category">Category *</label>
+              <select id="expense-category" name="category" value={form.category} required onChange={e => setForm(f => ({ ...f, category: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                 <option value="">Select Category</option>
                 {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
@@ -157,8 +158,8 @@ export default function ExpenseManagement() {
             <FInput label="Amount (₹)" name="amount" type="number" required />
             <FInput label="Expense Date" name="expenseDate" type="date" required />
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Method *</label>
-              <select value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="expense-payment-method">Payment Method *</label>
+              <select id="expense-payment-method" name="paymentMethod" value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                 {PAYMENT_METHODS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
@@ -237,8 +238,8 @@ export default function ExpenseManagement() {
               Deleting: <strong>{deleteTarget.expenseNumber}</strong> — {fmt(deleteTarget.amount)}. This action requires a reason and is logged.
             </p>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Deletion Reason *</label>
-              <textarea value={deleteReason} onChange={e => setDeleteReason(e.target.value)} rows={3}
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="delete-reason">Deletion Reason *</label>
+              <textarea id="delete-reason" name="deleteReason" value={deleteReason} onChange={e => setDeleteReason(e.target.value)} rows={3}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
                 placeholder="Enter reason for deletion..." />
             </div>

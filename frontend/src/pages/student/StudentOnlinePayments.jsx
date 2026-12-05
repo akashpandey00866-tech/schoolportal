@@ -14,7 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
 import { downloadReceiptPDF } from '../../services/receiptPdfService';
 import StatusBadge from '../../components/StatusBadge';
-import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, getPaymentStatusLabel } from '../../services/feeCalculation';
+import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, getPaymentStatusLabel, formatPaymentTimestamp, formatOrderCreatedTimestamp, getPaymentStatusStyles } from '../../services/feeCalculation';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -121,12 +121,17 @@ export default function StudentOnlinePayments() {
     setPaymentState('processing');
     setStatusMessage('Initializing secure Razorpay order...');
 
+    // Sanitize contact number for Razorpay (must be valid 10-digit Indian mobile for OTP)
+    const rawContact = profile?.guardianPhone || '';
+    const sanitizedContact = rawContact.replace(/\D/g, '').slice(-10); // Keep only last 10 digits
+    const validContact = sanitizedContact.length === 10 ? sanitizedContact : '';
+
     await payFeeWithRazorpay({
       studentFeeId: selectedFee.id,
       amount: amt,
       studentName: profile?.fullName || user?.fullName || user?.name,
       email: profile?.email || user?.email,
-      contact: profile?.guardianPhone || '',
+      contact: validContact,
       onSuccess: async (paymentData, receiptData) => {
         setPaymentState('success');
         setStatusMessage(
@@ -228,10 +233,12 @@ export default function StudentOnlinePayments() {
         ) : (
           <form onSubmit={handlePayNow} className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-fee-select">
                 Select Pending Fee Record
               </label>
               <select
+                id="payment-fee-select"
+                name="feeId"
                 value={selectedFee?.id || ''}
                 onChange={(e) => handleSelectFee(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -245,11 +252,13 @@ export default function StudentOnlinePayments() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-amount">
                 Payable Amount (₹)
               </label>
               <input
                 type="number"
+                id="payment-amount"
+                name="amount"
                 min="1"
                 max={selectedFee?.pendingBalance || 0}
                 step="1"
@@ -299,29 +308,13 @@ export default function StudentOnlinePayments() {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {payments.map((p) => {
-                  // Use paymentDate as the primary business date
-                  // createdAt is the order creation timestamp (internal)
-                  // paymentDate is the actual business payment date
-                  const paymentDateTime = p.paymentDate 
-                    ? new Date(p.paymentDate + 'T00:00:00').toLocaleString('en-IN', { 
-                        timeZone: 'Asia/Kolkata',
-                        year: 'numeric', month: 'short', day: 'numeric',
-                        hour: '2-digit', minute: '2-digit', second: '2-digit',
-                        hour12: true
-                      })
-                    : '—';
+                  // Use paymentTimestamp for actual payment completion time
+                  // Use createdAt for order creation time
+                  const paymentDateTime = formatPaymentTimestamp(p.paymentTimestamp, p.createdAt);
+                  const orderCreatedTime = formatOrderCreatedTimestamp(p.createdAt);
                   
-                  // Only show createdAt if it's meaningfully different from paymentDate
-                  const createdAtTime = p.createdAt 
-                    ? new Date(p.createdAt).toLocaleString('en-IN', { 
-                        timeZone: 'Asia/Kolkata',
-                        year: 'numeric', month: 'short', day: 'numeric',
-                        hour: '2-digit', minute: '2-digit', second: '2-digit',
-                        hour12: true
-                      })
-                    : null;
-                  
-                  const showCreatedAt = createdAtTime && createdAtTime !== paymentDateTime;
+                  // Determine display status
+                  const displayStatus = getPaymentStatusLabel(p.status);
                   
                   return (
                     <tr key={p.id}>
@@ -330,15 +323,17 @@ export default function StudentOnlinePayments() {
                       <td className="px-4 py-3 font-mono text-slate-500">{p.razorpayPaymentId || p.transactionRef || '—'}</td>
                       <td className="px-4 py-3">
                         <div className="text-xs font-mono">{paymentDateTime}</div>
-                        {showCreatedAt && (
-                          <div className="text-[10px] text-slate-400">Order Created: {createdAtTime}</div>
+                        {p.createdAt && (
+                          <div className="text-[10px] text-slate-400">Order Created: {formatOrderCreatedTimestamp(p.createdAt)}</div>
                         )}
                       </td>
                       <td className="px-4 py-3 capitalize">{getPaymentMethodLabel(p.paymentMethod)}</td>
                       <td className="px-4 py-3 text-right font-semibold">{formatCurrency(p.amount)}</td>
-                      <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
+                      <td className="px-4 py-3">
+                        <StatusBadge status={displayStatus} />
+                      </td>
                       <td className="px-4 py-3 text-right">
-                        {p.status === 'COMPLETED' ? (
+                        {displayStatus === 'SUCCESS' ? (
                           <button
                             onClick={() => downloadReceiptPDF(p, schoolSettings, null)}
                             className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"

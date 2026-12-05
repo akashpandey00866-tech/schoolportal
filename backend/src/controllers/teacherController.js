@@ -75,17 +75,17 @@ async function getMyAssignments(req, res) {
       });
     }
 
-    if (!req.user.teacherId) {
+    if (!req.user._id && !req.user.uid) {
       return res.status(404).json({ success: false, message: 'No teacher profile linked to your user account.' });
     }
 
     let teacher = null;
     if (isMongoConnected()) {
-      const t = await Teacher.findById(req.user.teacherId);
+      const t = await Teacher.findOne({ userId: req.user._id || req.user.uid });
       if (t) teacher = t.toJSON();
     } else {
-      const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(req.user.teacherId).get();
-      if (tSnap.exists) teacher = { id: tSnap.id, ...tSnap.data() };
+      const tSnap = await db.collection(COLLECTIONS.TEACHERS).where('userId', '==', req.user._id || req.user.uid).get();
+      if (!tSnap.empty) teacher = { id: tSnap.docs[0].id, ...tSnap.docs[0].data() };
     }
 
     if (!teacher) return res.status(404).json({ success: false, message: 'Teacher record not found.' });

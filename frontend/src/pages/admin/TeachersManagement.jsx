@@ -36,7 +36,7 @@ export default function TeachersManagement() {
     employeeCode: '',
     email: '',
     phone: '',
-    password: 'password123',
+    password: '',
     photoUrl: '',
     photoPublicId: '',
     designation: '',
@@ -84,7 +84,7 @@ export default function TeachersManagement() {
     try {
       await api.post('/teachers', formData);
       setIsAddModalOpen(false);
-      setFormData({ fullName: '', employeeCode: '', email: '', phone: '', password: 'password123', photoUrl: '', photoPublicId: '' });
+      setFormData({ fullName: '', employeeCode: '', email: '', phone: '', password: '', photoUrl: '', photoPublicId: '' });
       fetchData();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to create teacher.');

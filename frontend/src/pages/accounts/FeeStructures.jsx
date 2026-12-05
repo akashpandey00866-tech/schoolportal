@@ -82,8 +82,8 @@ export default function FeeStructures() {
 
   const F = ({ label, name, type = 'number' }) => (
     <div>
-      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">{label}</label>
-      <input type={type} value={form[name]} onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
+      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor={`fee-${name}`}>{label}</label>
+      <input type={type} id={`fee-${name}`} name={name} value={form[name]} onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
         className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
     </div>
   );
@@ -112,30 +112,30 @@ export default function FeeStructures() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
               <div className="col-span-2 lg:col-span-3">
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Structure Name *</label>
-                <input type="text" value={form.name} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-name">Structure Name *</label>
+                <input type="text" id="fee-name" name="name" value={form.name} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
                   placeholder="e.g. Class 10 Annual Fee 2025-26"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Class *</label>
-                <select value={form.classId} required onChange={e => setForm(f => ({ ...f, classId: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-class">Class *</label>
+                <select id="fee-class" name="classId" value={form.classId} required onChange={e => setForm(f => ({ ...f, classId: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                   <option value="">Select Class</option>
                   {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Session *</label>
-                <select value={form.sessionId} required onChange={e => setForm(f => ({ ...f, sessionId: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-session">Session *</label>
+                <select id="fee-session" name="sessionId" value={form.sessionId} required onChange={e => setForm(f => ({ ...f, sessionId: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                   <option value="">Select Session</option>
                   {sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Academic Year *</label>
-                <input type="text" value={form.academicYear} required placeholder="2025-2026"
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-academic-year">Academic Year *</label>
+                <input type="text" id="fee-academic-year" name="academicYear" value={form.academicYear} required placeholder="2025-2026"
                   onChange={e => setForm(f => ({ ...f, academicYear: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
@@ -148,8 +148,8 @@ export default function FeeStructures() {
               <F label="Miscellaneous Fee (₹)" name="miscellaneousFee" />
 
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Frequency *</label>
-                <select value={form.frequency} onChange={e => setForm(f => ({ ...f, frequency: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-frequency">Frequency *</label>
+                <select id="fee-frequency" name="frequency" value={form.frequency} onChange={e => setForm(f => ({ ...f, frequency: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                   {Object.entries(FREQUENCY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>

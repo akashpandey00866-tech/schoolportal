@@ -262,6 +262,7 @@ async function processFeePayment(req, res) {
         collectedBy: user.uid,
         collectedByName: user.name || user.email,
         createdAt: new Date().toISOString(),
+        paymentTimestamp: new Date().toISOString(),
       };
 
       const transactionRecord = {

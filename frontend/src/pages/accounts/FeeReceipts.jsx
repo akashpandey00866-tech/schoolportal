@@ -50,14 +50,16 @@ export default function FeeReceipts() {
       {/* Filters */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
         <form onSubmit={handleSearch} className="flex flex-wrap gap-3 items-end">
-          <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+          <label htmlFor="receipt-search" className="sr-only">Search receipt</label>
+          <input type="text" id="receipt-search" name="search" value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Search receipt no, student name, enrollment..."
             className="w-64 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
           <div className="flex items-center gap-2">
-            <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
+            <label htmlFor="receipt-from-date" className="sr-only">From date</label>
+            <input type="date" id="receipt-from-date" name="fromDate" value={fromDate} onChange={e => setFromDate(e.target.value)}
               className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
             <span className="text-xs text-slate-400">to</span>
-            <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
+            <input type="date" id="receipt-to-date" name="toDate" value={toDate} onChange={e => setToDate(e.target.value)}
               className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
           </div>
           <button type="submit" className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium">

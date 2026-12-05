@@ -200,6 +200,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       paymentDoc.newPaidAmount = newPaidAmount;
       paymentDoc.newPendingBalance = newPendingBalance;
       paymentDoc.status = 'COMPLETED';
+      paymentDoc.paymentTimestamp = new Date().toISOString();
       await paymentDoc.save(opts);
 
       sf.paidAmount = newPaidAmount;
@@ -313,6 +314,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       newPendingBalance,
       status: 'COMPLETED',
       updatedAt: new Date().toISOString(),
+      paymentTimestamp: new Date().toISOString(),
     };
     await tx.set(db.collection(COLLECTIONS.FEE_PAYMENTS).doc(pDoc.id), updatedPayment);
     await tx.set(sfRef, {

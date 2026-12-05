@@ -32,16 +32,17 @@ async function verifyTeacherClass(user, classId, sectionId = null) {
 }
 
 async function getTeacherAssignedClasses(user) {
-  if (!user.teacherId) return [];
+  if (!user._id && !user.uid) return [];
   
   if (isMongoConnected()) {
-    const teacher = await Teacher.findById(user.teacherId).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
+    const teacher = await Teacher.findOne({ userId: user._id || user.uid }).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
     return teacher?.assignedClasses || [];
   }
   
-  const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
-  if (!snap.exists) return [];
-  return snap.data().assignedClasses || [];
+  // Local mode: query by userId field
+  const snap = await db.collection(COLLECTIONS.TEACHERS).where('userId', '==', user._id || user.uid).get();
+  if (snap.empty) return [];
+  return snap.docs[0].data().assignedClasses || [];
 }
 
 async function getTeacherDashboardStats(req, res) {

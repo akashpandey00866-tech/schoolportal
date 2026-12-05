@@ -498,10 +498,10 @@ export default function AttendanceHistory() {
           </select>
           {filters.dateRange === 'custom' && (
             <div className="flex items-center gap-2">
-              <input type="date" value={filters.fromDate} onChange={e => setFilters(f => ({ ...f, fromDate: e.target.value }))}
+              <input type="date" id="attendance-from-date" name="fromDate" value={filters.fromDate} onChange={e => setFilters(f => ({ ...f, fromDate: e.target.value }))}
                 className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
               <span className="text-xs text-slate-400">to</span>
-              <input type="date" value={filters.toDate} onChange={e => setFilters(f => ({ ...f, toDate: e.target.value }))}
+              <input type="date" id="attendance-to-date" name="toDate" value={filters.toDate} onChange={e => setFilters(f => ({ ...f, toDate: e.target.value }))}
                 className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
             </div>
           )}
@@ -538,7 +538,7 @@ export default function AttendanceHistory() {
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-y-auto border border-slate-200 dark:border-slate-800">
             <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10 rounded-t-2xl">
               <h2 className="text-sm font-bold">Attendance Report - {reportType.charAt(0).toUpperCase() + reportType.slice(1)}</h2>
-              <button onClick={() => setShowReportModal(false)} className="p-1 text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
+              <button onClick={() => setShowReportModal(false)} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Close report modal"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-5 space-y-4 max-h-[60vh] overflow-y-auto">
               {reportType === 'daily' && reportData.dailyData && (

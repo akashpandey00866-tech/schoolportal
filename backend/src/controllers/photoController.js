@@ -15,22 +15,25 @@ async function updateProfilePhoto(req, res) {
     const user = req.user;
     const { photoUrl, photoPublicId, photoPath } = req.body;
 
-    if (!photoUrl) {
-      return res.status(400).json({ success: false, message: 'photoUrl is required' });
+    // photoUrl can be empty in emulator mode; photoPublicId is required
+    if (!photoPublicId) {
+      return res.status(400).json({ success: false, message: 'photoPublicId is required' });
     }
 
     let updatedUser = null;
 
     if (isMongoConnected()) {
+      const updateData = {
+        photoPublicId: photoPublicId || '',
+        updatedAt: new Date()
+      };
+      // Only update photoUrl if provided (non-empty)
+      if (photoUrl) {
+        updateData.photoUrl = photoUrl;
+      }
       const doc = await User.findByIdAndUpdate(
         user._id,
-        {
-          $set: {
-            photoUrl,
-            photoPublicId: photoPublicId || '',
-            updatedAt: new Date()
-          }
-        },
+        { $set: updateData },
         { new: true }
       );
       if (!doc) return res.status(404).json({ success: false, message: 'User not found' });
@@ -46,7 +49,7 @@ async function updateProfilePhoto(req, res) {
       entityType: 'user',
       entityId: user.id,
       recordReference: user.email,
-      newValues: { photoUrl, photoPublicId: photoPublicId || '' },
+      newValues: { photoUrl: photoUrl || '', photoPublicId: photoPublicId || '' },
     });
 
     return res.json({

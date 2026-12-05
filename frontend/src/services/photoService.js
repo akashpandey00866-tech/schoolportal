@@ -79,8 +79,13 @@ export async function uploadProfilePhoto(file, userId, role, onProgress) {
       async () => {
         try {
           const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+          
+          // Check if we're using the Firebase Storage emulator (localhost URLs)
+          // If so, don't store the download URL to avoid mixed content issues
+          const isEmulator = downloadURL.startsWith('http://localhost:') || downloadURL.startsWith('http://127.0.0.1:');
+          
           resolve({
-            downloadURL,
+            downloadURL: isEmulator ? '' : downloadURL,
             path: uploadTask.snapshot.ref.fullPath,
             publicId: uploadTask.snapshot.ref.name
           });

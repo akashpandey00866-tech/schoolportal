@@ -151,16 +151,20 @@ npm run build
 
 ---
 
-## 7. Pre-Configured Test Credentials
+## 7. Test Credentials (Development Only)
 
-| Role | Identifier / Email | Password | Allowed Portals |
+Test credentials are available **only in development mode** when running with the local Firestore emulation. They are seeded by the development seed script and **are not present in production deployments**.
+
+| Role | Identifier / Email | Default Password (Dev Only) | Allowed Portals |
 |---|---|---|---|
-| **Super Admin / Owner** | `akashpandey00866@gmail.com` | `password123` | **All 4 Portals** (Universal Access) |
-| **Teacher** | `ramesh.gupta@school.edu` | `password123` | Teacher Portal |
-| **Student (Roll 1)** | `ENR-2025-001` or `aarav.verma@student.internal` | `password123` | Student Portal |
+| Super Admin / Owner | `akashpandey00866@gmail.com` | `password123` | All 4 Portals |
+| Teacher | `ramesh.gupta@school.edu` | `password123` | Teacher Portal |
+| Student (Roll 1) | `ENR-2025-001` or `aarav.verma@student.internal` | `password123` | Student Portal |
 | **Student (Roll 2)** | `ENR-2025-002` or `diya.sen@student.internal` | `password123` | Student Portal |
 
-*Note: On the login screen, convenient 1-click test fill buttons are available for quick evaluation.*
+*Note: On the login screen in development mode, convenient 1-click test fill buttons are available for quick evaluation.*
+
+> **⚠️ Security Notice**: These credentials are **only for local development and testing**. In production, the seed script does not run automatically, and you must set up real accounts with strong passwords. The `password123` default must be changed immediately on first login in any non-development environment.
 
 ---
 

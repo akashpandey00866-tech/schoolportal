@@ -62,16 +62,20 @@ export default function PhotoUpload({
       });
 
       // Update backend with new photo URL
+      // In emulator mode, downloadURL will be empty, so we send empty string
+      // The backend will store the publicId/path and generate the URL on-the-fly when needed
       await api.put('/photo/me/photo', {
-        photoUrl: result.downloadURL,
+        photoUrl: result.downloadURL || '',
         photoPublicId: result.publicId,
         photoPath: result.path
       });
 
-      setPreviewUrl(result.downloadURL);
+      // Use downloadURL if available, otherwise use the preview URL for display
+      const displayUrl = result.downloadURL || previewUrl;
+      setPreviewUrl(displayUrl);
       setError('');
       if (onPhotoUpdate) {
-        onPhotoUpdate(result.downloadURL, result.publicId);
+        onPhotoUpdate(displayUrl, result.publicId);
       }
     } catch (err) {
       console.error('[PhotoUpload] Upload failed:', err);

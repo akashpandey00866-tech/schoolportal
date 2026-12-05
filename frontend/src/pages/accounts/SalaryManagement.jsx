@@ -119,52 +119,52 @@ export default function SalaryManagement() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Month *</label>
-                <select value={form.month} required onChange={e => setForm(f => ({ ...f, month: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-month">Month *</label>
+                <select id="salary-month" name="month" value={form.month} required onChange={e => setForm(f => ({ ...f, month: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                   {MONTHS.slice(1).map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Year *</label>
-                <input type="number" value={form.year} required onChange={e => setForm(f => ({ ...f, year: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-year">Year *</label>
+                <input type="number" id="salary-year" name="year" value={form.year} required onChange={e => setForm(f => ({ ...f, year: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Basic Salary (₹) *</label>
-                <input type="number" value={form.basicSalary} required onChange={e => setForm(f => ({ ...f, basicSalary: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-basic">Basic Salary (₹) *</label>
+                <input type="number" id="salary-basic" name="basicSalary" value={form.basicSalary} required onChange={e => setForm(f => ({ ...f, basicSalary: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Allowances (₹)</label>
-                <input type="number" value={form.allowances} onChange={e => setForm(f => ({ ...f, allowances: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-allowances">Allowances (₹)</label>
+                <input type="number" id="salary-allowances" name="allowances" value={form.allowances} onChange={e => setForm(f => ({ ...f, allowances: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Deductions (₹)</label>
-                <input type="number" value={form.deductions} onChange={e => setForm(f => ({ ...f, deductions: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-deductions">Deductions (₹)</label>
+                <input type="number" id="salary-deductions" name="deductions" value={form.deductions} onChange={e => setForm(f => ({ ...f, deductions: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Method *</label>
-                <select value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-payment-method">Payment Method *</label>
+                <select id="salary-payment-method" name="paymentMethod" value={form.paymentMethod} required onChange={e => setForm(f => ({ ...f, paymentMethod: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
                   {PAYMENT_METHODS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Payment Date *</label>
-                <input type="date" value={form.paymentDate} required onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-payment-date">Payment Date *</label>
+                <input type="date" id="salary-payment-date" name="paymentDate" value={form.paymentDate} required onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Financial Year *</label>
-                <input type="text" value={form.financialYear} required placeholder="2026-2027" onChange={e => setForm(f => ({ ...f, financialYear: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-financial-year">Financial Year *</label>
+                <input type="text" id="salary-financial-year" name="financialYear" value={form.financialYear} required placeholder="2026-2027" onChange={e => setForm(f => ({ ...f, financialYear: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Remarks</label>
-                <input type="text" value={form.remarks} onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="salary-remarks">Remarks</label>
+                <input type="text" id="salary-remarks" name="remarks" value={form.remarks} onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
               </div>
             </div>
