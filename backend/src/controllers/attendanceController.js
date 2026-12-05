@@ -926,6 +926,109 @@ async function getAttendanceBySubject(req, res) {
   }
 }
 
+async function exportAttendance(req, res) {
+  try {
+    const user = req.user;
+    const { format = 'excel', classId, sectionId, sessionId, studentId, fromDate, toDate, status, subjectId } = req.query;
+
+    // Students can only export their own attendance
+    let targetStudentId = null;
+    if (user.role === 'student' && !user.isOwner) {
+      if (!user.studentId) {
+        return res.status(403).json({ success: false, message: 'Student profile not linked.' });
+      }
+      targetStudentId = user.studentId;
+    } else if (studentId) {
+      targetStudentId = studentId;
+    }
+
+    let docs = [];
+    if (isMongoConnected()) {
+      const filter = {};
+      if (classId) filter.classId = classId;
+      if (sectionId) filter.sectionId = sectionId;
+      if (sessionId) filter.sessionId = sessionId;
+      if (subjectId) filter.subjectId = subjectId;
+      if (fromDate) filter.date = { ...filter.date, $gte: fromDate };
+      if (toDate) filter.date = { ...filter.date, $lte: toDate };
+      if (status) filter['records.status'] = status;
+
+      const docsRaw = await Attendance.find(filter).sort({ date: -1 });
+      docs = docsRaw.map(d => d.toJSON());
+    } else {
+      let q = db.collection(COLLECTIONS.ATTENDANCE);
+      if (classId) q = q.where('classId', '==', classId);
+      if (sectionId) q = q.where('sectionId', '==', sectionId);
+      if (sessionId) q = q.where('sessionId', '==', sessionId);
+      if (fromDate) q = q.where('date', '>=', fromDate);
+      if (toDate) q = q.where('date', '<=', toDate);
+      if (status) q = q.where('records.status', '==', status);
+
+      const snap = await q.get();
+      docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    }
+
+    // Filter by student if needed
+    if (targetStudentId) {
+      docs = docs.filter(d => (d.records || []).some(r => String(r.studentId) === String(targetStudentId)));
+    }
+
+    // Load student details for enrichment
+    const Student = require('../models/Student');
+    const allStudentIds = [...new Set(docs.flatMap(d => (d.records || []).map(r => r.studentId)))];
+    const students = await Student.find({ _id: { $in: allStudentIds } }).select('fullName enrollmentNumber rollNumber classId sectionId');
+    const studentMap = new Map(students.map(s => [String(s._id), s]));
+
+    // Prepare data for export
+    const rows = [];
+    for (const doc of docs) {
+      for (const rec of doc.records || []) {
+        if (targetStudentId && String(rec.studentId) !== String(targetStudentId)) continue;
+        const student = studentMap.get(String(rec.studentId));
+        rows.push({
+          date: doc.date,
+          classId: doc.classId,
+          sectionId: doc.sectionId,
+          studentName: student?.fullName || '',
+          enrollmentNumber: student?.enrollmentNumber || '',
+          rollNumber: student?.rollNumber || '',
+          status: rec.status,
+          remarks: rec.remarks || '',
+          markedBy: doc.markedByName || doc.markedByEmail || '',
+          markedAt: doc.createdAt,
+        });
+      }
+
+    const ExcelJS = require('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Attendance');
+    
+    sheet.columns = [
+      { header: 'Date', key: 'date', width: 15 },
+      { header: 'Class', key: 'classId', width: 15 },
+      { header: 'Section', key: 'sectionId', width: 15 },
+      { header: 'Student Name', key: 'studentName', width: 25 },
+      { header: 'Enrollment No', key: 'enrollmentNumber', width: 18 },
+      { header: 'Roll No', key: 'rollNumber', width: 12 },
+      { header: 'Status', key: 'status', width: 12 },
+      { header: 'Remarks', key: 'remarks', width: 20 },
+      { header: 'Marked By', key: 'markedBy', width: 20 },
+      { header: 'Marked At', key: 'markedAt', width: 20 },
+    ];
+
+    rows.forEach(r => sheet.addRow(r));
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="attendance_${new Date().toISOString().split('T')[0]}.xlsx"`);
+    return res.send(buffer);
+  }
+  } catch (error) {
+    console.error('[Attendance] Export error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+}
+
 module.exports = {
   markAttendance,
   getAttendance,
@@ -935,4 +1038,5 @@ module.exports = {
   getStudentsForAttendance,
   getAttendanceBySubject,
   getTeacherDashboardStats,
+  exportAttendance,
 };

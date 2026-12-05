@@ -11,6 +11,7 @@ const {
   getStudentsForAttendance,
   getAttendanceBySubject,
   getTeacherDashboardStats,
+  exportAttendance,
 } = require('../controllers/attendanceController');
 
 router.use(authenticate);
@@ -31,5 +32,8 @@ router.get('/by-subject', requireTeacher, getAttendanceBySubject);
 
 // Teacher-only write
 router.post('/', requireTeacher, markAttendance);
+
+// Export endpoints
+router.get('/export/excel', requireRoles('super_admin', 'admin', 'teacher', 'student'), exportAttendance);
 
 module.exports = router;

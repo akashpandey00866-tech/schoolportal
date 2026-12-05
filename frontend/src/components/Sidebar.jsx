@@ -101,6 +101,7 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Student Dashboard', path: '/student', icon: LayoutDashboard },
     { name: 'Fee Details', path: '/student/fees', icon: FileText },
     { name: 'Online Payments', path: '/student/online-payments', icon: CreditCard },
+    { name: 'My Attendance', path: '/student/attendance', icon: Calendar },
     { name: 'My Marksheets', path: '/student/marksheets', icon: Award },
     { name: 'Academic History', path: '/student/history', icon: History },
   ];
