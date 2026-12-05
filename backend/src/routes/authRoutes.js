@@ -37,6 +37,15 @@ router.post('/login', authStrictLimiter, authController.login);
 router.post('/resolve-identifier', authStrictLimiter, authController.resolveIdentifier);
 router.post('/forgot-password', passwordResetLimiter, authController.forgotPassword);
 
+// OTP-based Password Reset Routes (public, rate-limited)
+router.post('/forgot-password/send-otp', passwordResetLimiter, authController.sendOtp);
+router.post('/forgot-password/verify-otp', passwordResetLimiter, authController.verifyOtp);
+router.post('/forgot-password/reset-password', passwordResetLimiter, authController.resetPassword);
+
+// Email Link Password Reset Routes (public, rate-limited) - DEFAULT METHOD
+router.post('/forgot-password/send-link', passwordResetLimiter, authController.sendResetLink);
+router.post('/forgot-password/reset-with-link', passwordResetLimiter, authController.resetPasswordWithLink);
+
 // Protected Firebase / JWT Session Routes
 router.post('/session', authenticate, authController.createFirebaseSession);
 router.post('/logout', authenticate, authController.logout);

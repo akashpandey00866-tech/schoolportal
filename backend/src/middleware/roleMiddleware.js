@@ -40,6 +40,7 @@ function requireRoles(...allowedRoles) {
 
 const requireSuperAdmin = requireRoles('super_admin');
 const requireAdmin = requireRoles('super_admin', 'admin');
+const requireTeacher = requireRoles('super_admin', 'admin', 'teacher');
 const requireTeacherOrAdmin = requireRoles('super_admin', 'admin', 'teacher');
 const requireStudentSelf = requireRoles('super_admin', 'admin', 'student');
 
@@ -53,6 +54,7 @@ const requireStudentOrAccounts = requireRoles('super_admin', 'admin', 'accounts_
 module.exports = {
   requireRoles,
   requireAdmin,
+  requireTeacher,
   requireTeacherOrAdmin,
   requireSuperAdmin,
   requireStudentSelf,

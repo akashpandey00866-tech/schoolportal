@@ -4,6 +4,12 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const config = require('./config/env');
+
+// Development mock setup (must be loaded before services that use Razorpay)
+if (process.env.NODE_ENV !== 'production') {
+  require('./dev-mock-setup');
+}
+
 const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./config/database');
 const { isUsingLiveFirebase } = require('./config/firebase');
 const requestContextMiddleware = require('./middleware/requestContextMiddleware');
@@ -15,6 +21,7 @@ const authRoutes = require('./routes/authRoutes');
 const studentRoutes = require('./routes/studentRoutes');
 const teacherRoutes = require('./routes/teacherRoutes');
 const classRoutes = require('./routes/classRoutes');
+const sectionRoutes = require('./routes/sectionRoutes');
 const subjectRoutes = require('./routes/subjectRoutes');
 const sessionRoutes = require('./routes/sessionRoutes');
 const examRoutes = require('./routes/examRoutes');
@@ -45,17 +52,55 @@ const app = express();
 
 // Only trust proxy headers when explicitly configured; otherwise a client
 // could spoof X-Forwarded-For and evade the rate limiters below.
-if (config.trustProxy !== false) {
-  app.set('trust proxy', config.trustProxy);
-}
+// Default: false (disabled). Set TRUST_PROXY=1 for single proxy, or exact IP CIDR.
+app.set('trust proxy', config.trustProxy ?? false);
 
-// Security middleware
-app.use(helmet());
+// Security middleware - Helmet with CSP
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:", "https:"],
+      connectSrc: ["'self'", "https://*.razorpay.com", "https://*.firebaseio.com", "wss://*.firebaseio.com"],
+      fontSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false, // Required for some Firebase features
+  crossOriginResourcePolicy: { policy: 'same-site' },
+  dnsPrefetchControl: { allow: false },
+  frameguard: { action: 'deny' },
+  hidePoweredBy: true,
+  hsts: { maxAge: 15552000, includeSubDomains: true, preload: true },
+  ieNoOpen: true,
+  noSniff: true,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  xssFilter: true,
+}));
+
+// CORS - Fail fast in production if not configured
+const corsOrigins = (config.corsOrigin || '').split(',').map(o => o.trim()).filter(Boolean);
+if (config.isProduction && corsOrigins.length === 0) {
+  throw new Error('[Startup] CORS_ORIGIN must be set to production frontend URL(s) in production');
+}
+const allowedOrigins = corsOrigins.length > 0 ? corsOrigins : ['http://localhost:5173'];
+
 app.use(cors({
-  origin: config.corsOrigin || 'http://localhost:5173',
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, etc.)
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error(`CORS: Origin ${origin} not allowed`));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key'],
+  maxAge: 86400, // 24 hours
 }));
 
 // Logging
@@ -103,7 +148,6 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'online',
     timestamp: new Date().toISOString(),
-    primaryOwner: config.ownerEmail,
     mode: config.nodeEnv,
     services: {
       mongodb: {
@@ -142,6 +186,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/teachers', teacherRoutes);
 app.use('/api/classes', classRoutes);
+app.use('/api/sections', sectionRoutes);
 app.use('/api/subjects', subjectRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/examinations', examRoutes);
@@ -196,8 +241,8 @@ app.use((err, req, res, next) => {
   res.status(statusCode).json({
     success: false,
     message: config.isProduction ? 'Internal Server Error' : (err.message || 'Internal Server Error'),
-    errorCode: err.errorCode || undefined,
-    stack: config.nodeEnv === 'development' ? err.stack : undefined
+    errorCode: err.errorCode || undefined
+    // Stack traces are never returned to clients - logged server-side only
   });
 });
 

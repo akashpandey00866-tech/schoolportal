@@ -7,6 +7,8 @@ const config = require('../config/env');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { Otp, hashOtp, verifyOtp, generateOtp } = require('../models/Otp');
+const { sendOtpEmail, sendResetLinkEmail, sendFirebasePasswordResetEmail } = require('../services/emailService');
 
 function generateToken(payload) {
   if (!config.jwtSecret) {
@@ -520,6 +522,299 @@ async function forgotPassword(req, res) {
   }
 }
 
+/**
+ * Send Password Reset Link via Email (Default Method)
+ * POST /api/auth/forgot-password/send-link
+ * Uses opaque token stored server-side (not JWT in URL)
+ */
+async function sendResetLink(req, res) {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email address is required.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    // Rate limit: check for recent reset link sent to this email
+    if (isMongoConnected()) {
+      const recentLink = await Otp.findOne({
+        email,
+        purpose: 'password_reset_link',
+        lastSentAt: { $gte: new Date(Date.now() - 60000) }, // 60 seconds
+      });
+      if (recentLink) {
+        await recordSecurityEvent(req, {
+          action: 'RESET_LINK_RESEND_COOLDOWN',
+          status: 'DENIED',
+          module: 'auth',
+          reason: 'Reset link resend attempted during cooldown period.',
+          details: { email },
+        });
+        return res.status(429).json({
+          success: false,
+          message: 'Please wait before requesting another reset link.',
+          errorCode: 'RESEND_COOLDOWN',
+        });
+      }
+    }
+
+    // Invalidate any existing unconsumed reset links for this email
+    if (isMongoConnected()) {
+      await Otp.updateMany(
+        { email, purpose: 'password_reset_link', consumed: false },
+        { $set: { consumed: true, consumedAt: new Date() } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS)
+        .where('email', '==', email)
+        .where('purpose', '==', 'password_reset_link')
+        .where('consumed', '==', false)
+        .get()
+        .then(snap => {
+          const batch = db.batch();
+          snap.docs.forEach(doc => {
+            batch.update(doc.ref, { consumed: true, consumedAt: new Date().toISOString() });
+          });
+          return batch.commit();
+        })
+        .catch(() => {});
+    }
+
+    // Generate opaque reset token (cryptographically secure random string)
+    const crypto = require('crypto');
+    const resetToken = crypto.randomBytes(32).toString('hex');
+
+    // Create reset link pointing to frontend with opaque token only (no email in URL)
+    const resetLink = `${config.appBaseUrl}/reset-password?token=${resetToken}`;
+
+    // Store reset token in database with purpose 'password_reset_token'
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    const lastSentAt = new Date();
+
+    if (isMongoConnected()) {
+      await Otp.create({
+        email,
+        purpose: 'password_reset_token',
+        resetToken,
+        expiresAt,
+        lastSentAt,
+        maxAttempts: 1,
+      });
+    } else {
+      await db.collection(COLLECTIONS.OTPS).add({
+        email,
+        purpose: 'password_reset_token',
+        resetToken,
+        expiresAt: expiresAt.toISOString(),
+        lastSentAt: lastSentAt.toISOString(),
+        maxAttempts: 1,
+        attempts: 0,
+        verified: false,
+        consumed: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    // Send reset link email via SMTP
+    const schoolName = config.smtp?.from || 'School Management Portal';
+    const emailResult = await sendResetLinkEmail({
+      to: email,
+      resetLink,
+      schoolName,
+      expiryHours: 1,
+    });
+
+    await recordAudit(req, {
+      action: 'PASSWORD_RESET_LINK_SENT',
+      module: 'auth',
+      entityType: 'otp',
+      details: { email, emailSent: emailResult.sent, emailReason: emailResult.reason },
+    });
+
+    // Always return generic success to prevent email enumeration
+    return res.json({
+      success: true,
+      message: 'If an account with that email exists, a password reset link has been sent. Please check your inbox.',
+    });
+  } catch (error) {
+    console.error('[Send Reset Link Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to send reset link. Please try again later.',
+      errorCode: 'RESET_LINK_SEND_ERROR',
+    });
+  }
+}
+
+/**
+ * Reset password using reset link token
+ * POST /api/auth/forgot-password/reset-with-link
+ * Uses opaque token from database (not JWT in URL)
+ */
+async function resetPasswordWithLink(req, res) {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const newPassword = String(req.body.newPassword || '');
+    const confirmPassword = String(req.body.confirmPassword || '');
+    const resetToken = String(req.body.token || '');
+
+    if (!email || !newPassword || !confirmPassword || !resetToken) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email, new password, confirm password, and token are required.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Passwords do not match.',
+        errorCode: 'PASSWORD_MISMATCH',
+      });
+    }
+
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters long.',
+        errorCode: 'WEAK_PASSWORD',
+      });
+    }
+
+    // Find the reset token record by opaque token (not email)
+    let linkRecord = null;
+    if (isMongoConnected()) {
+      linkRecord = await Otp.findOne({
+        resetToken,
+        purpose: 'password_reset_token',
+        consumed: false,
+        expiresAt: { $gt: new Date() },
+      });
+    } else {
+      const snap = await db.collection(COLLECTIONS.OTPS)
+        .where('resetToken', '==', resetToken)
+        .where('purpose', '==', 'password_reset_token')
+        .where('consumed', '==', false)
+        .get();
+      
+      if (!snap.empty) {
+        const now = new Date();
+        for (const doc of snap.docs) {
+          const data = doc.data();
+          if (new Date(data.expiresAt) > now) {
+            linkRecord = { id: doc.id, ...data };
+            break;
+          }
+        }
+      }
+    }
+
+    if (!linkRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired reset link. Please request a new one.',
+        errorCode: 'INVALID_RESET_LINK',
+      });
+    }
+
+    // Verify email matches the token record
+    if (linkRecord.email !== email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid reset link for this email.',
+        errorCode: 'INVALID_RESET_TOKEN',
+      });
+    }
+
+    // Update password in Firebase Auth if using live Firebase
+    let firebaseUid = null;
+    if (isUsingLiveFirebase()) {
+      try {
+        const fbUser = await auth.getUserByEmail(email);
+        firebaseUid = fbUser.uid;
+        await auth.updateUser(firebaseUid, { password: newPassword });
+        // Revoke all refresh tokens to force re-login
+        await auth.revokeRefreshTokens(firebaseUid);
+      } catch (fbErr) {
+        if (fbErr.code === 'auth/user-not-found') {
+          return res.status(404).json({
+            success: false,
+            message: 'Firebase user not found for this email.',
+            errorCode: 'FIREBASE_USER_NOT_FOUND',
+          });
+        }
+        throw fbErr;
+      }
+    }
+
+    // Update password in MongoDB (for local fallback mode)
+    if (isMongoConnected()) {
+      const user = await User.findOne({ email });
+      if (user) {
+        const salt = await bcrypt.genSalt(12);
+        const passwordHash = await bcrypt.hash(newPassword, salt);
+        user.passwordHash = passwordHash;
+        await user.save();
+      }
+    } else {
+      const userSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', email).get();
+      if (!userSnap.empty) {
+        const salt = await bcrypt.genSalt(12);
+        const passwordHash = await bcrypt.hash(newPassword, salt);
+        await db.collection(COLLECTIONS.USERS).doc(userSnap.docs[0].id).update({
+          passwordHash,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    // Mark reset token as consumed
+    if (isMongoConnected()) {
+      await Otp.updateOne(
+        { _id: linkRecord._id || linkRecord.id },
+        { $set: { consumed: true, consumedAt: new Date() } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS).doc(linkRecord.id).update({
+        consumed: true,
+        consumedAt: new Date().toISOString(),
+      });
+    }
+
+    // Invalidate all other unconsumed reset tokens for this email
+    if (isMongoConnected()) {
+      await Otp.updateMany(
+        { email, purpose: 'password_reset_token', consumed: false },
+        { $set: { consumed: true, consumedAt: new Date() } }
+      );
+    }
+
+    await recordAudit(req, {
+      action: 'PASSWORD_RESET_LINK_COMPLETED',
+      module: 'auth',
+      entityType: 'user',
+      details: { email, firebaseUid },
+    });
+
+    return res.json({
+      success: true,
+      message: 'Password has been reset successfully. You can now sign in with your new password.',
+    });
+  } catch (error) {
+    console.error('[Reset Password With Link Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Password reset failed. Please try again.',
+      errorCode: 'PASSWORD_RESET_ERROR',
+    });
+  }
+}
+
 async function getCurrentUser(req, res) {
   try {
     const user = req.user;
@@ -583,6 +878,479 @@ async function logout(req, res) {
   }
 }
 
+/**
+ * Send OTP for password reset
+ * POST /api/auth/forgot-password/send-otp
+ */
+async function sendOtp(req, res) {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email address is required.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    // Check if email exists in system (for audit, but don't reveal to caller)
+    let userExists = false;
+    if (isMongoConnected()) {
+      const user = await User.findOne({ email });
+      userExists = !!user;
+    } else {
+      const snap = await db.collection(COLLECTIONS.USERS).where('email', '==', email).get();
+      userExists = !snap.empty;
+    }
+
+    // Rate limit: check for recent OTP sent to this email
+    if (isMongoConnected()) {
+      const recentOtp = await Otp.findOne({
+        email,
+        purpose: 'password_reset',
+        lastSentAt: { $gte: new Date(Date.now() - 60000) }, // 60 seconds
+      });
+      if (recentOtp) {
+        await recordSecurityEvent(req, {
+          action: 'OTP_RESEND_COOLDOWN',
+          status: 'DENIED',
+          module: 'auth',
+          reason: 'OTP resend attempted during cooldown period.',
+          details: { email },
+        });
+        return res.status(429).json({
+          success: false,
+          message: 'Please wait before requesting another OTP.',
+          errorCode: 'RESEND_COOLDOWN',
+        });
+      }
+    }
+
+    // Invalidate any existing unconsumed OTPs for this email
+    if (isMongoConnected()) {
+      await Otp.updateMany(
+        { email, purpose: 'password_reset', consumed: false },
+        { $set: { consumed: true, consumedAt: new Date() } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS)
+        .where('email', '==', email)
+        .where('purpose', '==', 'password_reset')
+        .where('consumed', '==', false)
+        .get()
+        .then(snap => {
+          const batch = db.batch();
+          snap.docs.forEach(doc => {
+            batch.update(doc.ref, { consumed: true, consumedAt: new Date().toISOString() });
+          });
+          return batch.commit();
+        })
+        .catch(() => {});
+    }
+
+    // Generate new OTP
+    const otp = generateOtp();
+    const otpHash = await hashOtp(otp);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+    const lastSentAt = new Date();
+
+    // Store OTP in database
+    if (isMongoConnected()) {
+      await Otp.create({
+        email,
+        purpose: 'password_reset',
+        otpHash,
+        expiresAt,
+        lastSentAt,
+        maxAttempts: 5,
+      });
+    } else {
+      await db.collection(COLLECTIONS.OTPS).add({
+        email,
+        purpose: 'password_reset',
+        otpHash,
+        expiresAt: expiresAt.toISOString(),
+        lastSentAt: lastSentAt.toISOString(),
+        maxAttempts: 5,
+        attempts: 0,
+        verified: false,
+        consumed: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    // Send OTP email via SMTP
+    const schoolName = config.smtp?.from || 'School Management Portal';
+    const emailResult = await sendOtpEmail({
+      to: email,
+      otp,
+      schoolName,
+      expiryMinutes: 5,
+    });
+
+    await recordAudit(req, {
+      action: 'PASSWORD_RESET_OTP_SENT',
+      module: 'auth',
+      entityType: 'otp',
+      details: { email, emailSent: emailResult.sent, emailReason: emailResult.reason },
+    });
+
+    // Always return generic success to prevent email enumeration
+    return res.json({
+      success: true,
+      message: 'If an account with that email exists, a 6-digit OTP has been sent. Please check your inbox.',
+    });
+  } catch (error) {
+    console.error('[Send OTP Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to send OTP. Please try again later.',
+      errorCode: 'OTP_SEND_ERROR',
+    });
+  }
+}
+
+/**
+ * Verify OTP for password reset
+ * POST /api/auth/forgot-password/verify-otp
+ */
+async function verifyOtpHandler(req, res) {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const otp = String(req.body.otp || '').trim();
+
+    if (!email || !otp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and OTP are required.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    if (!/^\d{6}$/.test(otp)) {
+      return res.status(400).json({
+        success: false,
+        message: 'OTP must be a 6-digit number.',
+        errorCode: 'INVALID_OTP_FORMAT',
+      });
+    }
+
+    let otpRecord = null;
+    if (isMongoConnected()) {
+      otpRecord = await Otp.findOne({
+        email,
+        purpose: 'password_reset',
+        consumed: false,
+        expiresAt: { $gt: new Date() },
+      }).sort({ createdAt: -1 });
+    } else {
+      const snap = await db.collection(COLLECTIONS.OTPS)
+        .where('email', '==', email)
+        .where('purpose', '==', 'password_reset')
+        .where('consumed', '==', false)
+        .get();
+      
+      if (!snap.empty) {
+        // Find the most recent non-expired OTP
+        const now = new Date();
+        let latest = null;
+        for (const doc of snap.docs) {
+          const data = doc.data();
+          if (new Date(data.expiresAt) > now) {
+            if (!latest || new Date(data.createdAt) > new Date(latest.createdAt)) {
+              latest = { id: doc.id, ...data };
+            }
+          }
+        }
+        otpRecord = latest;
+      }
+    }
+
+    if (!otpRecord) {
+      await recordSecurityEvent(req, {
+        action: 'OTP_VERIFY_FAILED',
+        status: 'FAILURE',
+        module: 'auth',
+        reason: 'OTP not found, expired, or already used.',
+        details: { email },
+      });
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired OTP.',
+        errorCode: 'OTP_INVALID_OR_EXPIRED',
+      });
+    }
+
+    // Check attempts
+    if (otpRecord.attempts >= otpRecord.maxAttempts) {
+      await recordSecurityEvent(req, {
+        action: 'OTP_MAX_ATTEMPTS_EXCEEDED',
+        status: 'DENIED',
+        module: 'auth',
+        reason: 'Maximum OTP verification attempts exceeded.',
+        details: { email, attempts: otpRecord.attempts },
+      });
+      // Mark as consumed to prevent further attempts
+      if (isMongoConnected()) {
+        await Otp.updateOne({ _id: otpRecord._id || otpRecord.id }, { $set: { consumed: true, consumedAt: new Date() } });
+      } else {
+        await db.collection(COLLECTIONS.OTPS).doc(otpRecord.id).update({ consumed: true, consumedAt: new Date().toISOString() });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Maximum verification attempts exceeded. Please request a new OTP.',
+        errorCode: 'OTP_MAX_ATTEMPTS',
+      });
+    }
+
+    // Verify OTP
+    const isValid = await verifyOtp(otpRecord.otpHash, otp);
+    
+    // Increment attempts
+    if (isMongoConnected()) {
+      await Otp.updateOne(
+        { _id: otpRecord._id || otpRecord.id },
+        { $inc: { attempts: 1 } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS).doc(otpRecord.id).update({
+        attempts: (otpRecord.attempts || 0) + 1,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    if (!isValid) {
+      await recordSecurityEvent(req, {
+        action: 'OTP_VERIFY_FAILED',
+        status: 'FAILURE',
+        module: 'auth',
+        reason: 'Invalid OTP provided.',
+        details: { email, attempts: (otpRecord.attempts || 0) + 1 },
+      });
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid OTP. Please try again.',
+        errorCode: 'OTP_INVALID',
+      });
+    }
+
+    // Mark OTP as verified (but not consumed yet - will be consumed on password reset)
+    if (isMongoConnected()) {
+      await Otp.updateOne(
+        { _id: otpRecord._id || otpRecord.id },
+        { $set: { verified: true, verifiedAt: new Date() } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS).doc(otpRecord.id).update({
+        verified: true,
+        verifiedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    await recordAudit(req, {
+      action: 'PASSWORD_RESET_OTP_VERIFIED',
+      module: 'auth',
+      entityType: 'otp',
+      details: { email },
+    });
+
+    // Return a verification token that can be used for password reset
+    // This is a short-lived token to authorize the reset
+    const resetToken = generateToken({
+      email,
+      purpose: 'password_reset',
+      otpVerified: true,
+    }, '10m');
+
+    return res.json({
+      success: true,
+      message: 'OTP verified successfully. You can now reset your password.',
+      data: { resetToken },
+    });
+  } catch (error) {
+    console.error('[Verify OTP Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'OTP verification failed. Please try again.',
+      errorCode: 'OTP_VERIFY_ERROR',
+    });
+  }
+}
+
+/**
+ * Reset password after OTP verification
+ * POST /api/auth/forgot-password/reset-password
+ */
+async function resetPassword(req, res) {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const newPassword = String(req.body.newPassword || '');
+    const confirmPassword = String(req.body.confirmPassword || '');
+    const resetToken = String(req.body.resetToken || '');
+
+    if (!email || !newPassword || !confirmPassword || !resetToken) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email, new password, confirm password, and reset token are required.',
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Passwords do not match.',
+        errorCode: 'PASSWORD_MISMATCH',
+      });
+    }
+
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters long.',
+        errorCode: 'WEAK_PASSWORD',
+      });
+    }
+
+    // Verify the reset token
+    let tokenPayload = null;
+    try {
+      tokenPayload = jwt.verify(resetToken, config.jwtSecret);
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired reset token.',
+        errorCode: 'INVALID_RESET_TOKEN',
+      });
+    }
+
+    if (tokenPayload.email !== email || tokenPayload.purpose !== 'password_reset' || !tokenPayload.otpVerified) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid reset token for this email.',
+        errorCode: 'INVALID_RESET_TOKEN',
+      });
+    }
+
+    // Find the verified OTP record
+    let otpRecord = null;
+    if (isMongoConnected()) {
+      otpRecord = await Otp.findOne({
+        email,
+        purpose: 'password_reset',
+        verified: true,
+        consumed: false,
+        expiresAt: { $gt: new Date() },
+      }).sort({ verifiedAt: -1 });
+    } else {
+      const snap = await db.collection(COLLECTIONS.OTPS)
+        .where('email', '==', email)
+        .where('purpose', '==', 'password_reset')
+        .where('verified', '==', true)
+        .where('consumed', '==', false)
+        .get();
+      
+      if (!snap.empty) {
+        const now = new Date();
+        let latest = null;
+        for (const doc of snap.docs) {
+          const data = doc.data();
+          if (new Date(data.expiresAt) > now) {
+            if (!latest || new Date(data.verifiedAt) > new Date(latest.verifiedAt)) {
+              latest = { id: doc.id, ...data };
+            }
+          }
+        }
+        otpRecord = latest;
+      }
+    }
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'OTP verification expired or already used. Please start over.',
+        errorCode: 'OTP_EXPIRED_OR_USED',
+      });
+    }
+
+    // Update password in Firebase Auth if using live Firebase
+    let firebaseUid = null;
+    if (isUsingLiveFirebase()) {
+      try {
+        const fbUser = await auth.getUserByEmail(email);
+        firebaseUid = fbUser.uid;
+        await auth.updateUser(firebaseUid, { password: newPassword });
+        // Revoke all refresh tokens to force re-login
+        await auth.revokeRefreshTokens(firebaseUid);
+      } catch (fbErr) {
+        if (fbErr.code === 'auth/user-not-found') {
+          return res.status(404).json({
+            success: false,
+            message: 'Firebase user not found for this email.',
+            errorCode: 'FIREBASE_USER_NOT_FOUND',
+          });
+        }
+        throw fbErr;
+      }
+    }
+
+    // Update password in MongoDB (for local fallback mode)
+    if (isMongoConnected()) {
+      const user = await User.findOne({ email });
+      if (user) {
+        const salt = await bcrypt.genSalt(12);
+        const passwordHash = await bcrypt.hash(newPassword, salt);
+        user.passwordHash = passwordHash;
+        await user.save();
+      }
+    } else {
+      const userSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', email).get();
+      if (!userSnap.empty) {
+        const salt = await bcrypt.genSalt(12);
+        const passwordHash = await bcrypt.hash(newPassword, salt);
+        await db.collection(COLLECTIONS.USERS).doc(userSnap.docs[0].id).update({
+          passwordHash,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    // Mark OTP as consumed
+    if (isMongoConnected()) {
+      await Otp.updateOne(
+        { _id: otpRecord._id || otpRecord.id },
+        { $set: { consumed: true, consumedAt: new Date() } }
+      );
+    } else {
+      await db.collection(COLLECTIONS.OTPS).doc(otpRecord.id).update({
+        consumed: true,
+        consumedAt: new Date().toISOString(),
+      });
+    }
+
+    await recordAudit(req, {
+      action: 'PASSWORD_RESET_COMPLETED',
+      module: 'auth',
+      entityType: 'user',
+      details: { email, firebaseUid },
+    });
+
+    return res.json({
+      success: true,
+      message: 'Password has been reset successfully. You can now sign in with your new password.',
+    });
+  } catch (error) {
+    console.error('[Reset Password Error]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Password reset failed. Please try again.',
+      errorCode: 'PASSWORD_RESET_ERROR',
+    });
+  }
+}
+
 module.exports = {
   setupOwner,
   login,
@@ -591,4 +1359,9 @@ module.exports = {
   forgotPassword,
   getCurrentUser,
   logout,
+  sendOtp,
+  verifyOtp: verifyOtpHandler,
+  resetPassword,
+  sendResetLink,
+  resetPasswordWithLink,
 };

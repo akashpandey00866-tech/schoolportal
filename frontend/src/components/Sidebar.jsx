@@ -88,6 +88,10 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const teacherNav = [
     { name: 'Teacher Dashboard', path: '/teacher', icon: LayoutDashboard },
+    { name: 'Attendance Dashboard', path: '/teacher/attendance', icon: Calendar },
+    { name: 'Mark Attendance', path: '/teacher/attendance/mark', icon: CheckCircle2 },
+    { name: 'Attendance History', path: '/teacher/attendance/history', icon: History },
+    { name: 'Attendance Reports', path: '/teacher/attendance/reports', icon: BarChart3 },
     { name: 'Marks Entry Sheet', path: '/teacher/marks-entry', icon: ClipboardList },
     { name: 'Results & Submissions', path: '/teacher/results', icon: FileCheck2 },
     { name: 'Promotion Requests', path: '/teacher/promotions', icon: ArrowUpRight },

@@ -3,6 +3,36 @@ const config = require('../config/env');
 
 let cachedTransporter = null;
 
+/**
+ * List of known placeholder/test email patterns that should never receive real emails.
+ * These are commonly used in tests, documentation, and examples.
+ */
+const PLACEHOLDER_EMAIL_PATTERNS = [
+  /^newuser@/i,
+  /^test[-_]?user@/i,
+  /^example@/i,
+  /^placeholder@/i,
+  /^dummy@/i,
+  /^fake@/i,
+  /^sample@/i,
+  /^noreply@school\.edu$/i,
+  /^no[-_]?reply@school\.edu$/i,
+  /^admin@school\.edu$/i,
+  /^user@school\.edu$/i,
+  /^student@school\.edu$/i,
+  /^teacher@school\.edu$/i,
+];
+
+/**
+ * Checks if an email address is a known placeholder/test address.
+ * Returns true if the email should not receive real emails.
+ */
+function isPlaceholderEmail(email) {
+  if (!email || typeof email !== 'string') return false;
+  const normalized = email.toLowerCase().trim();
+  return PLACEHOLDER_EMAIL_PATTERNS.some(pattern => pattern.test(normalized));
+}
+
 function getTransporter() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
     return global.__MOCK_EMAIL_TRANSPORT;
@@ -31,12 +61,32 @@ function getTransporter() {
 }
 
 /**
+ * Verify SMTP connection
+ */
+async function verifySmtpConnection() {
+  const transporter = getTransporter();
+  if (!transporter) return { success: false, reason: 'SMTP_NOT_CONFIGURED' };
+  try {
+    await transporter.verify();
+    return { success: true };
+  } catch (err) {
+    return { success: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+  }
+}
+
+/**
  * Sends an account setup / password-reset email to a newly created user.
  * Never logs or exposes the raw reset link in error responses.
  */
 async function sendAccountSetupEmail({ to, name, role, resetLink }) {
   if (!to || !resetLink) {
     return { sent: false, reason: 'MISSING_PARAMETERS' };
+  }
+
+  // Block placeholder/test emails to prevent accidental real sends
+  if (isPlaceholderEmail(to)) {
+    console.warn('[EmailService] Blocked email to placeholder address:', to);
+    return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
   }
 
   const transporter = getTransporter();
@@ -95,6 +145,13 @@ async function sendAccountSetupEmail({ to, name, role, resetLink }) {
  */
 async function sendFirebasePasswordResetEmail({ email, continueUrl }) {
   if (!email) return { sent: false, reason: 'MISSING_EMAIL' };
+
+  // Block placeholder/test emails to prevent accidental real sends
+  if (isPlaceholderEmail(email)) {
+    console.warn('[EmailService] Blocked Firebase email to placeholder address:', email);
+    return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
+  }
+
   if (!config.firebase || !config.firebase.webApiKey) {
     return { sent: false, reason: 'FIREBASE_WEB_API_KEY_NOT_CONFIGURED' };
   }
@@ -133,7 +190,189 @@ async function sendFirebasePasswordResetEmail({ email, continueUrl }) {
   }
 }
 
+/**
+ * Sends a 6-digit OTP email for password reset.
+ * Uses the existing SMTP transporter.
+ * Returns detailed result for proper error handling.
+ */
+async function sendOtpEmail({ to, otp, schoolName, expiryMinutes = 5 }) {
+  if (!to || !otp) {
+    return { sent: false, reason: 'MISSING_PARAMETERS' };
+  }
+
+  // Block placeholder/test emails to prevent accidental real sends
+  if (isPlaceholderEmail(to)) {
+    console.warn('[EmailService] Blocked OTP email to placeholder address:', to);
+    return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
+  }
+
+  const transporter = getTransporter();
+  if (!transporter) {
+    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+  }
+
+  const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
+  const safeSchoolName = schoolName || 'School Management Portal';
+
+  const mailOptions = {
+    from: fromAddress,
+    to,
+    subject: `Password Reset OTP - ${safeSchoolName}`,
+    text: [
+      `Hello,`,
+      ``,
+      `You have requested a password reset for your ${safeSchoolName} account.`,
+      ``,
+      `Your One-Time Password (OTP) is: ${otp}`,
+      ``,
+      `This OTP is valid for ${expiryMinutes} minutes and can be used only once.`,
+      `Do not share this OTP with anyone.`,
+      ``,
+      `If you did not request this password reset, please ignore this email or contact your school administrator.`,
+      ``,
+      `— ${safeSchoolName} Security Team`,
+    ].join('\n'),
+    html: `
+      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); padding: 30px 20px; border-radius: 12px 12px 0 0; text-align: center;">
+          <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 700;">${safeSchoolName}</h1>
+          <p style="color: #bfdbfe; margin: 8px 0 0; font-size: 14px;">Password Reset Verification</p>
+        </div>
+        <div style="background: #ffffff; padding: 30px; border: 1px solid #e2e8f0; border-top: none; border-radius: 0 0 12px 12px;">
+          <p style="font-size: 16px; margin: 0 0 16px;">Hello,</p>
+          <p style="font-size: 15px; margin: 0 0 24px;">You have requested a password reset for your <strong>${safeSchoolName}</strong> account.</p>
+          
+          <div style="background: #f8fafc; border: 2px solid #2563eb; border-radius: 8px; padding: 24px; text-align: center; margin: 24px 0;">
+            <p style="font-size: 13px; color: #64748b; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 1px;">Your One-Time Password</p>
+            <div style="font-family: 'Courier New', monospace; font-size: 36px; font-weight: 700; color: #1e293b; letter-spacing: 8px; user-select: all;">
+              ${otp}
+            </div>
+          </div>
+          
+          <div style="background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 16px; margin: 24px 0;">
+            <p style="font-size: 13px; color: #92400e; margin: 0;">
+              <strong>Security Notice:</strong> This OTP expires in <strong>${expiryMinutes} minutes</strong> and can be used <strong>only once</strong>. 
+              Do not share this code with anyone. Our team will never ask for your OTP.
+            </p>
+          </div>
+          
+          <p style="font-size: 13px; color: #64748b; margin: 24px 0 0;">
+            If you did not request this password reset, please ignore this email or contact your school administrator immediately.
+          </p>
+        </div>
+        <div style="text-align: center; padding: 16px; color: #94a3b8; font-size: 12px;">
+          <p style="margin: 0;">${safeSchoolName} Security Team</p>
+          <p style="margin: 4px 0 0;">This is an automated message. Please do not reply.</p>
+        </div>
+      </div>
+    `,
+  };
+
+  try {
+    const info = await transporter.sendMail(mailOptions);
+    console.log(`[EmailService] OTP email sent successfully to ${to}, messageId: ${info.messageId}`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error(`[EmailService] OTP email delivery failed to ${to}:`, err.message);
+    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
+  }
+}
+
+/**
+ * Sends a password reset link email using SMTP.
+ * Creates a secure reset link that expires in 1 hour.
+ */
+async function sendResetLinkEmail({ to, resetLink, schoolName, expiryHours = 1 }) {
+  if (!to || !resetLink) {
+    return { sent: false, reason: 'MISSING_PARAMETERS' };
+  }
+
+  // Block placeholder/test emails to prevent accidental real sends
+  if (isPlaceholderEmail(to)) {
+    console.warn('[EmailService] Blocked reset link email to placeholder address:', to);
+    return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
+  }
+
+  const transporter = getTransporter();
+  if (!transporter) {
+    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+  }
+
+  const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
+  const safeSchoolName = schoolName || 'School Management Portal';
+
+  const mailOptions = {
+    from: fromAddress,
+    to,
+    subject: `Password Reset Link - ${safeSchoolName}`,
+    text: [
+      `Hello,`,
+      ``,
+      `You have requested a password reset for your ${safeSchoolName} account.`,
+      ``,
+      `Click the link below to reset your password:`,
+      resetLink,
+      ``,
+      `This link is valid for ${expiryHours} hour(s) and can be used only once.`,
+      `If you did not request this password reset, please ignore this email or contact your school administrator.`,
+      ``,
+      `— ${safeSchoolName} Security Team`,
+    ].join('\n'),
+    html: `
+      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); padding: 30px 20px; border-radius: 12px 12px 0 0; text-align: center;">
+          <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 700;">${safeSchoolName}</h1>
+          <p style="color: #bfdbfe; margin: 8px 0 0; font-size: 14px;">Password Reset Request</p>
+        </div>
+        <div style="background: #ffffff; padding: 30px; border: 1px solid #e2e8f0; border-top: none; border-radius: 0 0 12px 12px;">
+          <p style="font-size: 16px; margin: 0 0 16px;">Hello,</p>
+          <p style="font-size: 15px; margin: 0 0 24px;">You have requested a password reset for your <strong>${safeSchoolName}</strong> account.</p>
+          
+          <div style="text-align: center; margin: 32px 0;">
+            <a href="${resetLink}" style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 16px 32px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 16px; display: inline-block;">
+              Reset Your Password
+            </a>
+          </div>
+          
+          <p style="font-size: 14px; color: #64748b; margin: 24px 0 0;">
+            Or copy and paste this link into your browser:<br>
+            <span style="font-family: monospace; font-size: 12px; color: #2563eb; word-break: break-all;">${resetLink}</span>
+          </p>
+          
+          <div style="background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 16px; margin: 24px 0;">
+            <p style="font-size: 13px; color: #92400e; margin: 0;">
+              <strong>Security Notice:</strong> This link expires in <strong>${expiryHours} hour(s)</strong> and can be used <strong>only once</strong>. 
+              Do not share this link with anyone. Our team will never ask for your reset link.
+            </p>
+          </div>
+          
+          <p style="font-size: 13px; color: #64748b; margin: 24px 0 0;">
+            If you did not request this password reset, please ignore this email or contact your school administrator immediately.
+          </p>
+        </div>
+        <div style="text-align: center; padding: 16px; color: #94a3b8; font-size: 12px;">
+          <p style="margin: 0;">${safeSchoolName} Security Team</p>
+          <p style="margin: 4px 0 0;">This is an automated message. Please do not reply.</p>
+        </div>
+      </div>
+    `,
+  };
+
+  try {
+    const info = await transporter.sendMail(mailOptions);
+    console.log(`[EmailService] Reset link email sent successfully to ${to}, messageId: ${info.messageId}`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error(`[EmailService] Reset link email delivery failed to ${to}:`, err.message);
+    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
+  }
+}
+
 module.exports = {
   sendAccountSetupEmail,
   sendFirebasePasswordResetEmail,
+  sendOtpEmail,
+  sendResetLinkEmail,
+  getTransporter,
+  verifySmtpConnection,
 };

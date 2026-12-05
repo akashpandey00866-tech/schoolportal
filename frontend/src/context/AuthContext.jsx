@@ -262,6 +262,49 @@ export function AuthProvider({ children }) {
     return res.data;
   };
 
+  // OTP-based password reset functions
+  const sendOtp = async (email) => {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const res = await api.post('/auth/forgot-password/send-otp', { email: cleanEmail });
+    return res.data;
+  };
+
+  const verifyOtp = async (email, otp) => {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const cleanOtp = String(otp || '').trim();
+    const res = await api.post('/auth/forgot-password/verify-otp', { email: cleanEmail, otp: cleanOtp });
+    return res.data;
+  };
+
+  const resetPassword = async (email, newPassword, confirmPassword, resetToken) => {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const res = await api.post('/auth/forgot-password/reset-password', { 
+      email: cleanEmail, 
+      newPassword, 
+      confirmPassword, 
+      resetToken 
+    });
+    return res.data;
+  };
+
+  // Email Link password reset functions (DEFAULT METHOD)
+  const sendResetLink = async (email) => {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const res = await api.post('/auth/forgot-password/send-link', { email: cleanEmail });
+    return res.data;
+  };
+
+  const resetPasswordWithLink = async (email, newPassword, confirmPassword, token) => {
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const res = await api.post('/auth/forgot-password/reset-with-link', { 
+      email: cleanEmail, 
+      newPassword, 
+      confirmPassword, 
+      token 
+    });
+    return res.data;
+  };
+
   const logout = async () => {
     try {
       if (token) {
@@ -310,6 +353,11 @@ export function AuthProvider({ children }) {
         loginWithGoogle,
         setupOwner,
         forgotPassword,
+        sendOtp,
+        verifyOtp,
+        resetPassword,
+        sendResetLink,
+        resetPasswordWithLink,
         logout,
         switchPortal,
       }}

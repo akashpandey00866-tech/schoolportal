@@ -391,12 +391,19 @@ async function verifyCheckoutPayment(req, res) {
     });
 
     if (!isValid) {
-      await recordSecurityEvent(req, {
+      await recordAudit(req, {
         action: 'RAZORPAY_SIGNATURE_FAILED',
-        status: 'DENIED',
+        status: 'FAILURE',
         module: 'razorpay',
+        entityType: 'feePayment',
+        entityId: razorpay_order_id,
         reason: 'Invalid Razorpay payment signature.',
-        details: { razorpay_order_id, razorpay_payment_id },
+        details: { 
+          razorpay_order_id, 
+          razorpay_payment_id, 
+          razorpay_signature,
+          failureStage: 'signature_verification'
+        },
       });
       return res.status(400).json({
         success: false,
@@ -457,7 +464,7 @@ async function verifyCheckoutPayment(req, res) {
 }
 
 /**
- * Step 3: Webhook endpoint (raw body HMAC signature check)
+ * Step 3: Webhook endpoint (raw body HMAC signature check + replay protection)
  */
 async function handleWebhook(req, res) {
   try {
@@ -476,7 +483,30 @@ async function handleWebhook(req, res) {
 
     const event = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
     const eventName = event?.event;
+    const eventId = event?.id; // Razorpay event ID for idempotency
     const paymentEntity = event?.payload?.payment?.entity;
+
+    // Replay protection: check if we've already processed this event
+    if (eventId && isMongoConnected()) {
+      const { WebhookEvent } = require('../models');
+      try {
+        // Try to create a record - will fail if duplicate (unique index)
+        await WebhookEvent.create({
+          provider: 'razorpay',
+          eventId,
+          eventType: eventName,
+          payload: event,
+          processed: false,
+        });
+      } catch (err) {
+        if (err.code === 11000) {
+          // Duplicate event - already processed
+          console.log(`[Webhook] Duplicate event received: ${eventId}, skipping`);
+          return res.json({ success: true, received: true, duplicate: true });
+        }
+        throw err;
+      }
+    }
 
     if ((eventName === 'payment.captured' || eventName === 'order.paid') && paymentEntity) {
       const orderId = paymentEntity.order_id;
@@ -486,37 +516,120 @@ async function handleWebhook(req, res) {
       }
     } else if (eventName === 'payment.failed' && paymentEntity) {
       const orderId = paymentEntity.order_id;
+      const paymentId = paymentEntity.id;
+      const errCode = paymentEntity.error_code || 'UNKNOWN_ERROR';
       const errDesc = paymentEntity.error_description || 'Payment failed';
+      const errSource = paymentEntity.error_source || 'unknown';
+      const errStep = paymentEntity.error_step || 'unknown';
+      const errReason = paymentEntity.error_reason || 'unknown';
+      const amount = paymentEntity.amount ? paymentEntity.amount / 100 : 0;
+      const currency = paymentEntity.currency || 'INR';
+      const method = paymentEntity.method || 'unknown';
+      
+      let studentFeeId = null;
+      let studentId = null;
+      let studentName = '';
+      let studentEnrollment = '';
+      let className = '';
+      let sectionName = '';
+
       if (orderId) {
+        // Find the payment record to get student details
+        let paymentDoc = null;
         if (isMongoConnected()) {
-          await FeePayment.updateOne(
-            { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
-            { $set: { status: 'FAILED', remarks: errDesc } }
-          );
+          paymentDoc = await FeePayment.findOne({ razorpayOrderId: orderId });
         } else {
           const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
-          for (const d of snap.docs) {
-            if (d.data().status !== 'COMPLETED') {
-              await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
-                status: 'FAILED',
-                remarks: errDesc,
-                updatedAt: new Date().toISOString(),
-              });
+          if (!snap.empty) paymentDoc = { id: snap.docs[0].id, ...snap.docs[0].data() };
+        }
+
+        if (paymentDoc) {
+          studentFeeId = paymentDoc.studentFeeId || paymentDoc.studentId;
+          studentId = paymentDoc.studentId || paymentDoc.legacyStudentId;
+          studentName = paymentDoc.studentName || '';
+          studentEnrollment = paymentDoc.studentEnrollment || '';
+          
+          // Update payment status
+          if (isMongoConnected()) {
+            await FeePayment.updateOne(
+              { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
+              { $set: { status: 'FAILED', remarks: `${errCode}: ${errDesc}` } }
+            );
+          } else {
+            const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
+            for (const d of snap.docs) {
+              if (d.data().status !== 'COMPLETED') {
+                await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
+                  status: 'FAILED',
+                  remarks: `${errCode}: ${errDesc}`,
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            }
+          }
+
+          // Get class/section names if student fee record exists
+          if (studentFeeId && isMongoConnected()) {
+            const sf = await StudentFee.findById(studentFeeId).populate('classId sectionId');
+            if (sf) {
+              className = sf.classId?.name || '';
+              sectionName = sf.sectionId?.name || '';
             }
           }
         }
       }
+
+      // Detailed audit log for payment failure
       await recordAudit(req, {
         action: 'RAZORPAY_PAYMENT_FAILED',
         status: 'FAILURE',
         module: 'razorpay',
+        entityType: 'feePayment',
         entityId: orderId || '',
-        reason: errDesc,
+        recordReference: paymentId || '',
+        reason: `${errCode}: ${errDesc}`,
+        details: {
+          orderId,
+          paymentId,
+          errorCode: errCode,
+          errorDescription: errDesc,
+          errorSource: errSource,
+          errorStep: errStep,
+          errorReason: errReason,
+          amount,
+          currency,
+          method,
+          studentFeeId,
+          studentId,
+          studentName,
+          studentEnrollment,
+          className,
+          sectionName,
+          failureStage: 'webhook_payment_failed',
+        },
       });
+
+    }
+
+    // Mark webhook event as processed
+    if (eventId && isMongoConnected()) {
+      const { WebhookEvent } = require('../models');
+      await WebhookEvent.updateOne(
+        { provider: 'razorpay', eventId },
+        { $set: { processed: true, processedAt: new Date() } }
+      ).catch(() => {}); // Best effort
     }
 
     return res.json({ success: true, received: true });
   } catch (error) {
+    // Mark webhook event as failed
+    if (eventId && isMongoConnected()) {
+      const { WebhookEvent } = require('../models');
+      await WebhookEvent.updateOne(
+        { provider: 'razorpay', eventId },
+        { $set: { processed: true, processedAt: new Date(), processingError: error.message } }
+      ).catch(() => {});
+    }
     console.error('[Razorpay Webhook Error]:', error);
     return res.status(500).json({ success: false, message: 'Webhook processing error.' });
   }

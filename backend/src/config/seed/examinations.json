@@ -1,0 +1,38 @@
+[
+  {
+    "id": "exam_st1",
+    "name": "Periodic Test 1 (ST1)",
+    "code": "ST1",
+    "type": "periodic",
+    "maxMarks": 20,
+    "weightage": 10,
+    "isActive": true
+  },
+  {
+    "id": "exam_st2",
+    "name": "Periodic Test 2 (ST2)",
+    "code": "ST2",
+    "type": "periodic",
+    "maxMarks": 20,
+    "weightage": 10,
+    "isActive": true
+  },
+  {
+    "id": "exam_st3",
+    "name": "Periodic Test 3 (ST3)",
+    "code": "ST3",
+    "type": "periodic",
+    "maxMarks": 20,
+    "weightage": 10,
+    "isActive": true
+  },
+  {
+    "id": "exam_final",
+    "name": "Annual Final Examination",
+    "code": "FINAL",
+    "type": "final",
+    "maxMarks": 100,
+    "weightage": 70,
+    "isActive": true
+  }
+]

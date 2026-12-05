@@ -171,5 +171,6 @@ module.exports = {
     TRANSACTIONS: 'transactions',
     ATTENDANCE: 'attendance',
     NOTIFICATIONS: 'notifications',
+    OTPS: 'otps',
   }
 };

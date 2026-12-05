@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Wallet, ArrowRight, FileText, AlertCircle } from 'lucide-react';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
+import { calculateFeeBreakdown, formatCurrency, getStatusStyles } from '../../services/feeCalculation';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -32,14 +33,28 @@ export default function StudentFeeDetails() {
     };
   }, []);
 
-  const totalGross = fees.reduce((s, f) => s + Number(f.grossTotal || 0), 0);
-  const totalConcession = fees.reduce(
-    (s, f) => s + Number(f.discountAmount || 0) + Number(f.scholarshipAmount || 0),
-    0
-  );
-  const totalPayable = fees.reduce((s, f) => s + Number(f.netPayable || 0), 0);
-  const totalPaid = fees.reduce((s, f) => s + Number(f.paidAmount || 0), 0);
-  const totalPending = fees.reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
+  // Use centralized calculation for consistency with backend
+  const totals = fees.reduce((acc, f) => {
+    const breakdown = calculateFeeBreakdown({
+      tuitionFee: f.tuitionFee,
+      admissionFee: f.admissionFee,
+      examinationFee: f.examinationFee,
+      transportFee: f.transportFee,
+      libraryFee: f.libraryFee,
+      miscellaneousFee: f.miscellaneousFee,
+      discountAmount: f.discountAmount,
+      scholarshipAmount: f.scholarshipAmount,
+      paidAmount: f.paidAmount,
+      dueDate: f.dueDate
+    });
+    return {
+      totalGross: acc.totalGross + breakdown.grossTotal,
+      totalConcession: acc.totalConcession + breakdown.totalConcession,
+      totalPayable: acc.totalPayable + breakdown.netPayable,
+      totalPaid: acc.totalPaid + breakdown.paidAmount,
+      totalPending: acc.totalPending + breakdown.pendingBalance
+    };
+  }, { totalGross: 0, totalConcession: 0, totalPayable: 0, totalPaid: 0, totalPending: 0 });
 
   if (loading) {
     return (
@@ -62,7 +77,7 @@ export default function StudentFeeDetails() {
           </p>
         </div>
 
-        {totalPending > 0 && (
+        {totals.totalPending > 0 && (
           <Link
             to="/student/online-payments"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition"
@@ -85,24 +100,24 @@ export default function StudentFeeDetails() {
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
           <p className="text-[11px] text-slate-500">Total Academic Fee</p>
-          <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{fmt(totalGross)}</p>
+          <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{formatCurrency(totals.totalGross)}</p>
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
           <p className="text-[11px] text-slate-500">Discounts / Concessions</p>
-          <p className="text-base font-bold text-amber-600 mt-0.5">{fmt(totalConcession)}</p>
+          <p className="text-base font-bold text-amber-600 mt-0.5">{formatCurrency(totals.totalConcession)}</p>
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
           <p className="text-[11px] text-slate-500">Total Payable</p>
-          <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{fmt(totalPayable)}</p>
+          <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5">{formatCurrency(totals.totalPayable)}</p>
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
           <p className="text-[11px] text-slate-500">Amount Paid</p>
-          <p className="text-base font-bold text-emerald-600 mt-0.5">{fmt(totalPaid)}</p>
+          <p className="text-base font-bold text-emerald-600 mt-0.5">{formatCurrency(totals.totalPaid)}</p>
         </div>
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
           <p className="text-[11px] text-slate-500">Pending Balance</p>
-          <p className={`text-base font-bold mt-0.5 ${totalPending > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-            {fmt(totalPending)}
+          <p className={`text-base font-bold mt-0.5 ${totals.totalPending > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+            {formatCurrency(totals.totalPending)}
           </p>
         </div>
       </div>
@@ -161,24 +176,30 @@ export default function StudentFeeDetails() {
 
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div className="flex flex-wrap gap-4">
-                  <span>
-                    Gross: <strong>{fmt(f.grossTotal)}</strong>
-                  </span>
-                  <span>
-                    Discount: <strong className="text-amber-600">{fmt(f.discountAmount)}</strong>
-                  </span>
-                  <span>
-                    Scholarship: <strong className="text-amber-600">{fmt(f.scholarshipAmount)}</strong>
-                  </span>
-                  <span>
-                    Net Payable: <strong>{fmt(f.netPayable)}</strong>
-                  </span>
-                  <span>
-                    Paid: <strong className="text-emerald-600">{fmt(f.paidAmount)}</strong>
-                  </span>
-                  <span>
-                    Pending: <strong className={f.pendingBalance > 0 ? 'text-rose-600' : 'text-emerald-600'}>{fmt(f.pendingBalance)}</strong>
-                  </span>
+                  {(() => {
+                    const breakdown = calculateFeeBreakdown({
+                      tuitionFee: f.tuitionFee,
+                      admissionFee: f.admissionFee,
+                      examinationFee: f.examinationFee,
+                      transportFee: f.transportFee,
+                      libraryFee: f.libraryFee,
+                      miscellaneousFee: f.miscellaneousFee,
+                      discountAmount: f.discountAmount,
+                      scholarshipAmount: f.scholarshipAmount,
+                      paidAmount: f.paidAmount,
+                      dueDate: f.dueDate
+                    });
+                    return (
+                      <>
+                        <span>Gross: <strong>{formatCurrency(breakdown.grossTotal)}</strong></span>
+                        <span>Discount: <strong className="text-amber-600">{formatCurrency(breakdown.discountAmount)}</strong></span>
+                        <span>Scholarship: <strong className="text-amber-600">{formatCurrency(breakdown.scholarshipAmount)}</strong></span>
+                        <span>Net Payable: <strong>{formatCurrency(breakdown.netPayable)}</strong></span>
+                        <span>Paid: <strong className="text-emerald-600">{formatCurrency(breakdown.paidAmount)}</strong></span>
+                        <span>Pending: <strong className={breakdown.pendingBalance > 0 ? 'text-rose-600' : 'text-emerald-600'}>{formatCurrency(breakdown.pendingBalance)}</strong></span>
+                      </>
+                    );
+                  })()}
                 </div>
                 {f.notes && <span className="text-[11px] text-slate-400">Note: {f.notes}</span>}
               </div>

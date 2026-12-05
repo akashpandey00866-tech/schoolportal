@@ -40,12 +40,17 @@ describe('School Portal REST API Tests', () => {
   let teacherToken = '';
   let studentToken = '';
 
-  test('Health check returns online and reports owner email', async () => {
+  test('Health check returns online and service status', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.strictEqual(res.status, 200);
     const body = await res.json();
     assert.strictEqual(body.status, 'online');
-    assert.strictEqual(body.primaryOwner, 'akashpandey00866@gmail.com');
+    assert.ok(body.services);
+    assert.ok(body.services.mongodb);
+    assert.ok(body.services.firebase);
+    assert.ok(body.services.razorpay);
+    // primaryOwner field removed for security - should not be exposed
+    assert.strictEqual(body.primaryOwner, undefined);
   });
 
   test('Super Admin login succeeds for akashpandey00866@gmail.com and receives super_admin role', async () => {

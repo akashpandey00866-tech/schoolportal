@@ -1,0 +1,14 @@
+[
+  {
+    "id": "class_10",
+    "name": "Class 10",
+    "gradeLevel": 10,
+    "isActive": true
+  },
+  {
+    "id": "class_9",
+    "name": "Class 9",
+    "gradeLevel": 9,
+    "isActive": true
+  }
+]

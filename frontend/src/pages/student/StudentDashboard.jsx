@@ -79,11 +79,13 @@ export default function StudentDashboard() {
   const attendancePct = attendance.length > 0 ? ((presentDays / attendance.length) * 100).toFixed(1) : null;
 
   const classLabel =
+    profile?.classIdObj?.name ||
     profile?.classId?.name ||
-    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : '—');
+    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : 'Not Assigned');
   const sectionLabel =
+    profile?.sectionIdObj?.name ||
     profile?.sectionId?.name ||
-    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : '—');
+    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : 'Not Assigned');
 
   if (loading) {
     return <div className="p-8 text-center text-slate-400">Loading your student dashboard...</div>;

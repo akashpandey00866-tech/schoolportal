@@ -1,0 +1,57 @@
+[
+  {
+    "id": "sub_mth_10",
+    "classId": "class_10",
+    "code": "MTH101",
+    "name": "Mathematics",
+    "maxTheoryMarks": 80,
+    "maxPracticalMarks": 20,
+    "passingMarks": 33,
+    "isCompulsory": true,
+    "isActive": true
+  },
+  {
+    "id": "sub_sci_10",
+    "classId": "class_10",
+    "code": "SCI101",
+    "name": "Science",
+    "maxTheoryMarks": 80,
+    "maxPracticalMarks": 20,
+    "passingMarks": 33,
+    "isCompulsory": true,
+    "isActive": true
+  },
+  {
+    "id": "sub_eng_10",
+    "classId": "class_10",
+    "code": "ENG101",
+    "name": "English Language & Lit",
+    "maxTheoryMarks": 80,
+    "maxPracticalMarks": 20,
+    "passingMarks": 33,
+    "isCompulsory": true,
+    "isActive": true
+  },
+  {
+    "id": "sub_sst_10",
+    "classId": "class_10",
+    "code": "SST101",
+    "name": "Social Science",
+    "maxTheoryMarks": 80,
+    "maxPracticalMarks": 20,
+    "passingMarks": 33,
+    "isCompulsory": true,
+    "isActive": true
+  },
+  {
+    "id": "sub_hnd_10",
+    "classId": "class_10",
+    "code": "HND101",
+    "name": "Hindi Course-A",
+    "maxTheoryMarks": 80,
+    "maxPracticalMarks": 20,
+    "passingMarks": 33,
+    "isCompulsory": true,
+    "isActive": true
+  }
+]

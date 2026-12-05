@@ -22,6 +22,7 @@ const FinancialTransaction = require('./FinancialTransaction');
 const AuditLog = require('./AuditLog');
 const Notification = require('./Notification');
 const SchoolSetting = require('./SchoolSetting');
+const { WebhookEvent } = require('./WebhookEvent');
 
 module.exports = {
   User,
@@ -49,4 +50,5 @@ module.exports = {
   AuditLog,
   Notification,
   SchoolSetting,
+  WebhookEvent,
 };

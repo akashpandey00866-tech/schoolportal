@@ -1,0 +1,14 @@
+{
+  "schoolName": "St. Xavier Public Senior Secondary School",
+  "affiliationCode": "CBSE/AFF/2026/88392",
+  "schoolCode": "SCH-88392",
+  "address": "124 Academic Enclave, Knowledge Park III, Greater Noida, UP - 201306",
+  "phone": "+91 98765 43210",
+  "email": "admin@stxavierschool.edu.in",
+  "website": "https://stxavierschool.edu.in",
+  "logoUrl": "https://images.unsplash.com/photo-1546410531-bb4caa6b424d?w=150&auto=format&fit=crop&q=80",
+  "passingPercentage": 33,
+  "enableRankDisplay": true,
+  "principalName": "Dr. S. K. Sharma, M.Sc., Ph.D.",
+  "principalSignatureText": "Authorized Signatory / Principal"
+}

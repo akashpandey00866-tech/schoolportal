@@ -1,0 +1,18 @@
+[
+  {
+    "id": "sec_10_A",
+    "classId": "class_10",
+    "name": "A",
+    "roomNumber": "101",
+    "classTeacherId": "tch_001",
+    "isActive": true
+  },
+  {
+    "id": "sec_10_B",
+    "classId": "class_10",
+    "name": "B",
+    "roomNumber": "102",
+    "classTeacherId": null,
+    "isActive": true
+  }
+]

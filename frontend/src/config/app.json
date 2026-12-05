@@ -1,0 +1,65 @@
+{
+  "appName": "School Portal",
+  "appShortName": "SchoolPortal",
+  "defaultLanguage": "en",
+  "supportedLanguages": ["en", "hi"],
+  "theme": {
+    "primaryColor": "#4F46E5",
+    "secondaryColor": "#06B6D4",
+    "darkMode": "system"
+  },
+  "features": {
+    "enableRazorpay": true,
+    "enableEmailNotifications": true,
+    "enableSMSNotifications": false,
+    "enableBiometricAuth": false,
+    "enableOfflineMode": true,
+    "enablePWA": true
+  },
+  "limits": {
+    "maxFileUploadSizeMB": 5,
+    "allowedFileTypes": ["image/jpeg", "image/png", "application/pdf"],
+    "maxBulkUploadRows": 1000,
+    "sessionTimeoutMinutes": 60
+  },
+  "pagination": {
+    "defaultPageSize": 20,
+    "maxPageSize": 100
+  },
+  "dateFormat": "DD/MM/YYYY",
+  "dateTimeFormat": "DD/MM/YYYY HH:mm",
+  "currency": {
+    "code": "INR",
+    "symbol": "₹",
+    "locale": "en-IN"
+  },
+  "validation": {
+    "passwordMinLength": 8,
+    "passwordRequireUppercase": true,
+    "passwordRequireLowercase": true,
+    "passwordRequireNumbers": true,
+    "passwordRequireSpecialChars": false
+  },
+  "portals": {
+    "admin": {
+      "enabled": true,
+      "defaultRoute": "/admin/dashboard"
+    },
+    "teacher": {
+      "enabled": true,
+      "defaultRoute": "/teacher/dashboard"
+    },
+    "student": {
+      "enabled": true,
+      "defaultRoute": "/student/dashboard"
+    },
+    "accounts": {
+      "enabled": true,
+      "defaultRoute": "/accounts/dashboard"
+    },
+    "result_publication": {
+      "enabled": true,
+      "defaultRoute": "/admin/publication"
+    }
+  }
+}

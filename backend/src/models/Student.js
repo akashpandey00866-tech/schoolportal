@@ -80,9 +80,14 @@ const studentSchema = new mongoose.Schema(
       transform: (_doc, ret) => {
         ret.id = ret._id.toString();
         // Legacy compatibility aliases for read responses during transition
-        ret.currentClassId = ret.classId;
-        ret.currentSectionId = ret.sectionId;
-        ret.currentSessionId = ret.sessionId;
+        // Handle both populated objects and ObjectId references
+        ret.currentClassId = ret.classId?._id ? ret.classId._id.toString() : (ret.classId ? ret.classId.toString() : null);
+        ret.currentSectionId = ret.sectionId?._id ? ret.sectionId._id.toString() : (ret.sectionId ? ret.sectionId.toString() : null);
+        ret.currentSessionId = ret.sessionId?._id ? ret.sessionId._id.toString() : (ret.sessionId ? ret.sessionId.toString() : null);
+        // Also expose populated objects for name display
+        ret.classIdObj = ret.classId;
+        ret.sectionIdObj = ret.sectionId;
+        ret.sessionIdObj = ret.sessionId;
         return ret;
       },
     },

@@ -1,22 +1,48 @@
 const dotenv = require('dotenv');
 const path = require('path');
+const crypto = require('crypto');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 
-if (isProduction && !process.env.JWT_SECRET && !(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PRIVATE_KEY)) {
-  console.warn('[Config] Production security warning: Firebase Admin credentials or JWT_SECRET must be set.');
+// Validate critical production configuration at startup
+if (isProduction) {
+  if (!process.env.JWT_SECRET && !(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PRIVATE_KEY)) {
+    throw new Error('[Config] Production requires JWT_SECRET or Firebase Admin credentials (FIREBASE_PROJECT_ID + FIREBASE_PRIVATE_KEY)');
+  }
+  if (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN.trim() === '') {
+    throw new Error('[Config] Production requires CORS_ORIGIN to be set to your frontend URL(s)');
+  }
+  if (!process.env.MONGODB_URI || process.env.MONGODB_URI.trim() === '') {
+    throw new Error('[Config] Production requires MONGODB_URI to be set');
+  }
+  if (process.env.RAZORPAY_MODE === 'live' && (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)) {
+    throw new Error('[Config] Razorpay live mode requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET');
+  }
+  if (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_PRIVATE_KEY || !process.env.FIREBASE_CLIENT_EMAIL) {
+    console.warn('[Config] Warning: Firebase Admin credentials not fully configured in production');
+  }
 }
 
 function parseTrustProxy(value) {
-  if (value === undefined || value === '') return false;
+  if (value === undefined || value === '' || value === null) return false;
   const normalized = String(value).trim().toLowerCase();
   if (normalized === 'true') return true;
   if (normalized === 'false') return false;
   if (/^\d+$/.test(normalized)) return Number(normalized);
   return String(value).trim();
+}
+
+// Generate a secure random secret for development only
+function getJwtSecret() {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (nodeEnv === 'test') return 'test-only-ephemeral-secret';
+  // Development: generate a random secret and warn
+  const devSecret = 'dev-insecure-' + crypto.randomBytes(32).toString('hex');
+  console.warn('[Config] WARNING: Using auto-generated JWT_SECRET for development. Set JWT_SECRET in .env for consistency across restarts.');
+  return devSecret;
 }
 
 const config = {
@@ -25,9 +51,10 @@ const config = {
   isProduction,
   // Only enable when the app is actually behind a trusted reverse proxy.
   // Leaving this off in dev prevents X-Forwarded-For spoofing from bypassing rate limits.
+  // Set TRUST_PROXY=1 for single proxy (e.g., Render, Heroku), or exact IP CIDR.
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   ownerEmail: (process.env.OWNER_EMAIL || 'akashpandey00866@gmail.com').toLowerCase().trim(),
-  jwtSecret: process.env.JWT_SECRET || (nodeEnv === 'test' ? 'test-only-ephemeral-secret' : ''),
+  jwtSecret: getJwtSecret(),
 
   // MongoDB Atlas / MongoDB Connection
   mongodb: {
@@ -67,10 +94,14 @@ const config = {
     port: Number(process.env.SMTP_PORT || 587),
     user: process.env.SMTP_USER || '',
     pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || 'noreply@schoolportal.local',
+    // Default SMTP_FROM to SMTP_USER for Gmail compatibility (prevents bounces)
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'noreply@schoolportal.local',
   },
 
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  // Frontend base URL for generating reset links, email links, etc.
+  // In production, set APP_BASE_URL to your frontend domain (e.g., https://school.example.com)
+  // In development, it should match your frontend dev server port
   appBaseUrl: process.env.APP_BASE_URL || 'http://localhost:5173',
 };
 

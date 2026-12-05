@@ -2,9 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Edit2, Trash2, ChevronDown } from 'lucide-react';
 import api from '../../services/api';
 import ConfirmationModal from '../../components/ConfirmationModal';
-
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
-const FREQ_LABELS = { monthly: 'Monthly', quarterly: 'Quarterly', 'half-yearly': 'Half-Yearly', annual: 'Annual', 'one-time': 'One-Time' };
+import { formatCurrency, getFrequencyLabel, FREQUENCY_LABELS } from '../../services/feeCalculation';
 
 const emptyForm = {
   name: '', classId: '', sessionId: '', academicYear: '',
@@ -153,7 +151,7 @@ export default function FeeStructures() {
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Frequency *</label>
                 <select value={form.frequency} onChange={e => setForm(f => ({ ...f, frequency: e.target.value }))}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
-                  {Object.entries(FREQ_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  {Object.entries(FREQUENCY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
               </div>
               <F label="Due Date" name="dueDate" type="date" />
@@ -201,8 +199,8 @@ export default function FeeStructures() {
                     <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">{fs.name}</td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{fs.classId}</td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{fs.academicYear}</td>
-                    <td className="px-4 py-3 font-semibold text-teal-700 dark:text-teal-400">{fmt(fs.grossTotal)}</td>
-                    <td className="px-4 py-3">{FREQ_LABELS[fs.frequency] || fs.frequency}</td>
+                    <td className="px-4 py-3 font-semibold text-teal-700 dark:text-teal-400">{formatCurrency(fs.grossTotal)}</td>
+                    <td className="px-4 py-3">{getFrequencyLabel(fs.frequency)}</td>
                     <td className="px-4 py-3 text-slate-500">{fs.dueDate || '—'}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${fs.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-slate-100 text-slate-500'}`}>

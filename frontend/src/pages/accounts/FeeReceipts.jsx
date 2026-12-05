@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Download, Printer, Eye } from 'lucide-react';
 import api from '../../services/api';
 import { downloadReceiptPDF, printReceiptPDF } from '../../services/receiptPdfService';
-
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel } from '../../services/feeCalculation';
 
 export default function FeeReceipts() {
   const [payments, setPayments] = useState([]);
@@ -37,7 +36,7 @@ export default function FeeReceipts() {
 
   const handleSearch = (e) => { e.preventDefault(); load(); };
 
-  const METHOD_LABELS = { cash: 'Cash', upi: 'UPI', bank_transfer: 'Bank Transfer', cheque: 'Cheque', other: 'Other' };
+  // Use centralized service for method labels and formatting
 
   return (
     <div className="space-y-6">
@@ -88,12 +87,12 @@ export default function FeeReceipts() {
                       <p className="font-medium text-slate-800 dark:text-slate-200">{p.studentName}</p>
                       <p className="text-[10px] text-slate-400">{p.studentEnrollment}</p>
                     </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{p.paymentDate}</td>
-                    <td className="px-4 py-3 font-bold text-emerald-700 dark:text-emerald-400">{fmt(p.amount)}</td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{METHOD_LABELS[p.paymentMethod] || p.paymentMethod}</td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatDateForDisplay(p.paymentDate, false)}</td>
+                    <td className="px-4 py-3 font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(p.amount)}</td>
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{getPaymentMethodLabel(p.paymentMethod)}</td>
                     <td className="px-4 py-3">
                       <span className={p.newPendingBalance > 0 ? 'text-amber-700 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400'}>
-                        {fmt(p.newPendingBalance)}
+                        {formatCurrency(p.newPendingBalance)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -107,11 +106,11 @@ export default function FeeReceipts() {
                           className="p-1 rounded text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40">
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => downloadReceiptPDF(p, schoolSettings)} title="Download PDF"
+                        <button onClick={() => downloadReceiptPDF(p, schoolSettings, null)} title="Download PDF"
                           className="p-1 rounded text-teal-600 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/40">
                           <Download className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => printReceiptPDF(p, schoolSettings)} title="Print Receipt"
+                        <button onClick={() => printReceiptPDF(p, schoolSettings, null)} title="Print Receipt"
                           className="p-1 rounded text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
                           <Printer className="w-3.5 h-3.5" />
                         </button>
@@ -136,29 +135,41 @@ export default function FeeReceipts() {
             <div className="p-5 space-y-2">
               {[
                 ['Transaction ID', selected.transactionId],
-                ['Payment Date', selected.paymentDate],
+                ['Payment Date', formatDateForDisplay(selected.paymentDate)],
+                ['Order Created', formatDateForDisplay(selected.createdAt)],
                 ['Enrollment No', selected.studentEnrollment],
-                ['Total Fee', fmt(selected.totalFee)],
-                ['Previous Paid', fmt(selected.previousPaidAmount)],
-                ['Amount Paid', fmt(selected.amount)],
-                ['Remaining Balance', fmt(selected.newPendingBalance)],
-                ['Payment Method', METHOD_LABELS[selected.paymentMethod] || selected.paymentMethod],
-                ['Ref Number', selected.transactionRef || '—'],
+                ['Total Fee', formatCurrency(selected.totalFee)],
+                ['Previous Paid', formatCurrency(selected.previousPaidAmount)],
+                ['Amount Paid', formatCurrency(selected.amount)],
+                ['Remaining Balance', formatCurrency(selected.newPendingBalance)],
+                ['Payment Method', getPaymentMethodLabel(selected.paymentMethod)],
+                ['Ref Number', selected.razorpayPaymentId || selected.transactionRef || '—'],
                 ['Collected By', selected.collectedByName || '—'],
                 ['Remarks', selected.remarks || '—'],
-              ].map(([l, v]) => (
-                <div key={l} className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                  <span className="text-xs text-slate-500">{l}</span>
-                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200 max-w-40 text-right">{v}</span>
-                </div>
-              ))}
+              ].map(([l, v]) => {
+                // Skip "Order Created" if it's the same as "Payment Date" (within 1 minute)
+                const isOrderCreated = l === 'Order Created';
+                const shouldSkip = isOrderCreated && 
+                  selected.createdAt && 
+                  selected.paymentDate && 
+                  Math.abs(new Date(selected.createdAt) - new Date(selected.paymentDate + 'T00:00:00')) < 60000;
+                
+                if (shouldSkip) return null;
+                
+                return (
+                  <div key={l} className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                    <span className="text-xs text-slate-500">{l}</span>
+                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200 max-w-40 text-right">{v}</span>
+                  </div>
+                );
+              })}
             </div>
             <div className="px-5 pb-5 flex gap-2">
-              <button onClick={() => downloadReceiptPDF(selected, schoolSettings)}
+              <button onClick={() => downloadReceiptPDF(selected, schoolSettings, null)}
                 className="flex-1 py-2 text-xs font-medium bg-teal-600 hover:bg-teal-700 text-white rounded-lg flex items-center justify-center gap-1.5">
                 <Download className="w-3.5 h-3.5" /> PDF
               </button>
-              <button onClick={() => printReceiptPDF(selected, schoolSettings)}
+              <button onClick={() => printReceiptPDF(selected, schoolSettings, null)}
                 className="flex-1 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center justify-center gap-1.5">
                 <Printer className="w-3.5 h-3.5" /> Print
               </button>

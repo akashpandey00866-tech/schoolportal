@@ -14,7 +14,9 @@ import {
   Mail,
   User,
   X,
-  AlertCircle
+  AlertCircle,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 
 export default function StudentsManagement() {
@@ -55,23 +57,38 @@ export default function StudentsManagement() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [stuRes, clsRes, sesRes] = await Promise.all([
+      setError('');
+      const [stuRes, clsRes, sesRes] = await Promise.allSettled([
         api.get('/students', { params: { classId: selectedClass || undefined, search: search || undefined } }),
         api.get('/classes'),
         api.get('/sessions')
       ]);
 
-      if (stuRes.data.success) setStudents(stuRes.data.data);
-      if (clsRes.data.success) setClasses(clsRes.data.data);
-      if (sesRes.data.success) {
-        setSessions(sesRes.data.data);
-        const activeSes = sesRes.data.data.find(s => s.isActive);
+      if (stuRes.status === 'fulfilled' && stuRes.value.data.success) {
+        setStudents(stuRes.value.data.data || []);
+      } else if (stuRes.status === 'rejected') {
+        throw new Error(stuRes.reason?.response?.data?.message || 'Failed to fetch students');
+      } else if (!stuRes.value.data.success) {
+        throw new Error(stuRes.value.data?.message || 'Failed to fetch students');
+      }
+
+      if (clsRes.status === 'fulfilled' && clsRes.value.data.success) {
+        setClasses(clsRes.value.data.data || []);
+      } else if (clsRes.status === 'rejected') {
+        console.warn('Failed to fetch classes:', clsRes.reason);
+      } else if (!clsRes.value.data.success) {
+        console.warn('Failed to fetch classes:', clsRes.value.data?.message);
+      }
+
+      if (sesRes.status === 'fulfilled' && sesRes.value.data.success) {
+        setSessions(sesRes.value.data.data || []);
+        const activeSes = sesRes.value.data.data?.find(s => s.isActive);
         if (activeSes && !formData.currentSessionId) {
           setFormData(prev => ({ ...prev, currentSessionId: activeSes.id }));
         }
       }
     } catch (err) {
-      setError('Failed to fetch students data.');
+      setError(err.message || 'Failed to fetch students data.');
     } finally {
       setLoading(false);
     }
@@ -79,7 +96,7 @@ export default function StudentsManagement() {
 
   useEffect(() => {
     fetchData();
-  }, [selectedClass]);
+  }, [selectedClass, search]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -182,8 +199,15 @@ export default function StudentsManagement() {
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-          {error}
+        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+          <button
+            onClick={fetchData}
+            className="text-xs text-indigo-600 hover:underline"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -212,7 +236,14 @@ export default function StudentsManagement() {
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
-        </div>
+          <button
+            onClick={fetchData}
+            disabled={loading}
+            className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition disabled:opacity-50"
+            title="Refresh"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
       </div>
 
       {/* Students Data Table */}
@@ -240,8 +271,12 @@ export default function StudentsManagement() {
                 </tr>
               ) : (
                 students.map((student) => {
-                  const classObj = classes.find(c => c.id === student.currentClassId);
-                  const secObj = classObj?.sectionsList?.find(s => s.id === student.currentSectionId);
+                  // Use populated objects if available, fallback to ID lookup
+                  const className = student.classIdObj?.name || 
+                    (student.currentClassId ? (classes.find(c => c.id === student.currentClassId)?.name) : null);
+                  const sectionName = student.sectionIdObj?.name || 
+                    (student.currentSectionId ? 
+                      (classes.find(c => c.id === student.currentClassId)?.sectionsList?.find(s => s.id === student.currentSectionId)?.name) : null);
 
                   return (
                     <tr key={student.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
@@ -281,10 +316,10 @@ export default function StudentsManagement() {
                       </td>
                       <td className="py-3 px-3">
                         <span className="font-semibold text-slate-800 dark:text-slate-200 block">
-                          {classObj ? classObj.name : student.currentClassId}
+                          {className || 'Not Assigned'}
                         </span>
                         <span className="text-[11px] text-slate-400">
-                          Sec: {secObj ? secObj.name : (student.currentSectionId || 'A')}
+                          Sec: {sectionName || 'Not Assigned'}
                         </span>
                       </td>
                       <td className="py-3 px-3">
@@ -547,5 +582,6 @@ export default function StudentsManagement() {
         onClose={() => setDeactivateStudentId(null)}
       />
     </div>
+  </div>
   );
 }

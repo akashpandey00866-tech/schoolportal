@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, Download } from 'lucide-react';
+import { Calendar, Download, Filter, X } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/LoadingSpinner.jsx';
-
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+import { formatCurrency } from '../../services/feeCalculation';
 
 const ALL_REPORT_TYPES = [
   { value: 'fee_collection_summary', label: 'Fee Collection Summary' },
@@ -33,8 +32,11 @@ export default function Reports() {
   const [summaryCards, setSummaryCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [filters, setFilters] = useState({ from: '', to: '', type: initialType });
+  const [filters, setFilters] = useState({ from: '', to: '', type: initialType, sessionId: '', classId: '', category: '', financialYear: '' });
   const [exporting, setExporting] = useState(false);
+  const [sessions, setSessions] = useState([]);
+  const [classes, setClasses] = useState([]);
+  const [categories, setCategories] = useState([]);
 
   const normalizeReportView = (type, data) => {
     switch (type) {
@@ -42,7 +44,7 @@ export default function Reports() {
       case 'daily_collection':
         return {
           cards: [
-            { label: 'Total Collected', value: fmt(data.totalAmount ?? data.total ?? 0) },
+            { label: 'Total Collected', value: formatCurrency(data.totalAmount ?? data.total ?? 0) },
             { label: 'Transactions', value: data.count ?? (data.payments || []).length },
           ],
           cols: [
@@ -56,7 +58,7 @@ export default function Reports() {
         };
       case 'monthly_collection':
         return {
-          cards: [{ label: 'Total Collected', value: fmt(data.totalAmount || 0) }],
+          cards: [{ label: 'Total Collected', value: formatCurrency(data.totalAmount || 0) }],
           cols: [
             { key: 'month', label: 'Month' },
             { key: 'count', label: 'Payments', align: 'right' },
@@ -78,7 +80,7 @@ export default function Reports() {
         };
       case 'payment_mode_breakdown':
         return {
-          cards: [{ label: 'Total Collected', value: fmt(data.totalAmount || 0) }],
+          cards: [{ label: 'Total Collected', value: formatCurrency(data.totalAmount || 0) }],
           cols: [
             { key: 'paymentMethod', label: 'Payment Method' },
             { key: 'count', label: 'Transactions', align: 'right' },
@@ -93,7 +95,7 @@ export default function Reports() {
           cards: [
             { label: 'Records', value: list.length },
             ...(data.totalOutstanding !== undefined
-              ? [{ label: 'Total Outstanding', value: fmt(data.totalOutstanding) }]
+              ? [{ label: 'Total Outstanding', value: formatCurrency(data.totalOutstanding) }]
               : []),
           ],
           cols: [
@@ -110,7 +112,7 @@ export default function Reports() {
       case 'expense_summary':
         return {
           cards: [
-            { label: 'Total Expenses', value: fmt(data.totalAmount || 0) },
+            { label: 'Total Expenses', value: formatCurrency(data.totalAmount || 0) },
             { label: 'Entries', value: data.count || 0 },
           ],
           cols: [
@@ -124,7 +126,7 @@ export default function Reports() {
       case 'salary_summary':
         return {
           cards: [
-            { label: 'Total Net Salary', value: fmt(data.totalNet || 0) },
+            { label: 'Total Net Salary', value: formatCurrency(data.totalNet || 0) },
             { label: 'Slips Issued', value: data.count || 0 },
           ],
           cols: [
@@ -140,7 +142,7 @@ export default function Reports() {
       case 'discount_scholarship':
         return {
           cards: [
-            { label: 'Total Concession', value: fmt(data.totalDiscount || 0) },
+            { label: 'Total Concession', value: formatCurrency(data.totalDiscount || 0) },
             { label: 'Beneficiaries', value: data.count || 0 },
           ],
           cols: [
@@ -155,9 +157,9 @@ export default function Reports() {
       case 'income_vs_expense':
         return {
           cards: [
-            { label: 'Total Income', value: fmt(data.totalIncome || 0) },
-            { label: 'Total Expense', value: fmt(data.totalExpense || 0) },
-            { label: 'Net Balance', value: fmt(data.netBalance || 0) },
+            { label: 'Total Income', value: formatCurrency(data.totalIncome || 0) },
+            { label: 'Total Expense', value: formatCurrency(data.totalExpense || 0) },
+            { label: 'Net Balance', value: formatCurrency(data.netBalance || 0) },
           ],
           cols: [
             { key: 'metric', label: 'Category' },
@@ -181,6 +183,10 @@ export default function Reports() {
     to: filters.to,
     fromDate: filters.from,
     toDate: filters.to,
+    sessionId: filters.sessionId,
+    classId: filters.classId,
+    category: filters.category,
+    financialYear: filters.financialYear,
   });
 
   const load = async (overrideFilters = filters) => {
@@ -206,6 +212,15 @@ export default function Reports() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    api.get('/sessions').then(r => setSessions(r.data.data || [])).catch(() => {});
+    api.get('/classes').then(r => setClasses(r.data.data || [])).catch(() => {});
+    api.get('/accounts/expenses').then(r => {
+      const cats = [...new Set((r.data.data || []).map(e => e.category).filter(Boolean))];
+      setCategories(cats);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const qpType = searchParams.get('type');
@@ -289,11 +304,61 @@ export default function Reports() {
             <option key={rt.value} value={rt.value}>{rt.label}</option>
           ))}
         </select>
+        <select
+          name="sessionId"
+          value={filters.sessionId}
+          onChange={handleFilterChange}
+          className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
+        >
+          <option value="">All Sessions</option>
+          {sessions.map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+        <select
+          name="classId"
+          value={filters.classId}
+          onChange={handleFilterChange}
+          className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
+        >
+          <option value="">All Classes</option>
+          {classes.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+        <select
+          name="category"
+          value={filters.category}
+          onChange={handleFilterChange}
+          className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
+        >
+          <option value="">All Categories</option>
+          {categories.map((cat) => (
+            <option key={cat} value={cat}>{cat}</option>
+          ))}
+        </select>
+        <input
+          type="text"
+          name="financialYear"
+          value={filters.financialYear}
+          onChange={handleFilterChange}
+          placeholder="Financial Year (e.g., 2025-2026)"
+          className="border px-2 py-1 rounded text-xs bg-white dark:bg-slate-800"
+        />
         <button
           onClick={() => load()}
           className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-medium"
         >
           Apply
+        </button>
+        <button
+          onClick={() => {
+            setFilters({ from: '', to: '', type: filters.type, sessionId: '', classId: '', category: '', financialYear: '' });
+            load();
+          }}
+          className="px-3 py-1.5 bg-slate-600 hover:bg-slate-700 text-white rounded text-xs font-medium flex items-center gap-1"
+        >
+          <X className="w-3.5 h-3.5" /> Reset
         </button>
         <button
           onClick={() => handleExport('pdf')}
@@ -348,7 +413,7 @@ export default function Reports() {
                   <tr key={r.id || idx} className="border-t border-slate-100 dark:border-slate-800">
                     {columns.map((col) => (
                       <td key={col.key} className={`px-4 py-2.5 ${col.align === 'right' ? 'text-right font-medium' : ''}`}>
-                        {col.money ? fmt(r[col.key]) : (r[col.key] ?? '—')}
+                        {col.money ? formatCurrency(r[col.key]) : (r[col.key] ?? '—')}
                       </td>
                     ))}
                   </tr>

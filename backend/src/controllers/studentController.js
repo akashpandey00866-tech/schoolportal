@@ -53,7 +53,7 @@ async function getStudents(req, res) {
       if (sessionId) filter.sessionId = sessionId;
       if (status) filter.status = status;
 
-      const docs = await Student.find(filter);
+      const docs = await Student.find(filter).populate('classId sectionId sessionId');
       students = docs.map((d) => d.toJSON());
     } else {
       let query = db.collection(COLLECTIONS.STUDENTS);
@@ -99,7 +99,7 @@ async function getStudentById(req, res) {
     let studentData = null;
 
     if (isMongoConnected()) {
-      const doc = await Student.findById(id);
+      const doc = await Student.findById(id).populate('classId sectionId sessionId');
       if (doc) studentData = doc.toJSON();
     } else {
       const snap = await db.collection(COLLECTIONS.STUDENTS).doc(id).get();

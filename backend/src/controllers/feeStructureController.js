@@ -3,6 +3,7 @@ const { isMongoConnected } = require('../config/database');
 const FeeStructure = require('../models/FeeStructure');
 const StudentFee = require('../models/StudentFee');
 const { recordAudit } = require('../services/auditService');
+const { calculateFeeBreakdown } = require('../services/feeCalculationService');
 
 const VALID_FREQUENCIES = ['monthly', 'quarterly', 'half-yearly', 'annual', 'one-time'];
 
@@ -34,10 +35,10 @@ async function createFeeStructure(req, res) {
       return res.status(400).json({ success: false, message: `frequency must be one of: ${VALID_FREQUENCIES.join(', ')}` });
     }
 
-    const grossTotal = [tuitionFee, admissionFee, examinationFee, transportFee, libraryFee, miscellaneousFee].reduce(
-      (s, v) => s + Number(v || 0),
-      0
-    );
+    const breakdown = calculateFeeBreakdown({
+      tuitionFee, admissionFee, examinationFee, transportFee, libraryFee, miscellaneousFee
+    });
+    const grossTotal = breakdown.grossTotal;
 
     if (isMongoConnected()) {
       const doc = await FeeStructure.create({
@@ -193,14 +194,15 @@ async function updateFeeStructure(req, res) {
       if (dueDate !== undefined) doc.dueDate = dueDate;
       if (description !== undefined) doc.description = description;
       if (isActive !== undefined) doc.isActive = Boolean(isActive);
-      doc.grossTotal = [
-        doc.tuitionFee,
-        doc.admissionFee,
-        doc.examinationFee,
-        doc.transportFee,
-        doc.libraryFee,
-        doc.miscellaneousFee,
-      ].reduce((s, v) => s + Number(v || 0), 0);
+      const breakdown = calculateFeeBreakdown({
+        tuitionFee: doc.tuitionFee,
+        admissionFee: doc.admissionFee,
+        examinationFee: doc.examinationFee,
+        transportFee: doc.transportFee,
+        libraryFee: doc.libraryFee,
+        miscellaneousFee: doc.miscellaneousFee
+      });
+      doc.grossTotal = breakdown.grossTotal;
       await doc.save();
 
       await recordAudit(req, {
@@ -239,14 +241,15 @@ async function updateFeeStructure(req, res) {
       updatedAt: new Date().toISOString(),
       updatedBy: user.uid,
     };
-    updated.grossTotal = [
-      updated.tuitionFee,
-      updated.admissionFee,
-      updated.examinationFee,
-      updated.transportFee,
-      updated.libraryFee,
-      updated.miscellaneousFee,
-    ].reduce((s, v) => s + Number(v || 0), 0);
+    const breakdown = calculateFeeBreakdown({
+      tuitionFee: updated.tuitionFee,
+      admissionFee: updated.admissionFee,
+      examinationFee: updated.examinationFee,
+      transportFee: updated.transportFee,
+      libraryFee: updated.libraryFee,
+      miscellaneousFee: updated.miscellaneousFee
+    });
+    updated.grossTotal = breakdown.grossTotal;
 
     await db.collection(COLLECTIONS.FEE_STRUCTURES).doc(req.params.id).set(updated);
     await recordAudit(req, {

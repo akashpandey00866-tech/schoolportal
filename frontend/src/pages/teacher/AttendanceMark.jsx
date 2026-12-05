@@ -1,0 +1,570 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Calendar,
+  Search,
+  UserCheck,
+  UserX,
+  Clock,
+  AlertCircle,
+  CheckCircle2,
+  AlertTriangle,
+  Save,
+  RefreshCw,
+  Filter,
+  X,
+} from 'lucide-react';
+import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel } from '../../services/feeCalculation';
+import StatusBadge from '../../components/StatusBadge';
+import LoadingSpinner from '../../components/LoadingSpinner.jsx';
+
+const ATTENDANCE_STATUSES = [
+  { value: 'PRESENT', label: 'Present', color: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' },
+  { value: 'ABSENT', label: 'Absent', color: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400' },
+  { value: 'LATE', label: 'Late', color: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400' },
+  { value: 'HALF_DAY', label: 'Half Day', color: 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400' },
+  { value: 'LEAVE', label: 'Leave', color: 'bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400' },
+  { value: 'EXCUSED', label: 'Excused', color: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400' }
+];
+
+const STATUS_SHORTCUTS = [
+  { key: 'p', value: 'PRESENT' },
+  { key: 'a', value: 'ABSENT' },
+  { key: 'l', value: 'LATE' },
+  { key: 'h', value: 'HALF_DAY' },
+  { key: 'v', value: 'LEAVE' },
+  { key: 'e', value: 'EXCUSED' }
+];
+
+const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+
+export default function AttendanceMark() {
+  const { user } = useAuth();
+  const [classes, setClasses] = useState([]);
+  const [sections, setSections] = useState([]);
+  const [subjects, setSubjects] = useState([]);
+  const [students, setStudents] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const [filters, setFilters] = useState({
+    sessionId: '',
+    classId: '',
+    sectionId: '',
+    subjectId: '',
+    date: new Date().toISOString().split('T')[0],
+  });
+
+  const [attendance, setAttendance] = useState({});
+  const [showExisting, setShowExisting] = useState(false);
+  const [existingRecord, setExistingRecord] = useState(null);
+
+  useEffect(() => {
+    loadReferenceData();
+  }, []);
+
+  useEffect(() => {
+    if (filters.classId) {
+      loadSections(filters.classId);
+      loadSubjects(filters.classId);
+    } else {
+      setSections([]);
+      setSubjects([]);
+    }
+  }, [filters.classId]);
+
+  useEffect(() => {
+    if (filters.classId && filters.sectionId) {
+      loadStudents(filters.classId, filters.sectionId);
+    } else {
+      setStudents([]);
+      setAttendance({});
+    }
+  }, [filters.classId, filters.sectionId]);
+
+  useEffect(() => {
+    if (filters.classId && filters.sectionId && filters.date) {
+      checkExistingAttendance();
+    }
+  }, [filters.classId, filters.sectionId, filters.date]);
+
+  const loadReferenceData = async () => {
+    try {
+      const [clRes, seRes, suRes] = await Promise.all([
+        api.get('/classes'),
+        api.get('/sessions'),
+        api.get('/subjects'),
+      ]);
+      setClasses(clRes.data.data || []);
+      setSessions(seRes.data.data || []);
+      setSubjects(suRes.data.data || []);
+      const activeSes = seRes.data.data?.find((s) => s.isActive) || seRes.data.data?.[0];
+      if (activeSes) {
+        setFilters(f => ({ ...f, sessionId: activeSes.id }));
+      }
+    } catch (e) {
+      setError('Failed to load reference data.');
+    }
+  };
+
+  const loadSections = async (classId) => {
+    try {
+      const res = await api.get('/sections', { params: { classId, isActive: 'true' } });
+      setSections(res.data.data || []);
+    } catch (e) {
+      setSections([]);
+    }
+  };
+
+  const loadSubjects = async (classId) => {
+    try {
+      const res = await api.get('/subjects', { params: { classId, isActive: 'true' } });
+      setSubjects(res.data.data || []);
+    } catch (e) {
+      setSubjects([]);
+    }
+  };
+
+  const loadStudents = async (classId, sectionId) => {
+    try {
+      const res = await api.get('/attendance/students', { params: { classId, sectionId } });
+      const students = res.data.data || [];
+      setStudents(students);
+      // Initialize attendance with PRESENT as default
+      const initialAttendance = {};
+      students.forEach(s => {
+        initialAttendance[s.id] = 'PRESENT';
+      });
+      setAttendance(initialAttendance);
+    } catch (e) {
+      setStudents([]);
+      setAttendance({});
+    }
+  };
+
+  const checkExistingAttendance = async () => {
+    if (!filters.classId || !filters.sectionId || !filters.date) {
+      setExistingRecord(null);
+      setShowExisting(false);
+      return;
+    }
+    try {
+      const res = await api.get('/attendance/history', {
+        params: {
+          classId: filters.classId,
+          sectionId: filters.sectionId,
+          date: filters.date,
+        },
+      });
+      if (res.data.success && res.data.data) {
+        setExistingRecord(res.data.data);
+        setShowExisting(true);
+      } else {
+        setExistingRecord(null);
+        setShowExisting(false);
+      }
+    } catch (e) {
+      setExistingRecord(null);
+      setShowExisting(false);
+    }
+  };
+
+  const handleAttendanceChange = (studentId, status) => {
+    setAttendance(prev => ({ ...prev, [studentId]: status }));
+  };
+
+  const markAll = (status) => {
+    const newAttendance = {};
+    students.forEach(s => { newAttendance[s.id] = status; });
+    setAttendance(newAttendance);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!filters.classId || !filters.sectionId || !filters.date) {
+      setError('Please select class, section, and date.');
+      return;
+    }
+    if (students.length === 0) {
+      setError('No students found for this class/section.');
+      return;
+    }
+
+    const records = students.map(s => ({
+      studentId: s.id,
+      status: attendance[s.id] || 'PRESENT',
+      remarks: '',
+    })).filter(r => r.status); // Only include records with status
+
+    if (records.length === 0) {
+      setError('No attendance records to save.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const res = await api.post('/attendance', {
+        classId: filters.classId,
+        sectionId: filters.sectionId,
+        sessionId: filters.sessionId || null,
+        date: filters.date,
+        subjectId: filters.subjectId || null,
+        records,
+      });
+      if (res.data.success) {
+        setSuccess('Attendance saved successfully!');
+        setShowExisting(true);
+        setExistingRecord(res.data.data);
+        // Refresh attendance for this class/section/date
+        checkExistingAttendance();
+      } else {
+        setError(res.data.message || 'Failed to save attendance.');
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to save attendance.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateAttendance = async (e) => {
+    e.preventDefault();
+    if (!filters.classId || !filters.sectionId || !filters.date) {
+      setError('Please select class, section, and date.');
+      return;
+    }
+
+    const records = students.map(s => ({
+      studentId: s.id,
+      status: attendance[s.id] || 'PRESENT',
+      remarks: '',
+    })).filter(r => r.status);
+
+    if (records.length === 0) {
+      setError('No attendance records to update.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const res = await api.post('/attendance', {
+        classId: filters.classId,
+        sectionId: filters.sectionId,
+        sessionId: filters.sessionId || null,
+        date: filters.date,
+        subjectId: filters.subjectId || null,
+        records,
+      });
+      if (res.data.success) {
+        setSuccess('Attendance updated successfully!');
+        checkExistingAttendance();
+      } else {
+        setError(res.data.message || 'Failed to update attendance.');
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update attendance.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const getStatusColor = (status) => {
+    const s = ATTENDANCE_STATUSES.find(s => s.value === status);
+    return s?.color || 'bg-slate-100 text-slate-700';
+  };
+
+  const getStudentAttendance = (studentId) => {
+    return attendance[studentId] || 'PRESENT';
+  };
+
+  const presentCount = students.filter(s => getStudentAttendance(s.id) === 'PRESENT').length;
+  const absentCount = students.filter(s => getStudentAttendance(s.id) === 'ABSENT').length;
+  const lateCount = students.filter(s => getStudentAttendance(s.id) === 'LATE').length;
+  const halfDayCount = students.filter(s => getStudentAttendance(s.id) === 'HALF_DAY').length;
+  const leaveCount = students.filter(s => getStudentAttendance(s.id) === 'LEAVE').length;
+  const excusedCount = students.filter(s => getStudentAttendance(s.id) === 'EXCUSED').length;
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[40vh]">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 max-w-7xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Calendar className="w-5 h-5 text-emerald-600" />
+            <span>Mark Attendance</span>
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Select class, section, and date to mark attendance for your students
+          </p>
+        </div>
+        <Link
+          to="/teacher/attendance"
+          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium flex items-center gap-1"
+        >
+          <Calendar className="w-3.5 h-3.5" /> Dashboard
+        </Link>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Filters */}
+      <form id="attendance-form">
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Academic Session *</label>
+            <select
+              value={filters.sessionId}
+              onChange={e => setFilters(f => ({ ...f, sessionId: e.target.value }))}
+              required
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">Select Session</option>
+              {filters.sessionId && !sessions.find(s => s.id === filters.sessionId) && (
+                <option value={filters.sessionId}>Current Session</option>
+              )}
+              {sessions.map(s => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Date *</label>
+            <input
+              type="date"
+              value={filters.date}
+              onChange={e => setFilters(f => ({ ...f, date: e.target.value }))}
+              required
+              max={new Date().toISOString().split('T')[0]}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Class *</label>
+            <select
+              value={filters.classId}
+              onChange={e => setFilters(f => ({ ...f, classId: e.target.value, sectionId: '' }))}
+              required
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">Select Class</option>
+              {classes.map(c => (
+                <option key={c.id} value={c.id}>{c.name} (Grade {c.gradeLevel})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Section *</label>
+            <select
+              value={filters.sectionId}
+              onChange={e => setFilters(f => ({ ...f, sectionId: e.target.value }))}
+              required
+              disabled={!filters.classId}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">Select Section</option>
+              {sections.map(s => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Subject</label>
+            <select
+              value={filters.subjectId}
+              onChange={e => setFilters(f => ({ ...f, subjectId: e.target.value }))}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All Subjects (General)</option>
+              {subjects.map(s => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Students Table */}
+      {students.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                {students.length} Students - {filters.classId && filters.sectionId ? 'Class/Section Selected' : 'Select Class & Section'}
+              </h2>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+                  Present: {students.filter(s => attendance[s.id] === 'PRESENT').length}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400">
+                  Absent: {students.filter(s => attendance[s.id] === 'ABSENT').length}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                  Late: {students.filter(s => attendance[s.id] === 'LATE').length}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleMarkAll('PRESENT')}
+                className="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium"
+              >
+                <UserCheck className="w-3.5 h-3.5 mr-1" /> All Present
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMarkAll('ABSENT')}
+                className="px-3 py-1.5 text-xs bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium"
+              >
+                <UserX className="w-3.5 h-3.5 mr-1" /> All Absent
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMarkAll('LATE')}
+                className="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium"
+              >
+                <Clock className="w-3.5 h-3.5 mr-1" /> All Late
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMarkAll('EXCUSED')}
+                className="px-3 py-1.5 text-xs bg-slate-600 hover:bg-slate-700 text-white rounded-lg font-medium"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 mr-1" /> All Excused
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 uppercase text-[10px] border-b border-slate-100 dark:border-slate-800 sticky top-0">
+                <tr>
+                  <th className="px-4 py-3 text-left w-10">Roll</th>
+                  <th className="px-4 py-3 text-left">Student Name</th>
+                  <th className="px-4 py-3 text-left">Enrollment</th>
+                  <th className="px-4 py-3 text-left">Attendance</th>
+                  <th className="px-4 py-3 text-left">Remarks</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {students.map((s, idx) => {
+                  const currentStatus = attendance[s.id] || 'PRESENT';
+                  const statusButtons = ATTENDANCE_STATUSES.map(status => (
+                    <button
+                      key={status.value}
+                      type="button"
+                      onClick={() => handleAttendanceChange(s.id, status.value)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-medium transition ${attendance[s.id] === status.value ? status.color + ' ring-2 ring-offset-2 ring-offset-white dark:ring-offset-slate-900' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+                    >
+                      {status.label}
+                    </button>
+                  ));
+                  return (
+                    <tr key={s.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{s.fullName}</p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{s.enrollmentNumber}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {statusButtons}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <input
+                          type="text"
+                          placeholder="Remarks..."
+                          className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                          onChange={e => { /* remarks handling */ }}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {students.length === 0 && !loading && filters.classId && filters.sectionId && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-400">
+          No students found for this class/section combination.
+        </div>
+      )}
+
+      </form>
+
+      {/* Submit Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => {
+            setFilters(f => ({ ...f, date: new Date().toISOString().split('T')[0] }));
+            setAttendance({});
+            setShowExisting(false);
+            setExistingRecord(null);
+            setError('');
+            setSuccess('');
+          }}
+          className="px-4 py-2 text-xs border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          Reset Form
+        </button>
+        <button
+          type="submit"
+          disabled={saving || !filters.classId || !filters.sectionId || !filters.date || students.length === 0}
+          form="attendance-form"
+          className="px-5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+        >
+          <Save className="w-3.5 h-3.5" />
+          {saving ? 'Saving...' : (showExisting ? 'Update Attendance' : 'Save Attendance')}
+        </button>
+      </div>
+    </div>
+  );
+}

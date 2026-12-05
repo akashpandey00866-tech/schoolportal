@@ -11,6 +11,8 @@ import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute'
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage';
 import OwnerSetupPage from './pages/auth/OwnerSetupPage';
+import ResetPasswordPage from './pages/auth/ResetPasswordPage';
+import LandingPage from './pages/LandingPage';
 
 // Admin Pages
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -44,12 +46,17 @@ import TeacherDashboard from './pages/teacher/TeacherDashboard';
 import MarksEntrySheet from './pages/teacher/MarksEntrySheet';
 import TeacherResultsReview from './pages/teacher/TeacherResultsReview';
 import TeacherPromotionRequest from './pages/teacher/TeacherPromotionRequest';
+import AttendanceDashboard from './pages/teacher/AttendanceDashboard';
+import AttendanceMark from './pages/teacher/AttendanceMark';
+import AttendanceHistory from './pages/teacher/AttendanceHistory';
+import AttendanceReports from './pages/teacher/AttendanceReports';
 
 // Student Pages
 import StudentDashboard from './pages/student/StudentDashboard';
 import StudentHistory from './pages/student/StudentHistory';
 import StudentFeeDetails from './pages/student/StudentFeeDetails';
 import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
+import StudentAttendance from './pages/student/StudentAttendance';
 
 // 404
 import NotFoundPage from './pages/NotFoundPage';
@@ -103,12 +110,11 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
           <Routes>
-            {/* Public Auth Routes */}
+            {/* Public Routes */}
+            <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/setup-owner" element={<OwnerSetupPage />} />
-
-            {/* Root Intelligent Redirection */}
-            <Route path="/" element={<RootRedirect />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Authenticated Portals Layout */}
             <Route element={<PortalLayout />}>
@@ -177,6 +183,10 @@ export default function App() {
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
                 <Route path="promotions" element={<TeacherPromotionRequest />} />
+                <Route path="attendance" element={<AttendanceDashboard />} />
+                <Route path="attendance/mark" element={<AttendanceMark />} />
+                {/* <Route path="attendance/history" element={<AttendanceHistory />} /> */}
+                <Route path="attendance/reports" element={<AttendanceReports />} />
               </Route>
 
               {/* Student Portal */}
@@ -184,6 +194,7 @@ export default function App() {
                 <Route index element={<StudentDashboard />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />
+                <Route path="attendance" element={<StudentAttendance />} />
                 <Route path="marksheets" element={<StudentDashboard />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>

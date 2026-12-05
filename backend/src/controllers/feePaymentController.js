@@ -9,6 +9,8 @@ const Section = require('../models/Section');
 const {
   generateReceiptNumber,
   generateTransactionId,
+  applyPayment,
+  reversePayment
 } = require('../services/accountsCalculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 
@@ -79,9 +81,11 @@ async function processFeePayment(req, res) {
 
         const receiptNumber = generateReceiptNumber();
         const transactionId = generateTransactionId();
-        const newPaidAmount = sf.paidAmount + paymentAmount;
-        const newPendingBalance = Math.max(0, sf.netPayable - newPaidAmount);
-        const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : 'PARTIAL';
+        const { newPaidAmount, newPendingBalance, newStatus } = applyPayment({
+          netPayable: sf.netPayable,
+          paidAmount: sf.paidAmount,
+          paymentAmount
+        });
         const prevSnapshot = { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status };
 
         const [paymentDoc] = await FeePayment.create(
@@ -316,12 +320,16 @@ async function processFeePayment(req, res) {
 
 async function getAllFeePayments(req, res) {
   try {
-    const { studentId, sessionId, status, fromDate, toDate, search } = req.query;
+    const { studentId, sessionId, status, fromDate, toDate, search, classId, sectionId, paymentMethod, page = 1, limit = 50 } = req.query;
     const isStudent = req.user.role === 'student' && !req.user.isOwner;
 
     if (isStudent && !req.user.studentId) {
       return res.status(403).json({ success: false, message: 'Student profile not linked.' });
     }
+
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 50));
+    const skip = (pageNum - 1) * limitNum;
 
     if (isMongoConnected()) {
       const filter = {};
@@ -332,12 +340,17 @@ async function getAllFeePayments(req, res) {
       }
       if (sessionId) filter.sessionId = sessionId;
       if (status) filter.status = status;
+      if (classId) filter.classId = classId;
+      if (sectionId) filter.sectionId = sectionId;
+      if (paymentMethod) filter.paymentMethod = paymentMethod;
       if (fromDate || toDate) {
         filter.paymentDate = {};
         if (fromDate) filter.paymentDate.$gte = fromDate;
         if (toDate) filter.paymentDate.$lte = toDate;
       }
-      let docs = await FeePayment.find(filter).sort({ createdAt: -1 });
+      
+      const totalDocs = await FeePayment.countDocuments(filter);
+      let docs = await FeePayment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
       let records = docs.map((d) => d.toJSON());
 
       // Populate class and section names
@@ -365,7 +378,16 @@ async function getAllFeePayments(req, res) {
             (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
         );
       }
-      return res.json({ success: true, data: records });
+      return res.json({ 
+        success: true, 
+        data: records,
+        pagination: {
+          page: pageNum,
+          limit: limitNum,
+          total: totalDocs,
+          totalPages: Math.ceil(totalDocs / limitNum)
+        }
+      });
     }
 
     let q = db.collection(COLLECTIONS.FEE_PAYMENTS);
@@ -373,28 +395,43 @@ async function getAllFeePayments(req, res) {
     else if (studentId) q = q.where('studentId', '==', studentId);
     if (sessionId) q = q.where('sessionId', '==', sessionId);
     if (status) q = q.where('status', '==', status);
+    if (classId) q = q.where('classId', '==', classId);
+    if (sectionId) q = q.where('sectionId', '==', sectionId);
+    if (paymentMethod) q = q.where('paymentMethod', '==', paymentMethod);
+    if (fromDate) q = q.where('paymentDate', '>=', fromDate);
+    if (toDate) q = q.where('paymentDate', '<=', toDate);
 
-    const snap = await q.get();
-    let records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // Get total count
+    const totalSnap = await q.get();
+    const totalDocs = totalSnap.size;
 
-    // Populate class and section names for local mode
+    // For local Firestore emulation, offset() is not supported - fetch all and paginate in memory
+    const allSnap = await q.orderBy('createdAt', 'desc').get();
+    let records = allSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    records = records.slice(skip, skip + limitNum);
+
+    // Populate class and section names for local mode (Firestore)
     if (records.length > 0) {
       const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
       const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
 
       if (classIds.length > 0 || sectionIds.length > 0) {
-        const [classesSnap, sectionsSnap] = await Promise.all([
-          classIds.length > 0 ? db.collection(COLLECTIONS.CLASSES).where('__name__', 'in', classIds).select('name').get() : Promise.resolve({ docs: [] }),
-          sectionIds.length > 0 ? db.collection(COLLECTIONS.SECTIONS).where('__name__', 'in', sectionIds).select('name').get() : Promise.resolve({ docs: [] })
-        ]);
-        const classMap = new Map(classesSnap.docs.map(d => [d.id, d.data().name]));
-        const sectionMap = new Map(sectionsSnap.docs.map(d => [d.id, d.data().name]));
+        try {
+          const [classesSnap, sectionsSnap] = await Promise.all([
+            classIds.length > 0 ? db.collection(COLLECTIONS.CLASSES).where('__name__', 'in', classIds).get() : Promise.resolve({ docs: [] }),
+            sectionIds.length > 0 ? db.collection(COLLECTIONS.SECTIONS).where('__name__', 'in', sectionIds).get() : Promise.resolve({ docs: [] })
+          ]);
+          const classMap = new Map(classesSnap.docs.map(d => [d.id, d.data().name]));
+          const sectionMap = new Map(sectionsSnap.docs.map(d => [d.id, d.data().name]));
 
-        records = records.map(r => ({
-          ...r,
-          className: r.classId ? classMap.get(r.classId) : '',
-          sectionName: r.sectionId ? sectionMap.get(r.sectionId) : ''
-        }));
+          records = records.map(r => ({
+            ...r,
+            className: r.classId ? classMap.get(r.classId) : '',
+            sectionName: r.sectionId ? sectionMap.get(r.sectionId) : ''
+          }));
+        } catch (err) {
+          console.warn('[FeePayment] Failed to populate class/section names in local mode:', err.message);
+        }
       }
 
       if (search) {
@@ -404,11 +441,21 @@ async function getAllFeePayments(req, res) {
             (r.receiptNumber && r.receiptNumber.toLowerCase().includes(searchLower)) ||
             (r.studentName && r.studentName.toLowerCase().includes(searchLower)) ||
             (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(searchLower))
-      );
+        );
+      }
     }
 
     records.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-    return res.json({ success: true, data: records });
+    return res.json({ 
+      success: true, 
+      data: records,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total: totalDocs,
+        totalPages: Math.ceil(totalDocs / limitNum)
+      }
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -426,13 +473,15 @@ async function getFeePaymentById(req, res) {
     }
     if (!record) return res.status(404).json({ success: false, message: 'Payment record not found.' });
 
-    // Populate class and section names
-    if (record.classId || record.sectionId) {
+    // Populate class and section names (only when MongoDB is connected)
+    if (isMongoConnected() && (record.classId || record.sectionId)) {
       const classIds = record.classId ? [String(record.classId)] : [];
       const sectionIds = record.sectionId ? [String(record.sectionId)] : [];
       const [classes, sections] = await Promise.all([
         classIds.length > 0 ? Class.find({ _id: { $in: classIds } }).select('name') : Promise.resolve([]),
-        record.sectionId ? Section.find({ _id: { $in: [String(record.sectionId)] } }).select('name classId') : Promise.resolve([])
+        sectionIds.length > 0
+          ? Section.find({ _id: { $in: sectionIds } }).select('name classId').catch(() => [])
+          : Promise.resolve([])
       ]);
       const classMap = new Map(classes.map(c => [String(c._id), c.name]));
       const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
@@ -470,6 +519,22 @@ async function getReceiptByNumber(req, res) {
       if (!snap.empty) record = { id: snap.docs[0].id, ...snap.docs[0].data() };
     }
     if (!record) return res.status(404).json({ success: false, message: 'Receipt not found.' });
+
+    // Populate class and section names (only when MongoDB is connected)
+    if (isMongoConnected() && (record.classId || record.sectionId)) {
+      const classIds = record.classId ? [String(record.classId)] : [];
+      const sectionIds = record.sectionId ? [String(record.sectionId)] : [];
+      const [classes, sections] = await Promise.all([
+        classIds.length > 0 ? Class.find({ _id: { $in: classIds } }).select('name') : Promise.resolve([]),
+        sectionIds.length > 0
+          ? Section.find({ _id: { $in: sectionIds } }).select('name classId').catch(() => [])
+          : Promise.resolve([])
+      ]);
+      const classMap = new Map(classes.map(c => [String(c._id), c.name]));
+      const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
+      record.className = record.classId ? classMap.get(String(record.classId)) : '';
+      record.sectionName = record.sectionId ? sectionMap.get(String(record.sectionId)) : '';
+    }
 
     if (req.user.role === 'student' && !req.user.isOwner) {
       const ownerId = String(record.studentId || record.legacyStudentId || '');
@@ -521,9 +586,11 @@ async function cancelPayment(req, res) {
           feeStatus: sf.status,
         };
 
-        const reversedPaid = Math.max(0, sf.paidAmount - payment.amount);
-        const reversedPending = Math.max(0, sf.netPayable - reversedPaid);
-        const newStatus = reversedPaid >= sf.netPayable && sf.netPayable > 0 ? 'PAID' : reversedPaid > 0 ? 'PARTIAL' : 'PENDING';
+        const { newPaidAmount: reversedPaid, newPendingBalance: reversedPending, newStatus } = reversePayment({
+          netPayable: sf.netPayable,
+          paidAmount: sf.paidAmount,
+          paymentAmount: payment.amount
+        });
         const now = new Date().toISOString();
 
         payment.status = 'CANCELLED';
@@ -606,9 +673,11 @@ async function cancelPayment(req, res) {
       }
 
       const sf = sfSnap.data();
-      const reversedPaid = Math.max(0, sf.paidAmount - payment.amount);
-      const reversedPending = Math.max(0, sf.netPayable - reversedPaid);
-      const newStatus = reversedPaid >= sf.netPayable && sf.netPayable > 0 ? 'PAID' : reversedPaid > 0 ? 'PARTIAL' : 'PENDING';
+      const { newPaidAmount: reversedPaid, newPendingBalance: reversedPending, newStatus } = reversePayment({
+        netPayable: sf.netPayable,
+        paidAmount: sf.paidAmount,
+        paymentAmount: payment.amount
+      });
       const now = new Date().toISOString();
 
       await tx.set(pRef, {

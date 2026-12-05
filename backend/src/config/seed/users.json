@@ -1,0 +1,54 @@
+{
+  "owner": {
+    "email": "akashpandey00866@gmail.com",
+    "password": "password123",
+    "fullName": "Akash Pandey",
+    "role": "super_admin",
+    "isOwner": true,
+    "isActive": true
+  },
+  "admin": {
+    "email": "admin@school.edu",
+    "password": "password123",
+    "fullName": "School Administrator",
+    "role": "admin",
+    "isOwner": false,
+    "isActive": true
+  },
+  "teacher": {
+    "email": "ramesh.gupta@school.edu",
+    "password": "password123",
+    "fullName": "Ramesh Gupta",
+    "role": "teacher",
+    "isOwner": false,
+    "isActive": true
+  },
+  "students": [
+    {
+      "email": "aarav.verma@student.internal",
+      "password": "password123",
+      "fullName": "Aarav Verma",
+      "role": "student",
+      "isOwner": false,
+      "isActive": true,
+      "enrollmentNumber": "ENR-2025-001",
+      "classId": "class_10",
+      "sectionId": "sec_10_A",
+      "rollNumber": "1",
+      "admissionNumber": "ADM-2025-001"
+    },
+    {
+      "email": "diya.sen@student.internal",
+      "password": "password123",
+      "fullName": "Diya Sen",
+      "role": "student",
+      "isOwner": false,
+      "isActive": true,
+      "enrollmentNumber": "ENR-2025-002",
+      "classId": "class_10",
+      "sectionId": "sec_10_A",
+      "rollNumber": "2",
+      "admissionNumber": "ADM-2025-002"
+    }
+  ]
+}

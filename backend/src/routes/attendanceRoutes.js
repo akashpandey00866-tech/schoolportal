@@ -1,12 +1,35 @@
 const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
-const { requireTeacherOrAdmin, requireRoles } = require('../middleware/roleMiddleware');
-const { markAttendance, getAttendance } = require('../controllers/attendanceController');
+const { requireTeacherOrAdmin, requireRoles, requireTeacher } = require('../middleware/roleMiddleware');
+const {
+  markAttendance,
+  getAttendance,
+  getAttendanceHistory,
+  getAttendanceReports,
+  getTeacherAssignedClasses,
+  getStudentsForAttendance,
+  getAttendanceBySubject,
+  getTeacherDashboardStats,
+} = require('../controllers/attendanceController');
 
 router.use(authenticate);
 
+// Teacher-only endpoints
+router.get('/dashboard/stats', requireTeacher, getTeacherDashboardStats);
+router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
+router.get('/students', requireTeacher, getStudentsForAttendance);
+router.get('/by-subject', requireTeacher, getAttendanceBySubject);
+
+// Shared endpoints (teacher, admin, student)
 router.get('/', requireRoles('super_admin', 'admin', 'teacher', 'student'), getAttendance);
-router.post('/', requireTeacherOrAdmin, markAttendance);
+router.get('/history', requireRoles('super_admin', 'admin', 'teacher'), getAttendanceHistory);
+router.get('/reports', requireRoles('super_admin', 'admin', 'teacher'), getAttendanceReports);
+router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
+router.get('/students', requireTeacher, getStudentsForAttendance);
+router.get('/by-subject', requireTeacher, getAttendanceBySubject);
+
+// Teacher-only write
+router.post('/', requireTeacher, markAttendance);
 
 module.exports = router;

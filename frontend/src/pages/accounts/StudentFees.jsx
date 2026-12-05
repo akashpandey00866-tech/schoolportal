@@ -1,15 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Search, Eye, Plus, SlidersHorizontal, X } from 'lucide-react';
 import api from '../../services/api';
-
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
-
-const STATUS_STYLES = {
-  PAID: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400',
-  PARTIAL: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',
-  PENDING: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
-  OVERDUE: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400',
-};
+import { formatCurrency, getStatusStyles } from '../../services/feeCalculation';
 
 export default function StudentFees() {
   const [fees, setFees] = useState([]);
@@ -22,8 +14,15 @@ export default function StudentFees() {
   const [sessionFilter, setSessionFilter] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState('');
+  const [fromDateFilter, setFromDateFilter] = useState('');
+  const [toDateFilter, setToDateFilter] = useState('');
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState('');
+
+  // Pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   // Assign Fee Structure Modal
   const [showAssign, setShowAssign] = useState(false);
@@ -44,6 +43,25 @@ export default function StudentFees() {
   const [adjustForm, setAdjustForm] = useState({ discountAmount: 0, scholarshipAmount: 0, notes: '' });
   const [savingAdjust, setSavingAdjust] = useState(false);
 
+  // Bulk Assign Fee Modal
+  const [showBulkAssign, setShowBulkAssign] = useState(false);
+  const [bulkAssignForm, setBulkAssignForm] = useState({
+    assignmentType: 'class', // 'individual', 'class', 'section', 'multiple_sections'
+    studentIds: [],
+    feeStructureId: '',
+    sessionId: '',
+    academicYear: '2025-2026',
+    discountAmount: 0,
+    scholarshipAmount: 0,
+    dueDate: '',
+    notes: '',
+    classId: '',
+    sectionIds: []
+  });
+  const [savingBulkAssign, setSavingBulkAssign] = useState(false);
+  const [bulkPreview, setBulkPreview] = useState(null);
+  const [sections, setSections] = useState([]);
+
   const load = async () => {
     setLoading(true);
     try {
@@ -51,7 +69,14 @@ export default function StudentFees() {
       if (sessionFilter) params.set('sessionId', sessionFilter);
       if (classFilter) params.set('classId', classFilter);
       if (statusFilter) params.set('status', statusFilter);
+      if (paymentMethodFilter) params.set('paymentMethod', paymentMethodFilter);
+      if (fromDateFilter) params.set('fromDate', fromDateFilter);
+      if (toDateFilter) params.set('toDate', toDateFilter);
       if (search) params.set('search', search);
+      // Pagination
+      params.set('page', currentPage);
+      params.set('limit', pageSize);
+      
       const [sfRes, seRes, clRes, stRes, fsRes] = await Promise.all([
         api.get(`/accounts/student-fees?${params}`),
         api.get('/sessions'),
@@ -83,7 +108,7 @@ export default function StudentFees() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionFilter, classFilter, statusFilter]);
+  }, [sessionFilter, classFilter, statusFilter, paymentMethodFilter, fromDateFilter, toDateFilter, search]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -137,6 +162,116 @@ export default function StudentFees() {
     }
   };
 
+  // Load sections for a class
+  const loadSections = async (classId) => {
+    try {
+      const res = await api.get('/sections', { params: { classId } });
+      setSections(res.data.data || []);
+    } catch (e) {
+      setSections([]);
+    }
+  };
+
+  // Handle class change in bulk assign
+  const handleBulkClassChange = (classId) => {
+    setBulkAssignForm(f => ({ ...f, classId, sectionIds: [] }));
+    if (classId) loadSections(classId);
+    else setSections([]);
+  };
+
+  // Preview bulk assignment
+  const handleBulkPreview = async () => {
+    const { assignmentType, studentIds, feeStructureId, sessionId, classId, sectionIds } = bulkAssignForm;
+    
+    if (!feeStructureId || !sessionId) {
+      setError('Fee Structure and Session are required for preview.');
+      return;
+    }
+    
+    if (assignmentType === 'individual' && studentIds.length === 0) {
+      setError('Select at least one student for individual assignment.');
+      return;
+    }
+    if (['class', 'section', 'multiple_sections'].includes(assignmentType) && !classId) {
+      setError('Class is required for this assignment type.');
+      return;
+    }
+    if (['section', 'multiple_sections'].includes(assignmentType) && sectionIds.length === 0) {
+      setError('Select at least one section.');
+      return;
+    }
+
+    try {
+      setError('');
+      const res = await api.post('/accounts/student-fees/preview', {
+        ...bulkAssignForm,
+        discountAmount: Number(bulkAssignForm.discountAmount || 0),
+        scholarshipAmount: Number(bulkAssignForm.scholarshipAmount || 0),
+      });
+      if (res.data.success) {
+        setBulkPreview(res.data.data);
+      }
+    } catch (e) {
+      setError(e.response?.data?.message || e.message);
+    }
+  };
+
+  const handleBulkAssignSubmit = async (e) => {
+    e.preventDefault();
+    const { assignmentType, studentIds, feeStructureId, sessionId, classId, sectionIds } = bulkAssignForm;
+    
+    if (!feeStructureId || !sessionId) {
+      setError('Fee Structure and Session are required.');
+      return;
+    }
+    if (assignmentType === 'individual' && studentIds.length === 0) {
+      setError('Select at least one student for individual assignment.');
+      return;
+    }
+    if (['class', 'section', 'multiple_sections'].includes(assignmentType) && !classId) {
+      setError('Class is required for this assignment type.');
+      return;
+    }
+    if (['section', 'multiple_sections'].includes(assignmentType) && sectionIds.length === 0) {
+      setError('Select at least one section.');
+      return;
+    }
+
+    setSavingBulkAssign(true);
+    setError('');
+    try {
+      const res = await api.post('/accounts/student-fees/bulk-assign', {
+        ...bulkAssignForm,
+        discountAmount: Number(bulkAssignForm.discountAmount || 0),
+        scholarshipAmount: Number(bulkAssignForm.scholarshipAmount || 0),
+      });
+      if (res.data.success) {
+        setShowBulkAssign(false);
+        setBulkAssignForm({
+          assignmentType: 'class',
+          studentIds: [],
+          feeStructureId: '',
+          sessionId: '',
+          academicYear: '2025-2026',
+          discountAmount: 0,
+          scholarshipAmount: 0,
+          dueDate: '',
+          notes: '',
+          classId: '',
+          sectionIds: []
+        });
+        setBulkPreview(null);
+        load();
+      } else {
+        setError(res.data.message);
+      }
+    } catch (e) {
+      setError(e.response?.data?.message || e.message);
+    } finally {
+      setSavingBulkAssign(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -146,12 +281,20 @@ export default function StudentFees() {
             Assign fee structures, view balances, and manage concessions
           </p>
         </div>
-        <button
-          onClick={() => setShowAssign(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium"
-        >
-          <Plus className="w-4 h-4" /> Assign Fee to Student
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowAssign(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium"
+          >
+            <Plus className="w-4 h-4" /> Assign Fee to Student
+          </button>
+          <button
+            onClick={() => { setShowBulkAssign(true); setBulkPreview(null); }}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium"
+          >
+            <Plus className="w-4 h-4" /> Bulk Assign
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -205,6 +348,47 @@ export default function StudentFees() {
               <option key={s} value={s}>{s}</option>
             ))}
           </select>
+          <select
+            value={paymentMethodFilter}
+            onChange={(e) => setPaymentMethodFilter(e.target.value)}
+            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
+          >
+            <option value="">All Payment Methods</option>
+            {['cash', 'upi', 'bank_transfer', 'cheque', 'razorpay', 'other'].map((pm) => (
+              <option key={pm} value={pm}>{pm.replace('_', ' ')}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={fromDateFilter}
+            onChange={(e) => setFromDateFilter(e.target.value)}
+            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
+            title="From Date"
+          />
+          <input
+            type="date"
+            value={toDateFilter}
+            onChange={(e) => setToDateFilter(e.target.value)}
+            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
+            title="To Date"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setSessionFilter('');
+              setClassFilter('');
+              setStatusFilter('');
+              setPaymentMethodFilter('');
+              setFromDateFilter('');
+              setToDateFilter('');
+              setCurrentPage(1);
+              load();
+            }}
+            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Clear Filters
+          </button>
         </div>
       </div>
 
@@ -215,8 +399,9 @@ export default function StudentFees() {
         ) : fees.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-400">No student fee records found.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
                   {['Student', 'Class / Section', 'Gross Total', 'Discount', 'Net Payable', 'Paid', 'Pending', 'Status', 'Actions'].map((h) => (
@@ -234,21 +419,21 @@ export default function StudentFees() {
                       <p className="text-[10px] text-slate-400">{f.studentEnrollment}</p>
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{f.classId} / {f.sectionId || '—'}</td>
-                    <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{fmt(f.grossTotal)}</td>
+                    <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{formatCurrency(f.grossTotal)}</td>
                     <td className="px-4 py-3 text-amber-700 dark:text-amber-400">
                       {(f.discountAmount || 0) + (f.scholarshipAmount || 0) > 0
-                        ? fmt((f.discountAmount || 0) + (f.scholarshipAmount || 0))
+                        ? formatCurrency((f.discountAmount || 0) + (f.scholarshipAmount || 0))
                         : '—'}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{fmt(f.netPayable)}</td>
-                    <td className="px-4 py-3 text-emerald-700 dark:text-emerald-400 font-semibold">{fmt(f.paidAmount)}</td>
+                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{formatCurrency(f.netPayable)}</td>
+                    <td className="px-4 py-3 text-emerald-700 dark:text-emerald-400 font-semibold">{formatCurrency(f.paidAmount)}</td>
                     <td className="px-4 py-3">
                       <span className={f.pendingBalance > 0 ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'}>
-                        {fmt(f.pendingBalance)}
+                        {formatCurrency(f.pendingBalance)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${STATUS_STYLES[f.status] || ''}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${getStatusStyles(f.status)}`}>
                         {f.status}
                       </span>
                     </td>
@@ -273,7 +458,42 @@ export default function StudentFees() {
               </tbody>
             </table>
           </div>
-        )}
+          {/* Pagination */}
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 dark:border-slate-800">
+            <p className="text-xs text-slate-500">
+              Showing {((currentPage - 1) * pageSize) + 1} to {Math.min(currentPage * pageSize, fees.length)} of {fees.length} records
+            </p>
+            <div className="flex items-center gap-2">
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                className="px-2 py-1 text-xs border rounded"
+              >
+                <option value={10}>10 per page</option>
+                <option value={20}>20 per page</option>
+                <option value={50}>50 per page</option>
+                <option value={100}>100 per page</option>
+              </select>
+              <button
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className="px-3 py-1 text-xs border rounded disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <span className="px-2 text-xs text-slate-600">
+                Page {currentPage}
+              </span>
+              <button
+                onClick={() => setCurrentPage(p => p + 1)}
+                disabled={fees.length < pageSize}
+                className="px-3 py-1 text-xs border rounded disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </>)}
       </div>
 
       {/* Assign Fee Structure Modal */}
@@ -309,7 +529,7 @@ export default function StudentFees() {
                 >
                   <option value="">Select Fee Structure</option>
                   {feeStructures.map((fs) => (
-                    <option key={fs.id} value={fs.id}>{fs.name} (₹{Number(fs.totalAmount || 0).toLocaleString('en-IN')})</option>
+                    <option key={fs.id} value={fs.id}>{fs.name} ({formatCurrency(fs.grossTotal)})</option>
                   ))}
                 </select>
               </div>
@@ -434,18 +654,18 @@ export default function StudentFees() {
               {[
                 ['Academic Year', selected.academicYear],
                 ['Fee Structure', selected.feeStructureId],
-                ['Tuition Fee', fmt(selected.tuitionFee)],
-                ['Admission Fee', fmt(selected.admissionFee)],
-                ['Examination Fee', fmt(selected.examinationFee)],
-                ['Transport Fee', fmt(selected.transportFee)],
-                ['Library Fee', fmt(selected.libraryFee)],
-                ['Miscellaneous', fmt(selected.miscellaneousFee)],
-                ['Gross Total', fmt(selected.grossTotal)],
-                ['Discount', fmt(selected.discountAmount)],
-                ['Scholarship', fmt(selected.scholarshipAmount)],
-                ['Net Payable', fmt(selected.netPayable)],
-                ['Amount Paid', fmt(selected.paidAmount)],
-                ['Pending Balance', fmt(selected.pendingBalance)],
+                ['Tuition Fee', formatCurrency(selected.tuitionFee)],
+                ['Admission Fee', formatCurrency(selected.admissionFee)],
+                ['Examination Fee', formatCurrency(selected.examinationFee)],
+                ['Transport Fee', formatCurrency(selected.transportFee)],
+                ['Library Fee', formatCurrency(selected.libraryFee)],
+                ['Miscellaneous', formatCurrency(selected.miscellaneousFee)],
+                ['Gross Total', formatCurrency(selected.grossTotal)],
+                ['Discount', formatCurrency(selected.discountAmount)],
+                ['Scholarship', formatCurrency(selected.scholarshipAmount)],
+                ['Net Payable', formatCurrency(selected.netPayable)],
+                ['Amount Paid', formatCurrency(selected.paidAmount)],
+                ['Pending Balance', formatCurrency(selected.pendingBalance)],
                 ['Status', selected.status],
                 ['Due Date', selected.dueDate || '—'],
               ].map(([label, value]) => (
