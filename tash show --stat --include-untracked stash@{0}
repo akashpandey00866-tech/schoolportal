@@ -1,0 +1,15 @@
+[33m9b5907c[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmaster[m[33m, [m[1;31morigin/master[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mbackup-before-recovery-20261206[m[33m)[m Enhance accessibility and improve form handling across multiple components
+[33m3efaac8[m feat: add attendance export functionality with Excel support and update sidebar
+[33md8cbb4a[m feat: add Attendance Reports page with filtering and export functionality
+[33m1119ec2[m feat: Enhance fee payment records by populating class and section names
+[33mf2bf1e4[m feat: Enhance teacher management by adding additional fields and assignment modal
+[33mef6aff7[m feat: Add UUID dependency and implement teacher edit functionality with modal
+[33m7098a1a[m feat: Add photo URL and public ID fields to student form data
+[33m172ab77[m feat: Implement comprehensive MongoDB persistence audit script
+[33m538d2b3[m Implement portal access control and role management enhancements
+[33m8673909[m s
+[33m8ba5acb[m w
+[33mcb7d2b2[m s
+[33mabc8e50[m 4j
+[33m3f6cf1d[m uwdh
+[33m70fa18a[m nndf

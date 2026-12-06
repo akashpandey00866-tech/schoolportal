@@ -29,6 +29,9 @@ import PromotionsManagement from './pages/admin/PromotionsManagement';
 import UsersManagement from './pages/admin/UsersManagement';
 import SchoolSettings from './pages/admin/SchoolSettings';
 import AuditLogsPage from './pages/admin/AuditLogsPage';
+import AdminAttendanceDashboard from './attendance/pages/admin/AdminAttendanceDashboard';
+import AdminAttendanceReports from './attendance/pages/admin/AdminAttendanceReports';
+import AdminAttendanceHistory from './attendance/pages/admin/AdminAttendanceHistory';
 
 // Accounts Pages
 import AccountsDashboard from './pages/accounts/AccountsDashboard.jsx';
@@ -46,17 +49,17 @@ import TeacherDashboard from './pages/teacher/TeacherDashboard';
 import MarksEntrySheet from './pages/teacher/MarksEntrySheet';
 import TeacherResultsReview from './pages/teacher/TeacherResultsReview';
 import TeacherPromotionRequest from './pages/teacher/TeacherPromotionRequest';
-import AttendanceDashboard from './pages/teacher/AttendanceDashboard';
-import AttendanceMark from './pages/teacher/AttendanceMark';
-import AttendanceHistory from './pages/teacher/AttendanceHistory';
-import AttendanceReports from './pages/teacher/AttendanceReports';
+import TeacherAttendanceDashboard from './attendance/pages/teacher/TeacherAttendanceDashboard';
+import TeacherAttendanceMark from './attendance/pages/teacher/TeacherAttendanceMark';
+import TeacherAttendanceHistory from './attendance/pages/teacher/TeacherAttendanceHistory';
+import TeacherAttendanceReports from './attendance/pages/teacher/TeacherAttendanceReports';
 
 // Student Pages
 import StudentDashboard from './pages/student/StudentDashboard';
 import StudentHistory from './pages/student/StudentHistory';
 import StudentFeeDetails from './pages/student/StudentFeeDetails';
 import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
-import StudentAttendance from './pages/student/StudentAttendance';
+import StudentAttendance from './attendance/pages/student/StudentAttendance';
 
 // 404
 import NotFoundPage from './pages/NotFoundPage';
@@ -134,6 +137,9 @@ export default function App() {
                 <Route path="users" element={<UsersManagement />} />
                 <Route path="settings" element={<SchoolSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
+                <Route path="attendance" element={<AdminAttendanceDashboard />} />
+                <Route path="attendance/reports" element={<AdminAttendanceReports />} />
+                <Route path="attendance/history" element={<AdminAttendanceHistory />} />
 
                 {/* Accounts sub-routes under /admin/accounts */}
                 <Route path="accounts" element={<AccountsDashboard />} />
@@ -183,10 +189,10 @@ export default function App() {
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
                 <Route path="promotions" element={<TeacherPromotionRequest />} />
-                <Route path="attendance" element={<AttendanceDashboard />} />
-                <Route path="attendance/mark" element={<AttendanceMark />} />
-                {/* <Route path="attendance/history" element={<AttendanceHistory />} /> */}
-                <Route path="attendance/reports" element={<AttendanceReports />} />
+                <Route path="attendance" element={<TeacherAttendanceDashboard />} />
+                <Route path="attendance/mark" element={<TeacherAttendanceMark />} />
+                <Route path="attendance/history" element={<TeacherAttendanceHistory />} />
+                <Route path="attendance/reports" element={<TeacherAttendanceReports />} />
               </Route>
 
               {/* Student Portal */}

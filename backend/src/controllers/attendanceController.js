@@ -977,8 +977,22 @@ async function exportAttendance(req, res) {
     // Load student details for enrichment
     const Student = require('../models/Student');
     const allStudentIds = [...new Set(docs.flatMap(d => (d.records || []).map(r => r.studentId)))];
-    const students = await Student.find({ _id: { $in: allStudentIds } }).select('fullName enrollmentNumber rollNumber classId sectionId');
-    const studentMap = new Map(students.map(s => [String(s._id), s]));
+    let studentMap = new Map();
+    
+    if (isMongoConnected()) {
+      // Student IDs in attendance records are legacyIds (e.g., "std_ENR_2025_001"), not MongoDB ObjectIds
+      const students = await Student.find({ legacyId: { $in: allStudentIds } }).select('fullName enrollmentNumber rollNumber classId sectionId');
+      studentMap = new Map(students.map(s => [String(s.legacyId || s._id), s]));
+    } else {
+      // Local mode: query by legacyId from local DB
+      if (allStudentIds.length > 0) {
+        const snap = await db.collection(COLLECTIONS.STUDENTS).where('legacyId', 'in', allStudentIds).get();
+        studentMap = new Map(snap.docs.map(d => {
+          const data = d.data();
+          return [data.legacyId || d.id, { fullName: data.fullName, enrollmentNumber: data.enrollmentNumber, rollNumber: data.rollNumber }];
+        }));
+      }
+    }
 
     // Prepare data for export
     const rows = [];

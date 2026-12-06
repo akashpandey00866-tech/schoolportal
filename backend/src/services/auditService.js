@@ -2,6 +2,7 @@ const { v4: uuidv4 } = require('uuid');
 const { db, COLLECTIONS } = require('../config/firebase');
 const { isMongoConnected } = require('../config/database');
 const AuditLog = require('../models/AuditLog');
+const { localDb } = require('../config/localDb');
 
 const SENSITIVE_KEYS = new Set([
   'password',
@@ -138,22 +139,36 @@ async function recordAudit(req, payload = {}, options = {}) {
     status: actualPayload.status || 'SUCCESS',
   };
 
+  async function tryWriteAudit(dbInstance) {
+    return dbInstance.collection(COLLECTIONS.AUDIT_LOGS).add({
+      ...auditEntry,
+      resource: auditEntry.module,
+      performedBy: {
+        uid: auditEntry.actorUid,
+        email: auditEntry.actorEmail,
+        role: auditEntry.actorRole,
+        name: auditEntry.actorName,
+      },
+      createdAt: new Date().toISOString(),
+    });
+  }
+
   try {
     if (isMongoConnected()) {
       const createOpts = session ? { session } : {};
       await AuditLog.create([auditEntry], createOpts);
     } else {
-      await db.collection(COLLECTIONS.AUDIT_LOGS).add({
-        ...auditEntry,
-        resource: auditEntry.module,
-        performedBy: {
-          uid: auditEntry.actorUid,
-          email: auditEntry.actorEmail,
-          role: auditEntry.actorRole,
-          name: auditEntry.actorName,
-        },
-        createdAt: new Date().toISOString(),
-      });
+      try {
+        await tryWriteAudit(db);
+      } catch (firestoreErr) {
+        // Firestore API disabled or unavailable - fall back to localDb
+        if (firestoreErr.code === 7 || firestoreErr.reason === 'SERVICE_DISABLED' || firestoreErr.message?.includes('SERVICE_DISABLED')) {
+          console.warn('[AuditService] Firestore unavailable, falling back to localDb:', firestoreErr.message);
+          await tryWriteAudit(localDb);
+        } else {
+          throw firestoreErr;
+        }
+      }
     }
     return auditEntry;
   } catch (error) {

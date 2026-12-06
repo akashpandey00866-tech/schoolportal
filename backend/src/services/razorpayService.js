@@ -19,8 +19,9 @@ function getRazorpayClient() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_RAZORPAY_CLIENT) {
     return global.__MOCK_RAZORPAY_CLIENT;
   }
-  // Development mode: use mock client if no real Razorpay keys are configured
-  if (process.env.NODE_ENV !== 'production' && global.__MOCK_RAZORPAY_CLIENT) {
+  // Only use mock client when Razorpay is NOT configured (no real credentials)
+  // This allows real credentials to work in development mode
+  if (!isRazorpayConfigured() && global.__MOCK_RAZORPAY_CLIENT) {
     return global.__MOCK_RAZORPAY_CLIENT;
   }
   if (!isRazorpayConfigured()) {

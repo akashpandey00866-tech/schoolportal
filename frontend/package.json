@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
+    "@tanstack/react-query": "^5.108.6",
     "axios": "^1.7.9",
     "clsx": "^2.1.1",
     "firebase": "^11.3.1",

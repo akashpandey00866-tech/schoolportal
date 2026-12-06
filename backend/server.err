@@ -1,0 +1,1 @@
+[Config] WARNING: Using auto-generated JWT_SECRET for development. Set JWT_SECRET in .env for consistency across restarts.

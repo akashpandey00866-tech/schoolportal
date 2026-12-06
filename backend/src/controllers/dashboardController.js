@@ -1,4 +1,3 @@
-const { db, COLLECTIONS } = require('../config/firebase');
 const { isMongoConnected } = require('../config/database');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
@@ -277,105 +276,58 @@ async function getDashboardStats(req, res) {
     if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') {
       const includeFinancialAndAudit = true;
 
-      if (isMongoConnected()) {
-        const [
-          studentDocs,
-          teacherDocs,
-          classDocs,
-          sectionDocs,
-          sessionDocs,
-          resultDocs,
-          promoDocs,
-          activeUsersCount,
-          feeDocs,
-          paymentDocs,
-          expenseDocs,
-          salaryDocs,
-          auditDocs,
-        ] = await Promise.all([
-          Student.find({}),
-          Teacher.find({}),
-          ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
-          Section.find({ isActive: true }),
-          AcademicSession.find({}).sort({ name: -1 }),
-          Result.find({}),
-          PromotionRequest.find({ status: 'PENDING' }),
-          User.countDocuments({ isActive: true }),
-          StudentFee.find({}),
-          FeePayment.find({ status: 'COMPLETED' }),
-          Expense.find({ isDeleted: { $ne: true } }),
-          StaffSalary.find({}),
-          AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
-        ]);
-
-        const data = computeAnalytics({
-          students: studentDocs.map((d) => d.toJSON()),
-          teachers: teacherDocs.map((d) => d.toJSON()),
-          classes: classDocs.map((d) => d.toJSON()),
-          sections: sectionDocs.map((d) => d.toJSON()),
-          sessions: sessionDocs.map((d) => d.toJSON()),
-          results: resultDocs.map((d) => d.toJSON()),
-          promotions: promoDocs.map((d) => d.toJSON()),
-          activeUsersCount,
-          studentFees: feeDocs.map((d) => d.toJSON()),
-          payments: paymentDocs.map((d) => d.toJSON()),
-          expenses: expenseDocs.map((d) => d.toJSON()),
-          salaries: salaryDocs.map((d) => d.toJSON()),
-          auditLogs: auditDocs.map((d) => d.toJSON()),
-          filters,
-          includeFinancialAndAudit,
+      if (!isMongoConnected()) {
+        return res.status(503).json({
+          success: false,
+          message: 'Database service unavailable. MongoDB connection is required.',
+          errorCode: 'MONGODB_UNAVAILABLE',
         });
-
-        return res.json({ success: true, role: user.role, data });
       }
 
       const [
-        studentsSnap,
-        teachersSnap,
-        classesSnap,
-        sectionsSnap,
-        sessionsSnap,
-        resultsSnap,
-        promotionsSnap,
-        usersSnap,
-        feesSnap,
-        paymentsSnap,
-        expensesSnap,
-        salariesSnap,
-        auditSnap,
+        studentDocs,
+        teacherDocs,
+        classDocs,
+        sectionDocs,
+        sessionDocs,
+        resultDocs,
+        promoDocs,
+        activeUsersCount,
+        feeDocs,
+        paymentDocs,
+        expenseDocs,
+        salaryDocs,
+        auditDocs,
       ] = await Promise.all([
-        db.collection(COLLECTIONS.STUDENTS).get(),
-        db.collection(COLLECTIONS.TEACHERS).get(),
-        db.collection(COLLECTIONS.CLASSES).where('isActive', '==', true).get(),
-        db.collection(COLLECTIONS.SECTIONS).where('isActive', '==', true).get(),
-        db.collection(COLLECTIONS.ACADEMIC_SESSIONS).get(),
-        db.collection(COLLECTIONS.RESULTS).get(),
-        db.collection(COLLECTIONS.PROMOTION_REQUESTS).where('status', '==', 'PENDING').get(),
-        db.collection(COLLECTIONS.USERS).get(),
-        db.collection(COLLECTIONS.STUDENT_FEES).get(),
-        db.collection(COLLECTIONS.FEE_PAYMENTS).get(),
-        db.collection(COLLECTIONS.EXPENSES).get(),
-        db.collection(COLLECTIONS.STAFF_SALARIES).get(),
-        db.collection(COLLECTIONS.AUDIT_LOGS).get(),
+        Student.find({}),
+        Teacher.find({}),
+        ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
+        Section.find({ isActive: true }),
+        AcademicSession.find({}).sort({ name: -1 }),
+        Result.find({}),
+        PromotionRequest.find({ status: 'PENDING' }),
+        User.countDocuments({ isActive: true }),
+        StudentFee.find({}),
+        FeePayment.find({ status: 'COMPLETED' }),
+        Expense.find({ isDeleted: { $ne: true } }),
+        StaffSalary.find({}),
+        AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
       ]);
 
-      const mapSnap = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const activeUsersCount = usersSnap.docs.filter((d) => d.data().isActive !== false).length;
-
       const data = computeAnalytics({
-        students: mapSnap(studentsSnap),
-        teachers: mapSnap(teachersSnap),
-        classes: mapSnap(classesSnap),
-        sections: mapSnap(sectionsSnap),
-        sessions: mapSnap(sessionsSnap),
-        results: mapSnap(resultsSnap),
-        promotions: mapSnap(promotionsSnap),
+        students: studentDocs.map((d) => d.toJSON()),
+        teachers: teacherDocs.map((d) => d.toJSON()),
+        classes: classDocs.map((d) => d.toJSON()),
+        sections: sectionDocs.map((d) => d.toJSON()),
+        sessions: sessionDocs.map((d) => d.toJSON()),
+        results: resultDocs.map((d) => d.toJSON()),
+        promotions: promoDocs.map((d) => d.toJSON()),
         activeUsersCount,
-        studentFees: mapSnap(feesSnap),
-        payments: mapSnap(paymentsSnap),
-        expenses: mapSnap(expensesSnap),
-        salaries: mapSnap(salariesSnap),
-        auditLogs: mapSnap(auditSnap),
+        studentFees: feeDocs.map((d) => d.toJSON()),
+        payments: paymentDocs.map((d) => d.toJSON()),
+        expenses: expenseDocs.map((d) => d.toJSON()),
+        salaries: salaryDocs.map((d) => d.toJSON()),
+        auditLogs: auditDocs.map((d) => d.toJSON()),
         filters,
         includeFinancialAndAudit,
       });
@@ -385,96 +337,67 @@ async function getDashboardStats(req, res) {
 
     // 2. Teacher metrics
     if (user.role === 'teacher') {
-      let tClasses = [];
-      let assignedSubjectsCount = 0;
-
-      if (isMongoConnected()) {
-        if (user.teacherId) {
-          const t = await Teacher.findById(user.teacherId);
-          if (t) {
-            tClasses = t.assignedClasses || [];
-            assignedSubjectsCount = (t.assignedSubjects || []).length;
-          }
-        }
-        const classIds = [...new Set(tClasses.map((c) => c.classId).filter(Boolean))];
-        const sectionIds = [...new Set(tClasses.map((c) => c.sectionId).filter(Boolean))];
-
-        const [assignedStudentsCount, teacherResults] = await Promise.all([
-          classIds.length > 0 ? Student.countDocuments({ classId: { $in: classIds }, status: 'active' }) : 0,
-          classIds.length > 0 ? Result.find({ classId: { $in: classIds } }).select('workflowStatus') : [],
-        ]);
-
-        return res.json({
-          success: true,
-          role: 'teacher',
-          data: {
-            assignedClassesCount: classIds.length,
-            assignedSectionsCount: sectionIds.length,
-            assignedSubjectsCount,
-            assignedStudentsCount,
-            pendingMarksEntry: teacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
-            draftResults: teacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
-            submittedResults: teacherResults.filter((r) => r.workflowStatus === 'SUBMITTED').length,
-            verifiedResults: teacherResults.filter((r) => r.workflowStatus === 'VERIFIED').length,
-            publishedResults: teacherResults.filter((r) => r.workflowStatus === 'PUBLISHED').length,
-            rejectedResults: teacherResults.filter((r) => r.workflowStatus === 'REJECTED').length,
-          },
+      if (!isMongoConnected()) {
+        return res.status(503).json({
+          success: false,
+          message: 'Database service unavailable. MongoDB connection is required.',
+          errorCode: 'MONGODB_UNAVAILABLE',
         });
       }
 
+      let tClasses = [];
+      let assignedSubjectsCount = 0;
+
       if (user.teacherId) {
-        const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
-        if (tSnap.exists) {
-          const tData = tSnap.data();
-          tClasses = tData.assignedClasses || [];
-          assignedSubjectsCount = (tData.assignedSubjects || []).length;
+        const t = await Teacher.findById(user.teacherId);
+        if (t) {
+          tClasses = t.assignedClasses || [];
+          assignedSubjectsCount = (t.assignedSubjects || []).length;
         }
       }
+      const classIds = [...new Set(tClasses.map((c) => c.classId).filter(Boolean))];
+      const sectionIds = [...new Set(tClasses.map((c) => c.sectionId).filter(Boolean))];
 
-      const assignedClassIds = new Set(tClasses.map((c) => c.classId).filter(Boolean));
-      const assignedSectionIds = new Set(tClasses.map((c) => c.sectionId).filter(Boolean));
-
-      const [resSnap, stuSnap] = await Promise.all([
-        db.collection(COLLECTIONS.RESULTS).get(),
-        db.collection(COLLECTIONS.STUDENTS).where('status', '==', 'active').get(),
+      const [assignedStudentsCount, teacherResults] = await Promise.all([
+        classIds.length > 0 ? Student.countDocuments({ classId: { $in: classIds }, status: 'active' }) : 0,
+        classIds.length > 0 ? Result.find({ classId: { $in: classIds } }).select('workflowStatus') : [],
       ]);
-
-      const assignedStudentsCount = stuSnap.docs.filter((d) => {
-        const s = d.data();
-        return assignedClassIds.has(s.currentClassId || s.classId);
-      }).length;
-
-      const allTeacherResults = resSnap.docs
-        .map((d) => d.data())
-        .filter((r) => assignedClassIds.has(r.classId));
 
       return res.json({
         success: true,
         role: 'teacher',
         data: {
-          assignedClassesCount: assignedClassIds.size,
-          assignedSectionsCount: assignedSectionIds.size,
+          assignedClassesCount: classIds.length,
+          assignedSectionsCount: sectionIds.length,
           assignedSubjectsCount,
           assignedStudentsCount,
-          pendingMarksEntry: allTeacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
-          draftResults: allTeacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
-          submittedResults: allTeacherResults.filter((r) => r.workflowStatus === 'SUBMITTED').length,
-          verifiedResults: allTeacherResults.filter((r) => r.workflowStatus === 'VERIFIED').length,
-          publishedResults: allTeacherResults.filter((r) => r.workflowStatus === 'PUBLISHED').length,
-          rejectedResults: allTeacherResults.filter((r) => r.workflowStatus === 'REJECTED').length,
+          pendingMarksEntry: teacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
+          draftResults: teacherResults.filter((r) => r.workflowStatus === 'DRAFT').length,
+          submittedResults: teacherResults.filter((r) => r.workflowStatus === 'SUBMITTED').length,
+          verifiedResults: teacherResults.filter((r) => r.workflowStatus === 'VERIFIED').length,
+          publishedResults: teacherResults.filter((r) => r.workflowStatus === 'PUBLISHED').length,
+          rejectedResults: teacherResults.filter((r) => r.workflowStatus === 'REJECTED').length,
         },
       });
     }
 
     // 3. Student metrics
     if (user.role === 'student') {
+      if (!isMongoConnected()) {
+        return res.status(503).json({
+          success: false,
+          message: 'Database service unavailable. MongoDB connection is required.',
+          errorCode: 'MONGODB_UNAVAILABLE',
+        });
+      }
+
       let publishedResultsCount = 0;
       let studentProfile = null;
       const feeSummary = { totalPayable: 0, totalPaid: 0, pendingBalance: 0 };
       let attendanceSummary = { totalDays: 0, presentDays: 0, percentage: 0 };
       let unreadNotificationsCount = 0;
 
-      if (isMongoConnected() && user.studentId) {
+      if (user.studentId) {
         const [sDoc, pubCount, fees, attDocs, unreadCount] = await Promise.all([
           Student.findById(user.studentId).populate('classId sectionId sessionId'),
           Result.countDocuments({ studentId: user.studentId, workflowStatus: 'PUBLISHED' }),
@@ -503,25 +426,6 @@ async function getDashboardStats(req, res) {
           presentDays,
           percentage: attDocs.length > 0 ? Number(((presentDays / attDocs.length) * 100).toFixed(1)) : 0,
         };
-      } else if (user.studentId) {
-        const [sSnap, rSnap, feesSnap] = await Promise.all([
-          db.collection(COLLECTIONS.STUDENTS).doc(user.studentId).get(),
-          db
-            .collection(COLLECTIONS.RESULTS)
-            .where('studentId', '==', user.studentId)
-            .where('workflowStatus', '==', 'PUBLISHED')
-            .get(),
-          db.collection(COLLECTIONS.STUDENT_FEES).where('studentId', '==', user.studentId).get(),
-        ]);
-
-        if (sSnap.exists) studentProfile = { id: sSnap.id, ...sSnap.data() };
-        publishedResultsCount = rSnap.size;
-        for (const fDoc of feesSnap.docs) {
-          const f = fDoc.data();
-          feeSummary.totalPayable += Number(f.netPayable || 0);
-          feeSummary.totalPaid += Number(f.paidAmount || 0);
-          feeSummary.pendingBalance += Number(f.pendingBalance || 0);
-        }
       }
 
       return res.json({
