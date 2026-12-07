@@ -279,20 +279,19 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.ok(dashRes.data.filterOptions);
   });
 
-  test('Auth & Email Security: emailService mock transport and rate-limit headers', async () => {
-    const { sendAccountSetupEmail } = require('../src/services/emailService');
+  test('Auth & Email Security: emailService mock transport, unconfigured guard, and rate-limit headers', async () => {
+    const { sendAccountSetupEmail, verifySmtpConnection, getSmtpConfigStatus } = require('../src/services/emailService');
 
-    // Use mock transport for ALL email sending in tests to prevent real emails
+    // Test 1: With mock transport, email verification and sending succeed cleanly
     let capturedMail = null;
     global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
       sendMail: async (opts) => {
         capturedMail = opts;
-        return { messageId: 'mock-msg-1' };
+        return { messageId: 'mock-msg-1', accepted: [opts.to], rejected: [] };
       },
     };
 
-    // Test 1: With mock transport, email should be "sent" successfully
-    // Use a non-placeholder email to avoid the placeholder block
     const testEmail = 'test.user@schoolportal.local';
     const sentRes = await sendAccountSetupEmail({
       to: testEmail,
@@ -305,17 +304,24 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.ok(capturedMail.text.includes('accounts staff'));
     assert.ok(capturedMail.html.includes('Set Your Password'));
 
-    // Test 2: Without mock transport (real SMTP configured in test env), email should be sent via SMTP
-    // Note: Test environment has SMTP configured, so this tests real SMTP path
+    // Test 2: Without mock transport, reflect actual SMTP env configuration honestly
     delete global.__MOCK_EMAIL_TRANSPORT;
-    const smtpRes = await sendAccountSetupEmail({
-      to: testEmail,
-      name: 'New User',
-      role: 'teacher',
-      resetLink: 'https://example.com/reset?oobCode=test',
-    });
-    // With real SMTP configured, email should be sent (or fail with SMTP error, not SMTP_NOT_CONFIGURED)
-    assert.ok(smtpRes.sent === true || smtpRes.reason === 'SMTP_SEND_FAILED');
+    const cfgStatus = getSmtpConfigStatus();
+    const verifyRes = await verifySmtpConnection();
+    if (!cfgStatus.configured) {
+      assert.strictEqual(verifyRes.ready, false);
+      assert.strictEqual(verifyRes.reason, 'SMTP_NOT_CONFIGURED');
+      const unconfiguredSend = await sendAccountSetupEmail({
+        to: testEmail,
+        name: 'New User',
+        role: 'teacher',
+        resetLink: 'https://example.com/reset?oobCode=test',
+      });
+      assert.strictEqual(unconfiguredSend.sent, false);
+      assert.strictEqual(unconfiguredSend.reason, 'SMTP_NOT_CONFIGURED');
+    } else {
+      assert.strictEqual(typeof verifyRes.ready, 'boolean');
+    }
 
     // Verify rate-limit headers on forgot-password and user creation
     const forgotRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {

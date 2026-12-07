@@ -88,14 +88,18 @@ const config = {
     mode: (process.env.RAZORPAY_MODE || 'test').toLowerCase(),
   },
 
-  // Optional SMTP Email configuration for account invitations
+  // Optional SMTP Email configuration for account invitations & password reset
   smtp: {
-    host: process.env.SMTP_HOST || '',
+    host: (process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT || 587),
-    user: process.env.SMTP_USER || '',
+    secure:
+      process.env.SMTP_SECURE !== undefined && process.env.SMTP_SECURE !== ''
+        ? String(process.env.SMTP_SECURE).trim().toLowerCase() === 'true'
+        : Number(process.env.SMTP_PORT || 587) === 465,
+    user: (process.env.SMTP_USER || '').trim(),
     pass: process.env.SMTP_PASS || '',
     // Default SMTP_FROM to SMTP_USER for Gmail compatibility (prevents bounces)
-    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'noreply@schoolportal.local',
+    from: (process.env.SMTP_FROM || process.env.SMTP_USER || 'noreply@schoolportal.local').trim(),
   },
 
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',

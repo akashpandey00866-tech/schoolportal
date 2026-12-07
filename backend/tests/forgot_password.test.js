@@ -1,0 +1,426 @@
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+const bcrypt = require('bcryptjs');
+
+process.env.NODE_ENV = 'test';
+process.env.MONGODB_DB_NAME = 'schoolportal_test';
+const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_fp_test_${process.pid}_${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TEST_DB_FILE;
+
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const app = require('../src/server');
+const { connectMongoDB, disconnectMongoDB, isMongoConnected } = require('../src/config/database');
+const { User } = require('../src/models/User');
+const { Otp, hashResetToken } = require('../src/models/Otp');
+
+let server;
+let baseUrl;
+const testEmail = `fp.test.${process.pid}@schoolportal.local`;
+const testEmailOther = `fp.other.${process.pid}@schoolportal.local`;
+
+describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', () => {
+  before(async () => {
+    await new Promise((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        baseUrl = `http://127.0.0.1:${server.address().port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    delete global.__MOCK_EMAIL_TRANSPORT;
+    if (isMongoConnected()) {
+      await Otp.deleteMany({ email: { $in: [testEmail, testEmailOther] } }).catch(() => {});
+      await User.deleteMany({ email: { $in: [testEmail, testEmailOther] } }).catch(() => {});
+      await disconnectMongoDB().catch(() => {});
+    }
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    if (fs.existsSync(TEST_DB_FILE)) {
+      fs.unlinkSync(TEST_DB_FILE);
+    }
+  });
+
+  test('Phase 1: OTP and reset-link endpoints fail closed with 503 when MongoDB is disconnected (no JSON fallback)', async () => {
+    await disconnectMongoDB();
+    assert.strictEqual(isMongoConnected(), false);
+
+    const endpoints = [
+      ['/api/auth/forgot-password/send-otp', { email: testEmail }],
+      ['/api/auth/forgot-password/verify-otp', { email: testEmail, otp: '123456' }],
+      ['/api/auth/forgot-password/reset-password', { email: testEmail, newPassword: 'Password123!', confirmPassword: 'Password123!', resetToken: 'tok' }],
+      ['/api/auth/forgot-password/send-link', { email: testEmail }],
+      ['/api/auth/forgot-password/reset-with-link', { email: testEmail, newPassword: 'Password123!', confirmPassword: 'Password123!', token: 'tok' }],
+    ];
+
+    for (const [ep, payload] of endpoints) {
+      const res = await fetch(`${baseUrl}${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.strictEqual(res.status, 503, `${ep} should return 503 without MongoDB`);
+      const body = await res.json();
+      assert.strictEqual(body.errorCode, 'MONGODB_UNAVAILABLE');
+    }
+  });
+
+  test('Phase 1 & 2: Connect MongoDB Atlas (schoolportal_test) and return 503 when SMTP is not configured', async () => {
+    const ok = await connectMongoDB();
+    assert.strictEqual(ok, true, 'MongoDB Atlas connection should succeed');
+    assert.strictEqual(isMongoConnected(), true);
+
+    await Otp.deleteMany({ email: { $in: [testEmail, testEmailOther] } });
+    await User.deleteMany({ email: { $in: [testEmail, testEmailOther] } });
+
+    const passwordHash = await bcrypt.hash('InitialPass123!', 10);
+    await User.create([
+      {
+        email: testEmail,
+        fullName: 'Forgot Password Test User',
+        role: 'student',
+        isActive: true,
+        passwordHash,
+      },
+      {
+        email: testEmailOther,
+        fullName: 'Unrelated User',
+        role: 'teacher',
+        isActive: true,
+        passwordHash,
+      },
+    ]);
+
+    delete global.__MOCK_EMAIL_TRANSPORT;
+    const sendOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(sendOtpRes.status, 503, 'send-otp must NOT return 200 when SMTP is unconfigured');
+    const otpBody = await sendOtpRes.json();
+    assert.strictEqual(otpBody.errorCode, 'SMTP_NOT_CONFIGURED');
+
+    // Also verify transporter.verify() auth/connection failure reports not-ready (503 SMTP_UNAVAILABLE)
+    const { verifySmtpConnection } = require('../src/services/emailService');
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => {
+        throw new Error('Invalid login: 535-5.7.8 Username and Password not accepted');
+      },
+      sendMail: async () => ({ messageId: 'should-not-send' }),
+    };
+    const badVerify = await verifySmtpConnection();
+    assert.strictEqual(badVerify.ready, false);
+    assert.strictEqual(badVerify.reason, 'SMTP_VERIFICATION_FAILED');
+    delete global.__MOCK_EMAIL_TRANSPORT;
+  });
+
+  test('Phase 3: SMTP delivery failure invalidates only the newly created OTP record and preserves unrelated OTPs', async () => {
+    // Seed an active OTP for an unrelated user to verify it is NOT touched
+    const unrelatedOtp = await Otp.create({
+      email: testEmailOther,
+      purpose: 'password_reset',
+      otpHash: await bcrypt.hash('654321', 10),
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      lastSentAt: new Date(Date.now() - 120000),
+      maxAttempts: 5,
+    });
+
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async (opts) => ({
+        messageId: 'rejected-msg',
+        accepted: [],
+        rejected: [opts.to],
+      }),
+    };
+
+    const failRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(failRes.status, 502);
+    const failBody = await failRes.json();
+    assert.strictEqual(failBody.errorCode, 'EMAIL_DELIVERY_FAILED');
+
+    const testUserOtps = await Otp.find({ email: testEmail, purpose: 'password_reset' });
+    assert.strictEqual(testUserOtps.length, 1);
+    assert.strictEqual(testUserOtps[0].consumed, true, 'Failed OTP record must be invalidated');
+
+    const stillActiveUnrelated = await Otp.findById(unrelatedOtp._id);
+    assert.strictEqual(stillActiveUnrelated.consumed, false, 'Unrelated OTP record must stay intact');
+
+    // Clean up failed record cooldown for next test
+    await Otp.deleteMany({ email: testEmail, purpose: 'password_reset' });
+  });
+
+  test('Phase 3: Account enumeration protection does not leak nonexistent email or call SMTP', async () => {
+    let sendCalled = false;
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async () => {
+        sendCalled = true;
+        return { messageId: 'unexpected', accepted: ['none'] };
+      },
+    };
+
+    const res = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'does.not.exist@schoolportal.local' }),
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(sendCalled, false);
+  });
+
+  test('Phase 3: OTP invalid guess, max 5 attempts lock, and expired OTP rejection', async () => {
+    let sentOtp = '';
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async (opts) => {
+        const match = opts.text.match(/One-Time Password \(OTP\) is:\s*(\d{6})/);
+        sentOtp = match ? match[1] : '';
+        return { messageId: 'ok-1', accepted: [opts.to], rejected: [] };
+      },
+    };
+
+    const sendRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(sendRes.status, 200);
+    assert.match(sentOtp, /^\d{6}$/);
+
+    // Verify stored OTP is hashed (never plaintext) and expires in ~5 min
+    const storedOtp = await Otp.findOne({ email: testEmail, purpose: 'password_reset', consumed: false });
+    assert.ok(storedOtp);
+    assert.notStrictEqual(storedOtp.otpHash, sentOtp);
+    const ttlMs = storedOtp.expiresAt.getTime() - Date.now();
+    assert.ok(ttlMs > 4 * 60 * 1000 && ttlMs <= 5 * 60 * 1000 + 5000);
+
+    // 5 wrong OTP attempts exhaust and lock the OTP
+    const wrongOtp = sentOtp === '000000' ? '111111' : '000000';
+    for (let i = 1; i <= 5; i += 1) {
+      const badRes = await fetch(`${baseUrl}/api/auth/forgot-password/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: testEmail, otp: wrongOtp }),
+      });
+      assert.strictEqual(badRes.status, 400);
+      const badBody = await badRes.json();
+      if (i < 5) {
+        assert.strictEqual(badBody.errorCode, 'OTP_INVALID');
+      } else {
+        assert.strictEqual(badBody.errorCode, 'OTP_MAX_ATTEMPTS');
+      }
+    }
+
+    // Even the real OTP is rejected after 5 failed attempts
+    const lockedRes = await fetch(`${baseUrl}/api/auth/forgot-password/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail, otp: sentOtp }),
+    });
+    assert.strictEqual(lockedRes.status, 400);
+
+    // Expired OTP is rejected
+    await Otp.deleteMany({ email: testEmail, purpose: 'password_reset' });
+    await Otp.create({
+      email: testEmail,
+      purpose: 'password_reset',
+      otpHash: await bcrypt.hash('246810', 10),
+      expiresAt: new Date(Date.now() - 10000),
+      lastSentAt: new Date(Date.now() - 120000),
+      maxAttempts: 5,
+    });
+    const expRes = await fetch(`${baseUrl}/api/auth/forgot-password/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail, otp: '246810' }),
+    });
+    assert.strictEqual(expRes.status, 400);
+    assert.strictEqual((await expRes.json()).errorCode, 'OTP_INVALID_OR_EXPIRED');
+    await Otp.deleteMany({ email: testEmail, purpose: 'password_reset' });
+  });
+
+  test('Phase 3: Concurrent OTP verification succeeds once only, resets password, and prevents reuse', async () => {
+    let sentOtp = '';
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async (opts) => {
+        const match = opts.text.match(/One-Time Password \(OTP\) is:\s*(\d{6})/);
+        sentOtp = match ? match[1] : '';
+        return { messageId: 'ok-2', accepted: [opts.to], rejected: [] };
+      },
+    };
+
+    const sendRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(sendRes.status, 200);
+
+    // Fire two concurrent verification calls with the same valid OTP
+    const [r1, r2] = await Promise.all([
+      fetch(`${baseUrl}/api/auth/forgot-password/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: testEmail, otp: sentOtp }),
+      }),
+      fetch(`${baseUrl}/api/auth/forgot-password/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: testEmail, otp: sentOtp }),
+      }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    assert.deepStrictEqual(statuses, [200, 400], 'Only one concurrent verify-otp call may succeed');
+
+    const winnerBody = r1.status === 200 ? await r1.json() : await r2.json();
+    const resetToken = winnerBody.data.resetToken;
+    assert.ok(resetToken);
+
+    // Concurrent / replay reset-password calls: strictly one succeeds
+    const [p1, p2] = await Promise.all([
+      fetch(`${baseUrl}/api/auth/forgot-password/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: testEmail,
+          newPassword: 'NewSecurePass!99',
+          confirmPassword: 'NewSecurePass!99',
+          resetToken,
+        }),
+      }),
+      fetch(`${baseUrl}/api/auth/forgot-password/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: testEmail,
+          newPassword: 'NewSecurePass!99',
+          confirmPassword: 'NewSecurePass!99',
+          resetToken,
+        }),
+      }),
+    ]);
+    assert.deepStrictEqual([p1.status, p2.status].sort(), [200, 400]);
+
+    const updatedUser = await User.findOne({ email: testEmail }).select('+passwordHash');
+    assert.strictEqual(await bcrypt.compare('NewSecurePass!99', updatedUser.passwordHash), true);
+
+    // 6th send-otp call triggers IP rate limiter (429 RATE_LIMITED)
+    const rateLimitedOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(rateLimitedOtpRes.status, 429);
+    assert.strictEqual((await rateLimitedOtpRes.json()).errorCode, 'RATE_LIMITED');
+  });
+
+  test('Phase 4: Reset-link stores SHA-256 hash, cleans up on delivery error, updates password, and blocks reuse', async () => {
+    // Email failure invalidates only the newly created reset-link token
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async () => {
+        throw new Error('Transient SMTP error');
+      },
+    };
+
+    const failLinkRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(failLinkRes.status, 502);
+
+    const failedToken = await Otp.findOne({ email: testEmail, purpose: 'password_reset_token' });
+    assert.strictEqual(failedToken.consumed, true);
+    await Otp.deleteMany({ email: testEmail, purpose: 'password_reset_token' });
+
+    // Successful send-link
+    let capturedLink = '';
+    global.__MOCK_EMAIL_TRANSPORT = {
+      verify: async () => true,
+      sendMail: async (opts) => {
+        const match = opts.text.match(/https?:\/\/[^\s]+\/reset-password\?token=([a-f0-9]+)/i);
+        capturedLink = match ? match[0] : '';
+        return { messageId: 'link-ok-1', accepted: [opts.to], rejected: [] };
+      },
+    };
+
+    const okRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(okRes.status, 200);
+    const rawToken = new URL(capturedLink).searchParams.get('token');
+    assert.ok(rawToken && rawToken.length === 64);
+
+    // Stored token in DB is SHA-256 hash, NOT rawToken
+    const dbToken = await Otp.findOne({
+      email: testEmail,
+      purpose: 'password_reset_token',
+      consumed: false,
+    }).select('+resetToken');
+    assert.ok(dbToken);
+    assert.notStrictEqual(dbToken.resetToken, rawToken);
+    assert.strictEqual(dbToken.resetToken, hashResetToken(rawToken));
+
+    // Cooldown triggers on second request within 60s
+    const linkCooldownRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert.strictEqual(linkCooldownRes.status, 429);
+    assert.strictEqual((await linkCooldownRes.json()).errorCode, 'RESEND_COOLDOWN');
+
+    // 6th send-link request triggers IP rate limiter (429 RATE_LIMITED)
+    const linkRateRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: testEmailOther }),
+    });
+    assert.strictEqual(linkRateRes.status, 429);
+    assert.strictEqual((await linkRateRes.json()).errorCode, 'RATE_LIMITED');
+
+    // Reset password via link
+    const resetRes = await fetch(`${baseUrl}/api/auth/forgot-password/reset-with-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: testEmail,
+        newPassword: 'LinkResetPass!42',
+        confirmPassword: 'LinkResetPass!42',
+        token: rawToken,
+      }),
+    });
+    assert.strictEqual(resetRes.status, 200);
+
+    const updatedUser = await User.findOne({ email: testEmail }).select('+passwordHash');
+    assert.strictEqual(await bcrypt.compare('LinkResetPass!42', updatedUser.passwordHash), true);
+
+    // Token reuse blocked
+    const reuseRes = await fetch(`${baseUrl}/api/auth/forgot-password/reset-with-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: testEmail,
+        newPassword: 'AnotherPass!99',
+        confirmPassword: 'AnotherPass!99',
+        token: rawToken,
+      }),
+    });
+    assert.strictEqual(reuseRes.status, 400);
+  });
+});

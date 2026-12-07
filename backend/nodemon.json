@@ -2,5 +2,6 @@
   "watch": ["src"],
   "ext": "js,json",
   "ignore": ["src/**/*.test.js", "node_modules", "data", "*.log", "*.err", "backups", "scripts"],
-  "delay": 1000
+  "delay": 2000,
+  "restartable": false
 }

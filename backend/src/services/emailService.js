@@ -2,6 +2,8 @@ const nodemailer = require('nodemailer');
 const config = require('../config/env');
 
 let cachedTransporter = null;
+let cachedConfigKey = '';
+let initializationPromise = null;
 
 /**
  * List of known placeholder/test email patterns that should never receive real emails.
@@ -33,44 +35,251 @@ function isPlaceholderEmail(email) {
   return PLACEHOLDER_EMAIL_PATTERNS.some(pattern => pattern.test(normalized));
 }
 
-function getTransporter() {
+function getSmtpConfigStatus() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
-    return global.__MOCK_EMAIL_TRANSPORT;
+    return { configured: true, mock: true, missing: [] };
   }
 
-  if (!config.smtp || !config.smtp.host) {
-    return null;
-  }
+  const smtp = config.smtp || {};
+  const missing = [];
+  if (!smtp.host) missing.push('SMTP_HOST');
+  if (!Number.isFinite(smtp.port) || smtp.port <= 0) missing.push('SMTP_PORT');
+  if (!smtp.user) missing.push('SMTP_USER');
+  if (!smtp.pass) missing.push('SMTP_PASS');
 
-  if (!cachedTransporter) {
-    cachedTransporter = nodemailer.createTransport({
-      host: config.smtp.host,
-      port: config.smtp.port || 587,
-      secure: Number(config.smtp.port) === 465,
-      auth:
-        config.smtp.user && config.smtp.pass
-          ? {
-              user: config.smtp.user,
-              pass: config.smtp.pass,
-            }
-          : undefined,
-    });
-  }
-
-  return cachedTransporter;
+  return {
+    configured: missing.length === 0,
+    mock: false,
+    missing,
+  };
 }
 
 /**
- * Verify SMTP connection
+ * Creates a new Nodemailer transporter with connection pooling and appropriate timeouts.
+ * @returns {nodemailer.Transporter}
+ */
+function createTransporter() {
+  const secure =
+    typeof config.smtp.secure === 'boolean'
+      ? config.smtp.secure
+      : Number(config.smtp.port) === 465;
+
+  return nodemailer.createTransport({
+    host: config.smtp.host,
+    port: config.smtp.port || 587,
+    secure,
+    auth: {
+      user: config.smtp.user,
+      pass: config.smtp.pass,
+    },
+    // Connection pooling for concurrent requests
+    pool: true,
+    maxConnections: 5,           // Gmail allows up to 5 concurrent connections
+    maxMessages: 100,            // Rotate connection after 100 messages
+    // Rate limiting to prevent SMTP server blocks
+    rateDelta: 1000,             // Min 1 second between messages
+    rateLimit: 5,                // Max 5 messages per second
+    // Timeouts for Gmail SMTP reliability
+    connectionTimeout: 30000,    // 30s connection timeout
+    greetingTimeout: 30000,      // 30s greeting timeout
+    socketTimeout: 60000,        // 60s socket timeout
+  });
+}
+
+/**
+ * Creates or retrieves a cached transporter with connection pooling.
+ * Uses a promise to prevent multiple simultaneous initializations.
+ * @returns {Promise<nodemailer.Transporter>}
+ */
+function getTransporter() {
+  // Test mock transport
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
+    return Promise.resolve(global.__MOCK_EMAIL_TRANSPORT);
+  }
+
+  const status = getSmtpConfigStatus();
+  if (!status.configured) {
+    return Promise.resolve(null);
+  }
+
+  const secure =
+    typeof config.smtp.secure === 'boolean'
+      ? config.smtp.secure
+      : Number(config.smtp.port) === 465;
+
+  const configKey = `${config.smtp.host}:${config.smtp.port}:${secure}:${config.smtp.user}:${config.smtp.pass.length}`;
+
+  // Return existing valid transporter
+  if (cachedTransporter && cachedConfigKey === configKey) {
+    return Promise.resolve(cachedTransporter);
+  }
+
+  // Prevent multiple simultaneous initializations using a cached promise
+  if (initializationPromise) {
+    return initializationPromise;
+  }
+
+  initializationPromise = (async () => {
+    const transporter = createTransporter();
+
+    // Verify connection on creation, not per-send
+    try {
+      await transporter.verify();
+      console.log('[EmailService] SMTP connection pool established and verified');
+    } catch (err) {
+      console.error('[EmailService] Initial SMTP verification failed:', err.message);
+      throw new Error(`SMTP_VERIFICATION_FAILED: ${err.message}`);
+    }
+
+    cachedTransporter = transporter;
+    cachedConfigKey = configKey;
+    initializationPromise = null;
+    return transporter;
+  })();
+
+  return initializationPromise;
+}
+
+/**
+ * Verify SMTP configuration and live transporter connectivity.
+ * Does not call transporter.verify() on every call - only validates config.
  */
 async function verifySmtpConnection() {
-  const transporter = getTransporter();
-  if (!transporter) return { success: false, reason: 'SMTP_NOT_CONFIGURED' };
+  const status = getSmtpConfigStatus();
+  if (!status.configured) {
+    return {
+      success: false,
+      ready: false,
+      reason: 'SMTP_NOT_CONFIGURED',
+      missing: status.missing,
+    };
+  }
+
+  if (status.mock) {
+    return { success: true, ready: true, mock: true };
+  }
+
   try {
-    await transporter.verify();
-    return { success: true };
+    // Just check if we can get a transporter (will initialize if needed)
+    await getTransporter();
+    return { success: true, ready: true, mock: false };
   } catch (err) {
-    return { success: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+    console.error('[EmailService] SMTP verification failed:', err.message);
+    return { success: false, ready: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+  }
+}
+
+function verifySendMailResult(info, recipient, isMock = false) {
+  if (!info || typeof info !== 'object') {
+    return { ok: false, reason: 'EMPTY_SEND_RESULT' };
+  }
+  const cleanRecipient = String(recipient || '').toLowerCase().trim();
+
+  if (Array.isArray(info.rejected) && info.rejected.some((r) => String(r).toLowerCase().trim() === cleanRecipient)) {
+    return { ok: false, reason: 'RECIPIENT_REJECTED' };
+  }
+
+  if (Array.isArray(info.accepted)) {
+    if (info.accepted.length === 0) {
+      return { ok: false, reason: 'NO_ACCEPTED_RECIPIENTS' };
+    }
+    return { ok: true };
+  }
+
+  if (isMock && info.messageId) {
+    return { ok: true };
+  }
+
+  return { ok: false, reason: 'UNCONFIRMED_DELIVERY_STATUS' };
+}
+
+async function sendVerifiedMail(mailOptions) {
+  const transporter = await getTransporter();
+  if (!transporter) {
+    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+  }
+
+  try {
+    const info = await transporter.sendMail(mailOptions);
+    const check = verifySendMailResult(info, mailOptions.to, false);
+    if (!check.ok) {
+      console.error('[EmailService] Mail server did not accept recipient:', check.reason);
+      return { sent: false, reason: 'SMTP_SEND_FAILED', error: check.reason };
+    }
+    return {
+      sent: true,
+      messageId: info.messageId || null,
+      accepted: info.accepted || [mailOptions.to],
+    };
+  } catch (err) {
+    // Check for connection-related errors that indicate transporter is unhealthy
+    if (err.code === 'ECONNECTION' || err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED' || 
+        err.message?.includes('connection') || err.message?.includes('timeout') ||
+        err.message?.includes('socket') || err.message?.includes('ECONNRESET')) {
+      console.error('[EmailService] SMTP connection error, invalidating transporter:', err.message);
+      cachedTransporter = null;
+      cachedConfigKey = '';
+      initializationPromise = null;
+    }
+    console.error('[EmailService] SMTP sendMail failed:', err.message);
+    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
+  }
+}
+
+function verifySendMailResult(info, recipient, isMock = false) {
+  if (!info || typeof info !== 'object') {
+    return { ok: false, reason: 'EMPTY_SEND_RESULT' };
+  }
+  const cleanRecipient = String(recipient || '').toLowerCase().trim();
+
+  if (Array.isArray(info.rejected) && info.rejected.some((r) => String(r).toLowerCase().trim() === cleanRecipient)) {
+    return { ok: false, reason: 'RECIPIENT_REJECTED' };
+  }
+
+  if (Array.isArray(info.accepted)) {
+    if (info.accepted.length === 0) {
+      return { ok: false, reason: 'NO_ACCEPTED_RECIPIENTS' };
+    }
+    return { ok: true };
+  }
+
+  if (isMock && info.messageId) {
+    return { ok: true };
+  }
+
+  return { ok: false, reason: 'UNCONFIRMED_DELIVERY_STATUS' };
+}
+
+async function sendVerifiedMail(mailOptions) {
+  const transporter = await getTransporter();
+  if (!transporter) {
+    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+  }
+
+  try {
+    const info = await transporter.sendMail(mailOptions);
+    const check = verifySendMailResult(info, mailOptions.to, false);
+    if (!check.ok) {
+      console.error('[EmailService] Mail server did not accept recipient:', check.reason);
+      return { sent: false, reason: 'SMTP_SEND_FAILED', error: check.reason };
+    }
+    return {
+      sent: true,
+      messageId: info.messageId || null,
+      accepted: info.accepted || [mailOptions.to],
+    };
+  } catch (err) {
+    // Check for connection-related errors that indicate transporter is unhealthy
+    if (err.code === 'ECONNECTION' || err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED' || 
+        err.message?.includes('connection') || err.message?.includes('timeout') ||
+        err.message?.includes('socket') || err.message?.includes('ECONNRESET')) {
+      console.error('[EmailService] SMTP connection error, invalidating transporter:', err.message);
+      cachedTransporter = null;
+      cachedConfigKey = '';
+      initializationPromise = null;
+    }
+    console.error('[EmailService] SMTP sendMail failed:', err.message);
+    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
   }
 }
 
@@ -83,15 +292,10 @@ async function sendAccountSetupEmail({ to, name, role, resetLink }) {
     return { sent: false, reason: 'MISSING_PARAMETERS' };
   }
 
-  // Block placeholder/test emails to prevent accidental real sends
-  if (isPlaceholderEmail(to)) {
-    console.warn('[EmailService] Blocked email to placeholder address:', to);
+  // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
+  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+    console.warn('[EmailService] Blocked email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
-  }
-
-  const transporter = getTransporter();
-  if (!transporter) {
-    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
 
   const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
@@ -130,12 +334,7 @@ async function sendAccountSetupEmail({ to, name, role, resetLink }) {
     `,
   };
 
-  try {
-    await transporter.sendMail(mailOptions);
-    return { sent: true };
-  } catch (err) {
-    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
-  }
+  return sendVerifiedMail(mailOptions);
 }
 
 /**
@@ -200,15 +399,10 @@ async function sendOtpEmail({ to, otp, schoolName, expiryMinutes = 5 }) {
     return { sent: false, reason: 'MISSING_PARAMETERS' };
   }
 
-  // Block placeholder/test emails to prevent accidental real sends
-  if (isPlaceholderEmail(to)) {
-    console.warn('[EmailService] Blocked OTP email to placeholder address:', to);
+  // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
+  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+    console.warn('[EmailService] Blocked OTP email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
-  }
-
-  const transporter = getTransporter();
-  if (!transporter) {
-    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
 
   const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
@@ -268,14 +462,7 @@ async function sendOtpEmail({ to, otp, schoolName, expiryMinutes = 5 }) {
     `,
   };
 
-  try {
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`[EmailService] OTP email sent successfully to ${to}, messageId: ${info.messageId}`);
-    return { sent: true, messageId: info.messageId };
-  } catch (err) {
-    console.error(`[EmailService] OTP email delivery failed to ${to}:`, err.message);
-    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
-  }
+  return sendVerifiedMail(mailOptions);
 }
 
 /**
@@ -287,15 +474,10 @@ async function sendResetLinkEmail({ to, resetLink, schoolName, expiryHours = 1 }
     return { sent: false, reason: 'MISSING_PARAMETERS' };
   }
 
-  // Block placeholder/test emails to prevent accidental real sends
-  if (isPlaceholderEmail(to)) {
-    console.warn('[EmailService] Blocked reset link email to placeholder address:', to);
+  // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
+  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+    console.warn('[EmailService] Blocked reset link email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
-  }
-
-  const transporter = getTransporter();
-  if (!transporter) {
-    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
 
   const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
@@ -358,14 +540,7 @@ async function sendResetLinkEmail({ to, resetLink, schoolName, expiryHours = 1 }
     `,
   };
 
-  try {
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`[EmailService] Reset link email sent successfully to ${to}, messageId: ${info.messageId}`);
-    return { sent: true, messageId: info.messageId };
-  } catch (err) {
-    console.error(`[EmailService] Reset link email delivery failed to ${to}:`, err.message);
-    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
-  }
+  return sendVerifiedMail(mailOptions);
 }
 
 module.exports = {
@@ -374,5 +549,6 @@ module.exports = {
   sendOtpEmail,
   sendResetLinkEmail,
   getTransporter,
+  getSmtpConfigStatus,
   verifySmtpConnection,
 };

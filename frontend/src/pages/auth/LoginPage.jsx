@@ -2,25 +2,41 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import ThemeToggle from '../../components/ThemeToggle';
-import { 
-  GraduationCap, 
-  Lock, 
-  Mail, 
-  ArrowRight, 
-  Eye, 
-  EyeOff, 
-  KeyRound, 
-  CheckCircle2, 
+import OtpInput from '../../components/OtpInput';
+import {
+  GraduationCap,
+  Lock,
+  Mail,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  KeyRound,
+  CheckCircle2,
   AlertCircle,
   Loader2,
   Shield,
   MailCheck,
   RotateCcw,
-  Send
+  Send,
 } from 'lucide-react';
 
+function shouldClearOtpOnError(errOrRes) {
+  const status = errOrRes?.response?.status;
+  const code = errOrRes?.response?.data?.errorCode || errOrRes?.errorCode;
+  if (!status || status >= 500) return false;
+  if (
+    code === 'OTP_INVALID' ||
+    code === 'OTP_INVALID_OR_EXPIRED' ||
+    code === 'OTP_MAX_ATTEMPTS' ||
+    code === 'INVALID_OTP_FORMAT'
+  ) {
+    return true;
+  }
+  return status === 400;
+}
+
 export default function LoginPage() {
-  const { login, loginWithGoogle, sendOtp, verifyOtp, resetPassword, sendResetLink, resetPasswordWithLink } = useAuth();
+  const { login, loginWithGoogle, sendOtp, verifyOtp, resetPassword, sendResetLink } = useAuth();
   const navigate = useNavigate();
 
   // Login form state
@@ -32,9 +48,9 @@ export default function LoginPage() {
   const [needsSetup, setNeedsSetup] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
 
-  // Password reset method: 'link' (default) | 'otp'
-  const [resetMethod, setResetMethod] = useState('link');
-  
+  // Password reset method: 'choose' | 'link' | 'otp'
+  const [resetMethod, setResetMethod] = useState('choose');
+
   // Email Link flow state
   const [linkEmail, setLinkEmail] = useState('');
   const [linkMessage, setLinkMessage] = useState('');
@@ -47,18 +63,41 @@ export default function LoginPage() {
   const [resetMessage, setResetMessage] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
-  const [otpFocusedIndex, setOtpFocusedIndex] = useState(0);
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
-  const otpInputsRef = useRef([]);
+  const verifyingRef = useRef(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const toggleForgotMode = (show) => {
+    setForgotMode(show);
+    setResetMethod('choose');
+    setOtpStep('email');
+    setLinkEmail('');
+    setLinkMessage('');
+    setLinkSent(false);
+    setResetEmail('');
+    setOtpDigits(['', '', '', '', '', '']);
+    setResetToken('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setResetMessage('');
+    setError('');
+    setResendCooldown(0);
+  };
 
   // Handle login submit
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setNeedsSetup(false);
 
@@ -82,7 +121,11 @@ export default function LoginPage() {
       if (err.response?.data?.needsSetup) {
         setNeedsSetup(true);
         setError('Primary Owner account is configured but requires initial password setup.');
-      } else if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
+      } else if (
+        err.code === 'auth/invalid-credential' ||
+        err.code === 'auth/wrong-password' ||
+        err.code === 'auth/user-not-found'
+      ) {
         setError('Invalid email/enrollment number or password.');
       } else {
         setError(err.response?.data?.message || err.message || 'Login failed. Please check your credentials.');
@@ -92,56 +135,24 @@ export default function LoginPage() {
     }
   };
 
-  // Start password reset - send OTP
-  const handleSendOtp = async (e) => {
-    e.preventDefault();
-    setError('');
-    setResetMessage('');
-    if (!resetEmail.trim()) {
-      setError('Please enter your registered email address.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail.trim())) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-    try {
-      setResetLoading(true);
-      const res = await sendOtp(resetEmail.trim());
-      if (res.success) {
-        setResetMessage(res.message || 'If an account with that email exists, a 6-digit OTP has been sent.');
-        setOtpStep('otp');
-        setOtpDigits(['', '', '', '', '', '']);
-        setOtpFocusedIndex(0);
-        startResendCooldown();
-      } else {
-        setError(res.message || 'Unable to send OTP.');
-      }
-    } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Unable to send OTP.');
-    } finally {
-      setResetLoading(false);
-    }
-  };
-
-  // Send Reset Link (DEFAULT METHOD)
+  // Send Reset Link
   const handleSendResetLink = async (e) => {
     e.preventDefault();
+    if (linkLoading) return;
     setError('');
     setLinkMessage('');
-    if (!linkEmail.trim()) {
-      setError('Please enter your registered email address.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(linkEmail.trim())) {
-      setError('Please enter a valid email address.');
+    const cleanEmail = linkEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid registered email address.');
       return;
     }
     try {
       setLinkLoading(true);
-      const res = await sendResetLink(linkEmail.trim());
+      const res = await sendResetLink(cleanEmail);
       if (res.success) {
-        setLinkMessage(res.message || 'If an account with that email exists, a password reset link has been sent.');
+        setLinkMessage(
+          res.message || 'If an account with that email exists, a password reset link has been sent.'
+        );
         setLinkSent(true);
       } else {
         setError(res.message || 'Unable to send reset link.');
@@ -153,58 +164,49 @@ export default function LoginPage() {
     }
   };
 
-  // Handle OTP input
-  const handleOtpChange = (index, value) => {
-    const numericValue = value.replace(/\D/g, '');
-    const newDigits = [...otpDigits];
-    newDigits[index] = numericValue;
-    setOtpDigits(newDigits);
-    
-    if (numericValue && index < 5) {
-      setOtpFocusedIndex(index + 1);
-    } else if (!numericValue && index > 0) {
-      setOtpFocusedIndex(index - 1);
-    }
-    
-    // Auto-verify when all 6 digits are filled
-    if (newDigits.every(d => d !== '')) {
-      setTimeout(() => handleVerifyOtp(), 100);
-    }
-  };
-
-  const handleOtpKeyDown = (index, e) => {
-    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
-      setOtpFocusedIndex(index - 1);
-    } else if (e.key === 'ArrowLeft' && index > 0) {
-      setOtpFocusedIndex(index - 1);
-    } else if (e.key === 'ArrowRight' && index < 5) {
-      setOtpFocusedIndex(index + 1);
-    }
-  };
-
-  const handlePaste = (e) => {
+  // Start OTP password reset
+  const handleSendOtp = async (e) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (pasted.length === 6) {
-      const newDigits = pasted.split('');
-      setOtpDigits(newDigits);
-      setOtpFocusedIndex(5);
-      setTimeout(() => handleVerifyOtp(), 100);
-    }
-  };
-
-  // Verify OTP
-  const handleVerifyOtp = async (e) => {
-    if (e && e.preventDefault) {
-      e.preventDefault();
-    }
-    const otp = otpDigits.join('');
-    if (otp.length !== 6) {
-      setError('Please enter the complete 6-digit OTP.');
+    if (resetLoading) return;
+    setError('');
+    setResetMessage('');
+    const cleanEmail = resetEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid registered email address.');
       return;
     }
     try {
       setResetLoading(true);
+      const res = await sendOtp(cleanEmail);
+      if (res.success) {
+        setResetMessage(res.message || 'If an account with that email exists, a 6-digit OTP has been sent.');
+        setOtpStep('otp');
+        setOtpDigits(['', '', '', '', '', '']);
+        setResendCooldown(60);
+      } else {
+        setError(res.message || 'Unable to send OTP.');
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || 'Unable to send OTP.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  // Verify OTP (single safe handler for both auto-submit & button submit)
+  const submitVerifyOtp = async (explicitCode) => {
+    if (verifyingRef.current || resetLoading) return;
+    const otp = String(explicitCode ?? otpDigits.join('')).replace(/\D/g, '');
+    if (otp.length !== 6) {
+      setError('Please enter the complete 6-digit OTP.');
+      return;
+    }
+
+    verifyingRef.current = true;
+    setResetLoading(true);
+    setError('');
+
+    try {
       const res = await verifyOtp(resetEmail.trim(), otp);
       if (res.success) {
         setResetToken(res.data?.resetToken || '');
@@ -215,28 +217,33 @@ export default function LoginPage() {
         setError('');
       } else {
         setError(res.message || 'Invalid OTP. Please try again.');
-        // Clear OTP on failure
-        setOtpDigits(['', '', '', '', '', '']);
-        setOtpFocusedIndex(0);
+        if (shouldClearOtpOnError(res)) {
+          setOtpDigits(['', '', '', '', '', '']);
+        }
       }
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'OTP verification failed.');
+      if (shouldClearOtpOnError(err)) {
+        setOtpDigits(['', '', '', '', '', '']);
+      }
     } finally {
+      verifyingRef.current = false;
       setResetLoading(false);
     }
   };
 
   // Resend OTP
   const handleResendOtp = async () => {
-    if (resendCooldown > 0) return;
+    if (resendCooldown > 0 || resetLoading) return;
+    setError('');
+    setResetMessage('');
     try {
       setResetLoading(true);
       const res = await sendOtp(resetEmail.trim());
       if (res.success) {
-        setResetMessage('A new OTP has been sent.');
+        setResetMessage('A new 6-digit OTP has been sent.');
         setOtpDigits(['', '', '', '', '', '']);
-        setOtpFocusedIndex(0);
-        startResendCooldown();
+        setResendCooldown(60);
       } else {
         setError(res.message || 'Unable to resend OTP.');
       }
@@ -247,22 +254,10 @@ export default function LoginPage() {
     }
   };
 
-  const startResendCooldown = () => {
-    setResendCooldown(60);
-    const timer = setInterval(() => {
-      setResendCooldown(prev => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  // Reset password with new password
+  // Complete password reset with OTP verification token
   const handleResetPassword = async (e) => {
     e.preventDefault();
+    if (resetLoading) return;
     setError('');
     if (!newPassword || !confirmPassword) {
       setError('Please fill in both password fields.');
@@ -278,17 +273,15 @@ export default function LoginPage() {
     }
     if (!resetToken) {
       setError('Session expired. Please start over.');
-      setResetMode('email');
+      setOtpStep('email');
       return;
     }
     try {
       setResetLoading(true);
       const res = await resetPassword(resetEmail.trim(), newPassword, confirmPassword, resetToken);
       if (res.success) {
-        setResetMessage('Password has been reset successfully. Redirecting to login...');
-        setTimeout(() => {
-          toggleForgotMode(false);
-        }, 2000);
+        setResetMessage('Password has been reset successfully. Returning to login...');
+        setTimeout(() => toggleForgotMode(false), 2000);
       } else {
         setError(res.message || 'Password reset failed.');
       }
@@ -298,57 +291,6 @@ export default function LoginPage() {
       setResetLoading(false);
     }
   };
-
-  // Toggle between login and forgot password
-  const toggleForgotMode = (show) => {
-    setForgotMode(show);
-    if (show) {
-      setResetMethod('email');
-      setResetEmail('');
-      setOtpDigits(['', '', '', '', '', '']);
-      setResetToken('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setResetMessage('');
-      setError('');
-      setResendCooldown(0);
-    } else {
-      setForgotMode(false);
-      setResetMethod('link');
-      setLinkEmail('');
-      setLinkMessage('');
-      setLinkSent(false);
-      setResetEmail('');
-      setOtpDigits(['', '', '', '', '', '']);
-      setResetToken('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setResetMessage('');
-      setError('');
-      setResendCooldown(0);
-    }
-  };
-
-  // Focus first OTP input when OTP step is active
-  useEffect(() => {
-    if (otpStep === 'otp') {
-      setTimeout(() => {
-        if (otpInputsRef.current[0]) {
-          otpInputsRef.current[0].focus();
-        }
-      }, 100);
-    }
-  }, [otpStep]);
-
-  // Resend cooldown timer
-  useEffect(() => {
-    if (resendCooldown > 0) {
-      const timer = setTimeout(() => {
-        setResendCooldown(prev => prev - 1);
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [resendCooldown]);
 
   return (
     <div className="min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-slate-50 dark:bg-slate-950 transition-colors">
@@ -364,14 +306,13 @@ export default function LoginPage() {
           St. Xavier Public School
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Integrated School, Accounts & Academic Result Portal
+          Integrated School, Accounts &amp; Academic Result Portal
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <div className="bg-white dark:bg-slate-900 py-8 px-6 sm:px-10 shadow-sm rounded-2xl border border-slate-200 dark:border-slate-800">
           {!forgotMode ? (
-            // LOGIN FORM
             <form className="space-y-4" onSubmit={handleSubmit}>
               {error && (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
@@ -452,17 +393,8 @@ export default function LoginPage() {
                 disabled={loading}
                 className="w-full flex justify-center items-center py-2.5 px-4 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 shadow-xs transition disabled:opacity-50 mt-2"
               >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                    Authenticating...
-                  </>
-                ) : (
-                  <>
-                    Sign In to Portal
-                    <ArrowRight className="w-4 h-4 ml-1.5" />
-                  </>
-                )}
+                {loading ? 'Authenticating...' : 'Sign In to Portal'}
+                <ArrowRight className="w-4 h-4 ml-1.5" />
               </button>
 
               <div className="relative my-3">
@@ -510,17 +442,16 @@ export default function LoginPage() {
               </button>
             </form>
           ) : (
-            // FORGOT PASSWORD FLOW - Method Selection + Two Methods
             <div className="space-y-4">
-              {/* Method Selection (shown when no method chosen yet) */}
-              {!linkSent && otpStep === 'email' && !resetToken && (
+              {/* STEP 0: METHOD SELECTION */}
+              {resetMethod === 'choose' && (
                 <div className="space-y-4">
                   <div className="flex items-center space-x-2 text-slate-800 dark:text-slate-200 justify-center mb-2">
                     <KeyRound className="w-4 h-4 text-indigo-600" />
                     <h3 className="text-sm font-bold">Choose Reset Method</h3>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
-                    Choose how you'd like to reset your password
+                    Choose how you&apos;d like to reset your password
                   </p>
 
                   {error && (
@@ -530,10 +461,13 @@ export default function LoginPage() {
                     </div>
                   )}
 
-                  {/* Email Link Method (DEFAULT/RECOMMENDED) */}
                   <button
                     type="button"
-                    onClick={() => { setResetMethod('link'); setError(''); setLinkMessage(''); }}
+                    onClick={() => {
+                      setResetMethod('link');
+                      setError('');
+                      setLinkMessage('');
+                    }}
                     disabled={linkLoading || resetLoading}
                     className="w-full flex items-center gap-3 p-4 rounded-xl border-2 border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/30 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-all"
                   >
@@ -541,16 +475,25 @@ export default function LoginPage() {
                       <Send className="w-5 h-5 text-white" />
                     </div>
                     <div className="flex-1 text-left">
-                      <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">Email Reset Link <span className="text-xs text-indigo-500 dark:text-indigo-400 ml-2">(Recommended)</span></p>
-                      <p className="text-xs text-indigo-500/80 dark:text-indigo-400/80 mt-0.5">Receive a secure link via email to reset your password</p>
+                      <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+                        Email Reset Link{' '}
+                        <span className="text-xs text-indigo-500 dark:text-indigo-400 ml-1">(Recommended)</span>
+                      </p>
+                      <p className="text-xs text-indigo-500/80 dark:text-indigo-400/80 mt-0.5">
+                        Receive a secure link via email to reset your password
+                      </p>
                     </div>
                     <Shield className="w-5 h-5 text-indigo-600 shrink-0" />
                   </button>
 
-                  {/* OTP Method (ALTERNATIVE) */}
                   <button
                     type="button"
-                    onClick={() => { setResetMethod('otp'); setError(''); setResetMessage(''); }}
+                    onClick={() => {
+                      setResetMethod('otp');
+                      setOtpStep('email');
+                      setError('');
+                      setResetMessage('');
+                    }}
                     disabled={linkLoading || resetLoading}
                     className="w-full flex items-center gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
                   >
@@ -559,9 +502,19 @@ export default function LoginPage() {
                     </div>
                     <div className="flex-1 text-left">
                       <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">OTP Verification</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Receive a 6-digit code via email</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Receive a 6-digit code via email
+                      </p>
                     </div>
                     <RotateCcw className="w-5 h-5 text-slate-400 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleForgotMode(false)}
+                    className="w-full py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                  >
+                    Back to Sign In
                   </button>
                 </div>
               )}
@@ -600,13 +553,26 @@ export default function LoginPage() {
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
                         Check your inbox (and spam folder) and click the link to reset your password.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => { setResetMethod('link'); setLinkSent(false); setLinkEmail(''); setLinkMessage(''); setError(''); }}
-                        className="mt-4 text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
-                      >
-                        Send Another Link
-                      </button>
+                      <div className="mt-4 flex items-center justify-center gap-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkSent(false);
+                            setLinkMessage('');
+                            setError('');
+                          }}
+                          className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                        >
+                          Send Another Link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleForgotMode(false)}
+                          className="text-xs text-slate-500 hover:underline"
+                        >
+                          Back to Sign In
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <form className="space-y-4" onSubmit={handleSendResetLink}>
@@ -649,7 +615,11 @@ export default function LoginPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => { setResetMethod('link'); setLinkSent(false); setLinkEmail(''); setLinkMessage(''); setError(''); }}
+                          onClick={() => {
+                            setResetMethod('choose');
+                            setError('');
+                            setLinkMessage('');
+                          }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                         >
                           Back
@@ -663,19 +633,44 @@ export default function LoginPage() {
               {/* OTP METHOD FLOW */}
               {resetMethod === 'otp' && (
                 <div className="space-y-4">
-                  {/* Progress indicator */}
                   <div className="flex items-center justify-center gap-2 mb-2">
-                    <div className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
-                      otpStep === 'email' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'
-                    }`}>1</div>
-                    <div className={`w-16 h-0.5 rounded ${otpStep !== 'email' ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-700'}`}></div>
-                    <div className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
-                      otpStep === 'otp' ? 'bg-indigo-600 text-white' : otpStep === 'password' ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-400'
-                    }`}>2</div>
-                    <div className={`w-16 h-0.5 rounded ${otpStep === 'password' ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-700'}`}></div>
-                    <div className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
-                      otpStep === 'password' ? 'bg-indigo-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-400'
-                    }`}>3</div>
+                    <div
+                      className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
+                        otpStep === 'email' ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      1
+                    </div>
+                    <div
+                      className={`w-16 h-0.5 rounded ${
+                        otpStep !== 'email' ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-700'
+                      }`}
+                    />
+                    <div
+                      className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
+                        otpStep === 'otp'
+                          ? 'bg-indigo-600 text-white'
+                          : otpStep === 'password'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-400'
+                      }`}
+                    >
+                      2
+                    </div>
+                    <div
+                      className={`w-16 h-0.5 rounded ${
+                        otpStep === 'password' ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-700'
+                      }`}
+                    />
+                    <div
+                      className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
+                        otpStep === 'password'
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-400'
+                      }`}
+                    >
+                      3
+                    </div>
                   </div>
 
                   <div className="flex items-center space-x-2 text-slate-800 dark:text-slate-200 justify-center mb-2">
@@ -691,7 +686,7 @@ export default function LoginPage() {
 
                   <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
                     {otpStep === 'email' && 'Enter your registered email to receive a 6-digit OTP'}
-                    {otpStep === 'otp' && 'Enter the 6-digit code sent to your email'}
+                    {otpStep === 'otp' && 'Enter or paste the 6-digit code sent to your email'}
                     {otpStep === 'password' && 'Create a new password for your account'}
                   </p>
 
@@ -751,7 +746,11 @@ export default function LoginPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => { setResetMethod('link'); setError(''); setResetMessage(''); setOtpStep('email'); setResetEmail(''); }}
+                          onClick={() => {
+                            setResetMethod('choose');
+                            setError('');
+                            setResetMessage('');
+                          }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                         >
                           Back
@@ -762,31 +761,23 @@ export default function LoginPage() {
 
                   {/* STEP 2: OTP VERIFICATION */}
                   {otpStep === 'otp' && (
-                    <form className="space-y-4" onSubmit={handleVerifyOtp}>
-                      <div className="flex items-center justify-center gap-2">
-                        {otpDigits.map((digit, index) => (
-                          <input
-                            key={index}
-                            ref={(el) => { otpInputsRef.current[index] = el; }}
-                            type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            maxLength={1}
-                            value={digit}
-                            onChange={(e) => handleOtpChange(index, e.target.value)}
-                            onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                            onPaste={handlePaste}
-                            onFocus={() => setOtpFocusedIndex(index)}
-                            className={`w-10 h-12 text-center text-xl font-bold rounded-lg border-2 transition-all ${
-                              digit ? 'bg-emerald-50 border-emerald-400 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 
-                              index === otpFocusedIndex ? 'bg-indigo-50 border-indigo-400 dark:bg-indigo-950' : 
-                              'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700'
-                            }`}
-                            autoComplete="one-time-code"
-                            aria-label={`OTP digit ${index + 1}`}
-                          />
-                        ))}
-                      </div>
+                    <form
+                      className="space-y-4"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        submitVerifyOtp(otpDigits.join(''));
+                      }}
+                    >
+                      <OtpInput
+                        value={otpDigits}
+                        onChange={(nextDigits) => {
+                          setOtpDigits(nextDigits);
+                          if (error) setError('');
+                        }}
+                        onComplete={(code) => submitVerifyOtp(code)}
+                        disabled={resetLoading}
+                        hasError={Boolean(error)}
+                      />
 
                       <div className="text-center text-xs text-slate-500 dark:text-slate-400">
                         OTP sent to <strong className="text-slate-700 dark:text-slate-300">{resetEmail}</strong>
@@ -799,24 +790,15 @@ export default function LoginPage() {
                           onClick={handleResendOtp}
                           className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 disabled:opacity-50"
                         >
-                          {resendCooldown > 0 ? (
-                            <>
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              Resend in {resendCooldown}s
-                            </>
-                          ) : (
-                            <>
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              Resend OTP
-                            </>
-                          )}
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
                         </button>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
-                          disabled={resetLoading || otpDigits.some(d => !d)}
+                          disabled={resetLoading || otpDigits.some((d) => !d)}
                           className="flex-1 py-2 px-4 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
                         >
                           {resetLoading ? (
@@ -833,7 +815,12 @@ export default function LoginPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => { setOtpStep('email'); setError(''); setResetMessage(''); setOtpDigits(['', '', '', '', '', '']); }}
+                          onClick={() => {
+                            setOtpStep('email');
+                            setError('');
+                            setResetMessage('');
+                            setOtpDigits(['', '', '', '', '', '']);
+                          }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                         >
                           Back
@@ -921,14 +908,12 @@ export default function LoginPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => { 
-                            setResetMethod('link'); 
-                            setError(''); 
-                            setResetMessage(''); 
-                            setNewPassword(''); 
-                            setConfirmPassword(''); 
-                            setShowNewPassword(false); 
-                            setShowConfirmPassword(false);
+                          onClick={() => {
+                            setOtpStep('email');
+                            setError('');
+                            setResetMessage('');
+                            setNewPassword('');
+                            setConfirmPassword('');
                           }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                         >

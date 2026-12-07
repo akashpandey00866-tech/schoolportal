@@ -22,12 +22,12 @@ const otpSchema = new mongoose.Schema(
     resetToken: {
       type: String,
       required: function() { return this.purpose === 'password_reset_token'; },
-      index: true,
-      select: false, // Never returned in queries by default
+      select: false, // Stores SHA-256 hash of opaque reset token; unique sparse index declared below
     },
     attempts: {
       type: Number,
       default: 0,
+      min: 0,
       max: 5,
     },
     maxAttempts: {
@@ -109,9 +109,27 @@ function generateOtp() {
   return String(num % 1000000).padStart(6, '0');
 }
 
+/**
+ * Generate a cryptographically secure opaque reset token (64 hex chars)
+ */
+function generateResetToken() {
+  const crypto = require('crypto');
+  return crypto.randomBytes(32).toString('hex');
+}
+
+/**
+ * Hash an opaque reset token with SHA-256 before database storage/lookup
+ */
+function hashResetToken(rawToken) {
+  const crypto = require('crypto');
+  return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+}
+
 module.exports = {
   Otp: mongoose.model('Otp', otpSchema),
   hashOtp,
   verifyOtp,
   generateOtp,
+  generateResetToken,
+  hashResetToken,
 };

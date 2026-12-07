@@ -6,6 +6,33 @@ let connectionState = {
   mode: 'unconfigured', // 'mongodb' | 'disconnected' | 'unconfigured'
   lastError: null,
 };
+let listenersAttached = false;
+
+function attachConnectionListeners() {
+  if (listenersAttached) return;
+  listenersAttached = true;
+
+  mongoose.connection.on('connected', () => {
+    connectionState = { connected: true, mode: 'mongodb', lastError: null };
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    connectionState = { connected: true, mode: 'mongodb', lastError: null };
+    console.log(`[MongoDB] Reconnected to database: ${config.mongodb.dbName}`);
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    connectionState.connected = false;
+    connectionState.mode = config.mongodb.uri ? 'disconnected' : 'unconfigured';
+  });
+
+  mongoose.connection.on('error', (err) => {
+    connectionState.connected = false;
+    connectionState.mode = config.mongodb.uri ? 'disconnected' : 'unconfigured';
+    connectionState.lastError = err?.message || 'MongoDB connection error';
+    console.error('[MongoDB] Connection error:', connectionState.lastError);
+  });
+}
 
 async function connectMongoDB(uriOverride = null) {
   const uri = uriOverride || config.mongodb.uri;
@@ -17,6 +44,8 @@ async function connectMongoDB(uriOverride = null) {
     };
     return false;
   }
+
+  attachConnectionListeners();
 
   try {
     if (mongoose.connection.readyState === 1) {
@@ -34,7 +63,7 @@ async function connectMongoDB(uriOverride = null) {
       mode: 'mongodb',
       lastError: null,
     };
-    console.log(`[MongoDB] Connected to database: ${config.mongodb.dbName}`);
+    console.log(`[MongoDB] Connected to database: ${mongoose.connection.db?.databaseName || config.mongodb.dbName}`);
     return true;
   } catch (err) {
     connectionState = {

@@ -1,10 +1,9 @@
-const { auth, isUsingLiveFirebase } = require('../config/firebase');
+const { auth, db, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
 const { isMongoConnected } = require('../config/database');
 const { User } = require('../models/User');
 const config = require('../config/env');
 const jwt = require('jsonwebtoken');
 const { recordSecurityEvent } = require('../services/auditService');
-const { canAccessPortal } = require('../services/authorizationService');
 
 function derivePortalAccess(role, isOwner, existing = []) {
   if (isOwner || role === 'super_admin') {
@@ -90,43 +89,83 @@ async function authenticate(req, res, next) {
         (!isUsingLiveFirebase() || decodedToken.email_verified === true)
     );
 
-    if (!isMongoConnected()) {
-      return res.status(503).json({
-        success: false,
-        message: 'Database service unavailable. MongoDB connection is required.',
-        errorCode: 'MONGODB_UNAVAILABLE',
-      });
-    }
+    let userData = null;
 
-    let mongoUser = await User.findOne({ firebaseUid: uid });
-    if (!mongoUser && email) {
-      mongoUser = await User.findOne({ email });
-    }
+    if (isMongoConnected()) {
+      let mongoUser = await User.findOne({ firebaseUid: uid });
+      if (!mongoUser && email) {
+        mongoUser = await User.findOne({ email });
+      }
 
-    if (!mongoUser) {
-      if (isOwnerEmail) {
-        mongoUser = await User.create({
-          firebaseUid: uid,
-          email,
-          fullName: decodedToken.name || 'Primary Owner',
-          role: 'super_admin',
-          isOwner: true,
-          isActive: true,
-          portalAccess: derivePortalAccess('super_admin', true),
-          emailVerified: Boolean(decodedToken.email_verified),
-          inviteStatus: 'ACTIVE',
-        });
-      } else {
+      if (mongoUser && !mongoUser.firebaseUid && isUsingLiveFirebase() && uid) {
+        mongoUser.firebaseUid = uid;
+        if (decodedToken.email_verified && !mongoUser.emailVerified) {
+          mongoUser.emailVerified = true;
+        }
+        await mongoUser.save();
+      }
+
+      if (!mongoUser) {
+        if (isOwnerEmail) {
+          mongoUser = await User.create({
+            firebaseUid: uid,
+            email,
+            fullName: decodedToken.name || 'Primary Owner',
+            role: 'super_admin',
+            isOwner: true,
+            isActive: true,
+            portalAccess: derivePortalAccess('super_admin', true),
+            emailVerified: Boolean(decodedToken.email_verified),
+            inviteStatus: 'ACTIVE',
+          });
+        } else {
+          await recordSecurityEvent(req, {
+            action: 'UNREGISTERED_USER_ACCESS',
+            status: 'DENIED',
+            module: 'auth',
+            userId: uid,
+            reason: 'Identity has no approved MongoDB user profile.',
+            details: { email },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Account not registered or invited in the School Portal. Contact administrator.',
+            errorCode: 'USER_NOT_PROVISIONED',
+          });
+        }
+      }
+
+      if (isOwnerEmail && (mongoUser.role !== 'super_admin' || !mongoUser.isOwner)) {
+        mongoUser.role = 'super_admin';
+        mongoUser.isOwner = true;
+        mongoUser.portalAccess = derivePortalAccess('super_admin', true);
+        await mongoUser.save();
+      }
+
+      userData = mongoUser.toJSON();
+      userData._id = mongoUser._id;
+    } else if (config.nodeEnv === 'test') {
+      // Deterministic offline test fallback ONLY in NODE_ENV=test when MongoDB is not connected
+      let userSnap = await db.collection(COLLECTIONS.USERS).doc(uid).get();
+      if (!userSnap.exists && email) {
+        const byEmail = await db.collection(COLLECTIONS.USERS).where('email', '==', email).get();
+        if (!byEmail.empty) userSnap = byEmail.docs[0];
+      }
+      if (!userSnap.exists) {
         return res.status(403).json({
           success: false,
           message: 'Account not registered or invited in the School Portal. Contact administrator.',
           errorCode: 'USER_NOT_PROVISIONED',
         });
       }
+      userData = { id: userSnap.id, ...userSnap.data() };
+    } else {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable. MongoDB connection is required.',
+        errorCode: 'MONGODB_UNAVAILABLE',
+      });
     }
-
-    const userData = mongoUser.toJSON();
-    userData._id = mongoUser._id;
 
     if (userData.isActive === false) {
       return res.status(403).json({

@@ -90,6 +90,7 @@ const userSchema = new mongoose.Schema(
     gender: { type: String, default: 'Not Specified' },
     photoUrl: { type: String, default: '' },
     photoPublicId: { type: String, default: '' },
+    passwordHash: { type: String, select: false },
   },
   {
     timestamps: true,
@@ -99,6 +100,7 @@ const userSchema = new mongoose.Schema(
         ret.id = ret._id.toString();
         ret.uid = ret.firebaseUid || ret.legacyId || ret.id;
         ret.name = ret.fullName;
+        delete ret.passwordHash;
         return ret;
       },
     },

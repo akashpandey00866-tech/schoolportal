@@ -255,14 +255,10 @@ async function startServer() {
   } else {
     const status = getDatabaseStatus();
     if (config.isProduction) {
-      throw new Error(`[Production Startup Blocked] MongoDB connection is required in production. (${status.lastError || status.mode})`);
+      throw new Error(`[Production Startup Blocked] MongoDB connection failed: ${status.lastError || status.mode}. MongoDB connection is required in production. Check your MONGODB_URI credentials in .env and ensure the database user exists in MongoDB Atlas with correct permissions.`);
     }
-    if (status.mode === 'unconfigured') {
-      console.log('[Startup] MongoDB not configured — running with local JSON store.');
-    } else {
-      console.warn('[Startup] MongoDB connection failed:', status.lastError);
-      console.warn('[Startup] Falling back to local JSON store.');
-    }
+    console.warn('[Startup] MongoDB connection failed:', status.lastError);
+    console.warn('[Startup] DEVELOPMENT ONLY: Falling back to local JSON store.');
   }
 
   if (config.isProduction && !isUsingLiveFirebase()) {
