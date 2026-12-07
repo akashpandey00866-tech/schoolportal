@@ -10,6 +10,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import api from '../../services/api';
+import { isFeatureEnabled } from '../../config';
 import { useAuth } from '../../context/AuthContext';
 import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
 import { downloadReceiptPDF } from '../../services/receiptPdfService';
@@ -20,6 +21,7 @@ const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function StudentOnlinePayments() {
   const { user } = useAuth();
+  const razorpayEnabled = isFeatureEnabled('enableRazorpay');
   const [profile, setProfile] = useState(null);
   const [fees, setFees] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -42,7 +44,9 @@ export default function StudentOnlinePayments() {
         api.get('/accounts/student-fees'),
         api.get('/accounts/fee-payments'),
         api.get('/settings'),
-        api.get('/accounts/razorpay/config'),
+        razorpayEnabled
+          ? api.get('/accounts/razorpay/config')
+          : Promise.resolve({ data: { success: true, data: { configured: false, mode: 'disabled' } } }),
       ]);
 
       let hasError = false;
@@ -109,7 +113,7 @@ export default function StudentOnlinePayments() {
 
   const handlePayNow = async (e) => {
     e.preventDefault();
-    if (!selectedFee || paymentState === 'processing' || !razorpayStatus.configured) return;
+    if (!razorpayEnabled || !selectedFee || paymentState === 'processing' || !razorpayStatus.configured) return;
 
     const amt = Number(payAmount);
     if (!Number.isFinite(amt) || amt <= 0 || amt > Number(selectedFee.pendingBalance || 0)) {
@@ -194,10 +198,14 @@ export default function StudentOnlinePayments() {
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            {razorpayStatus.configured ? (
+            <ShieldCheck className={`w-4 h-4 ${razorpayEnabled && razorpayStatus.configured ? 'text-emerald-600' : 'text-amber-600'}`} />
+            {razorpayEnabled && razorpayStatus.configured ? (
               <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                 Razorpay Gateway Ready ({razorpayStatus.mode === 'live' ? 'Live' : 'Test Mode'})
+              </span>
+            ) : !razorpayEnabled ? (
+              <span className="text-amber-700 dark:text-amber-400 font-medium">
+                Online payments temporarily disabled
               </span>
             ) : (
               <span className="text-amber-700 dark:text-amber-400 font-medium">
@@ -272,7 +280,7 @@ export default function StudentOnlinePayments() {
             <div>
               <button
                 type="submit"
-                disabled={!razorpayStatus.configured || !selectedFee || selectedFee.pendingBalance <= 0 || paymentState === 'processing'}
+                disabled={!razorpayEnabled || !razorpayStatus.configured || !selectedFee || selectedFee.pendingBalance <= 0 || paymentState === 'processing'}
                 className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition"
               >
                 <CreditCard className="w-3.5 h-3.5" />

@@ -1,4 +1,5 @@
 import api from './api';
+import { isFeatureEnabled } from '../config';
 
 let sdkPromise = null;
 
@@ -33,6 +34,10 @@ export async function payFeeWithRazorpay({
   onError,
 }) {
   try {
+    if (!isFeatureEnabled('enableRazorpay')) {
+      throw new Error('Online fee payments are currently disabled.');
+    }
+
     const loaded = await loadRazorpayScript();
     if (!loaded || !window.Razorpay) {
       throw new Error('Unable to load Razorpay Checkout SDK. Check your internet connection.');
