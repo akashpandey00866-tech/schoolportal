@@ -90,18 +90,24 @@ if (config.isProduction && corsOrigins.length === 0) {
 }
 const allowedOrigins = corsOrigins.length > 0 ? corsOrigins : ['http://localhost:5173'];
 
-app.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests with no origin (mobile apps, curl, etc.)
+    // Allow requests with no origin (mobile apps, curl, Render health checks, etc.)
     if (!origin) return callback(null, true);
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error(`CORS: Origin ${origin} not allowed`));
+    const err = new Error(`CORS: Origin ${origin} not allowed`);
+    err.statusCode = 403;
+    err.errorCode = 'CORS_NOT_ALLOWED';
+    return callback(err);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key'],
   maxAge: 86400, // 24 hours
-}));
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Logging
 if (config.nodeEnv !== 'test') {
@@ -144,9 +150,11 @@ app.get('/api/health', (req, res) => {
   const mongoStatus = getDatabaseStatus();
   const firebaseStatus = isUsingLiveFirebase();
   const razorpayConfigured = Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+  const healthy = config.isProduction ? mongoStatus.connected && firebaseStatus : true;
 
-  res.json({
-    status: 'online',
+  res.status(healthy ? 200 : 503).json({
+    success: healthy,
+    status: healthy ? 'healthy' : 'unhealthy',
     timestamp: new Date().toISOString(),
     mode: config.nodeEnv,
     services: {

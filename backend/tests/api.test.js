@@ -44,7 +44,8 @@ describe('School Portal REST API Tests', () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.strictEqual(res.status, 200);
     const body = await res.json();
-    assert.strictEqual(body.status, 'online');
+    assert.strictEqual(body.success, true);
+    assert.strictEqual(body.status, 'healthy');
     assert.ok(body.services);
     assert.ok(body.services.mongodb);
     assert.ok(body.services.firebase);

@@ -21,8 +21,8 @@ if (isProduction) {
   if (process.env.RAZORPAY_MODE === 'live' && (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)) {
     throw new Error('[Config] Razorpay live mode requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET');
   }
-  if (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_PRIVATE_KEY || !process.env.FIREBASE_CLIENT_EMAIL) {
-    console.warn('[Config] Warning: Firebase Admin credentials not fully configured in production');
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT_PATH && (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_PRIVATE_KEY || !process.env.FIREBASE_CLIENT_EMAIL)) {
+    throw new Error('[Config] Production requires FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY');
   }
 }
 

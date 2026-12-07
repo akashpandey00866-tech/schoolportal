@@ -96,14 +96,24 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     ]);
 
     delete global.__MOCK_EMAIL_TRANSPORT;
-    const sendOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmail }),
-    });
-    assert.strictEqual(sendOtpRes.status, 503, 'send-otp must NOT return 200 when SMTP is unconfigured');
-    const otpBody = await sendOtpRes.json();
-    assert.strictEqual(otpBody.errorCode, 'SMTP_NOT_CONFIGURED');
+    const config = require('../src/config/env');
+    const savedHost = config.smtp.host;
+    const savedPass = config.smtp.pass;
+    try {
+      config.smtp.host = '';
+      config.smtp.pass = '';
+      const sendOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: testEmail }),
+      });
+      assert.strictEqual(sendOtpRes.status, 503, 'send-otp must NOT return 200 when SMTP is unconfigured');
+      const otpBody = await sendOtpRes.json();
+      assert.strictEqual(otpBody.errorCode, 'SMTP_NOT_CONFIGURED');
+    } finally {
+      config.smtp.host = savedHost;
+      config.smtp.pass = savedPass;
+    }
 
     // Also verify transporter.verify() auth/connection failure reports not-ready (503 SMTP_UNAVAILABLE)
     const { verifySmtpConnection } = require('../src/services/emailService');

@@ -126,15 +126,22 @@ function getTransporter() {
     try {
       await transporter.verify();
       console.log('[EmailService] SMTP connection pool established and verified');
+      cachedTransporter = transporter;
+      cachedConfigKey = configKey;
+      return transporter;
     } catch (err) {
+      if (typeof transporter.close === 'function') {
+        try {
+          transporter.close();
+        } catch (_) {}
+      }
+      cachedTransporter = null;
+      cachedConfigKey = '';
       console.error('[EmailService] Initial SMTP verification failed:', err.message);
       throw new Error(`SMTP_VERIFICATION_FAILED: ${err.message}`);
+    } finally {
+      initializationPromise = null;
     }
-
-    cachedTransporter = transporter;
-    cachedConfigKey = configKey;
-    initializationPromise = null;
-    return transporter;
   })();
 
   return initializationPromise;
@@ -156,6 +163,13 @@ async function verifySmtpConnection() {
   }
 
   if (status.mock) {
+    if (typeof global.__MOCK_EMAIL_TRANSPORT?.verify === 'function') {
+      try {
+        await global.__MOCK_EMAIL_TRANSPORT.verify();
+      } catch (err) {
+        return { success: false, ready: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+      }
+    }
     return { success: true, ready: true, mock: true };
   }
 
@@ -194,14 +208,21 @@ function verifySendMailResult(info, recipient, isMock = false) {
 }
 
 async function sendVerifiedMail(mailOptions) {
-  const transporter = await getTransporter();
+  let transporter = null;
+  try {
+    transporter = await getTransporter();
+  } catch (err) {
+    return { sent: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+  }
+
   if (!transporter) {
     return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
 
+  const isMock = Boolean(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT);
   try {
     const info = await transporter.sendMail(mailOptions);
-    const check = verifySendMailResult(info, mailOptions.to, false);
+    const check = verifySendMailResult(info, mailOptions.to, isMock);
     if (!check.ok) {
       console.error('[EmailService] Mail server did not accept recipient:', check.reason);
       return { sent: false, reason: 'SMTP_SEND_FAILED', error: check.reason };
@@ -213,67 +234,21 @@ async function sendVerifiedMail(mailOptions) {
     };
   } catch (err) {
     // Check for connection-related errors that indicate transporter is unhealthy
-    if (err.code === 'ECONNECTION' || err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED' || 
-        err.message?.includes('connection') || err.message?.includes('timeout') ||
-        err.message?.includes('socket') || err.message?.includes('ECONNRESET')) {
+    if (
+      err.code === 'ECONNECTION' ||
+      err.code === 'ETIMEDOUT' ||
+      err.code === 'ECONNREFUSED' ||
+      err.message?.includes('connection') ||
+      err.message?.includes('timeout') ||
+      err.message?.includes('socket') ||
+      err.message?.includes('ECONNRESET')
+    ) {
       console.error('[EmailService] SMTP connection error, invalidating transporter:', err.message);
-      cachedTransporter = null;
-      cachedConfigKey = '';
-      initializationPromise = null;
-    }
-    console.error('[EmailService] SMTP sendMail failed:', err.message);
-    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
-  }
-}
-
-function verifySendMailResult(info, recipient, isMock = false) {
-  if (!info || typeof info !== 'object') {
-    return { ok: false, reason: 'EMPTY_SEND_RESULT' };
-  }
-  const cleanRecipient = String(recipient || '').toLowerCase().trim();
-
-  if (Array.isArray(info.rejected) && info.rejected.some((r) => String(r).toLowerCase().trim() === cleanRecipient)) {
-    return { ok: false, reason: 'RECIPIENT_REJECTED' };
-  }
-
-  if (Array.isArray(info.accepted)) {
-    if (info.accepted.length === 0) {
-      return { ok: false, reason: 'NO_ACCEPTED_RECIPIENTS' };
-    }
-    return { ok: true };
-  }
-
-  if (isMock && info.messageId) {
-    return { ok: true };
-  }
-
-  return { ok: false, reason: 'UNCONFIRMED_DELIVERY_STATUS' };
-}
-
-async function sendVerifiedMail(mailOptions) {
-  const transporter = await getTransporter();
-  if (!transporter) {
-    return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
-  }
-
-  try {
-    const info = await transporter.sendMail(mailOptions);
-    const check = verifySendMailResult(info, mailOptions.to, false);
-    if (!check.ok) {
-      console.error('[EmailService] Mail server did not accept recipient:', check.reason);
-      return { sent: false, reason: 'SMTP_SEND_FAILED', error: check.reason };
-    }
-    return {
-      sent: true,
-      messageId: info.messageId || null,
-      accepted: info.accepted || [mailOptions.to],
-    };
-  } catch (err) {
-    // Check for connection-related errors that indicate transporter is unhealthy
-    if (err.code === 'ECONNECTION' || err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED' || 
-        err.message?.includes('connection') || err.message?.includes('timeout') ||
-        err.message?.includes('socket') || err.message?.includes('ECONNRESET')) {
-      console.error('[EmailService] SMTP connection error, invalidating transporter:', err.message);
+      if (typeof cachedTransporter?.close === 'function') {
+        try {
+          cachedTransporter.close();
+        } catch (_) {}
+      }
       cachedTransporter = null;
       cachedConfigKey = '';
       initializationPromise = null;
