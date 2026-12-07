@@ -118,6 +118,9 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/setup-owner" element={<OwnerSetupPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/admin-dashboard" element={<Navigate to="/admin" replace />} />
+            <Route path="/student-dashboard" element={<Navigate to="/student" replace />} />
+            <Route path="/teacher-dashboard" element={<Navigate to="/teacher" replace />} />
 
             {/* Authenticated Portals Layout */}
             <Route element={<PortalLayout />}>
