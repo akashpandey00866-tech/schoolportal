@@ -88,7 +88,17 @@ const config = {
     mode: (process.env.RAZORPAY_MODE || 'test').toLowerCase(),
   },
 
-  // Optional SMTP Email configuration for account invitations & password reset
+  // Primary email delivery configuration (Resend HTTPS API for production)
+  // SMTP below remains optional for local development only when Resend is not configured.
+  email: {
+    provider: (process.env.EMAIL_PROVIDER || '').trim().toLowerCase(),
+    from: (process.env.EMAIL_FROM || '').trim(),
+    resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
+    resendBaseUrl: (process.env.RESEND_BASE_URL || '').trim(),
+    timeoutMs: Number(process.env.EMAIL_TIMEOUT_MS || 15000),
+  },
+
+  // Optional SMTP Email configuration for local development only
   smtp: {
     host: (process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT || 587),

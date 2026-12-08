@@ -96,10 +96,17 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     ]);
 
     delete global.__MOCK_EMAIL_TRANSPORT;
+    delete global.__MOCK_RESEND_CLIENT;
     const config = require('../src/config/env');
     const savedHost = config.smtp.host;
     const savedPass = config.smtp.pass;
+    const savedResendKey = config.email.resendApiKey;
+    const savedEmailFrom = config.email.from;
+    const savedEmailProvider = config.email.provider;
     try {
+      config.email.provider = '';
+      config.email.resendApiKey = '';
+      config.email.from = '';
       config.smtp.host = '';
       config.smtp.pass = '';
       const sendOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
@@ -113,6 +120,9 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     } finally {
       config.smtp.host = savedHost;
       config.smtp.pass = savedPass;
+      config.email.resendApiKey = savedResendKey;
+      config.email.from = savedEmailFrom;
+      config.email.provider = savedEmailProvider;
     }
 
     // Also verify transporter.verify() auth/connection failure reports not-ready (503 SMTP_UNAVAILABLE)

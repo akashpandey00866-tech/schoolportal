@@ -1,9 +1,31 @@
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
 const config = require('../config/env');
 
 let cachedTransporter = null;
 let cachedConfigKey = '';
 let initializationPromise = null;
+
+let cachedResendClient = null;
+let cachedResendKey = '';
+let verifiedResendCache = null;
+let resendVerifyPromise = null;
+
+const RESEND_VERIFY_CACHE_TTL_MS = 5 * 60 * 1000;
+const CONSUMER_UNVERIFIED_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.in',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'icloud.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+]);
 
 /**
  * List of known placeholder/test email patterns that should never receive real emails.
@@ -32,12 +54,120 @@ const PLACEHOLDER_EMAIL_PATTERNS = [
 function isPlaceholderEmail(email) {
   if (!email || typeof email !== 'string') return false;
   const normalized = email.toLowerCase().trim();
-  return PLACEHOLDER_EMAIL_PATTERNS.some(pattern => pattern.test(normalized));
+  return PLACEHOLDER_EMAIL_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+function hashValue(val) {
+  return crypto.createHash('sha256').update(String(val || '')).digest('hex');
+}
+
+function extractSenderAddress(fromValue) {
+  const raw = String(fromValue || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/<([^<>]+)>/);
+  return (match ? match[1] : raw).toLowerCase().trim();
+}
+
+function isValidEmailAddress(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+}
+
+function extractEmailDomain(email) {
+  const clean = extractSenderAddress(email);
+  const atIdx = clean.lastIndexOf('@');
+  return atIdx > 0 ? clean.slice(atIdx + 1).toLowerCase() : '';
+}
+
+function isProductionRuntime() {
+  return Boolean(config.isProduction || process.env.NODE_ENV === 'production');
+}
+
+function resolveEmailProvider() {
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
+    return 'mock';
+  }
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RESEND_CLIENT) {
+    return 'resend';
+  }
+  // Production MUST strictly use Resend HTTPS API (Render Free blocks outbound SMTP ports 25/465/587).
+  if (isProductionRuntime()) {
+    return 'resend';
+  }
+  const explicit = String(config.email?.provider || '').trim().toLowerCase();
+  if (explicit === 'resend') return 'resend';
+  if (explicit === 'smtp') return 'smtp';
+  if (config.email?.resendApiKey || config.email?.from) {
+    return 'resend';
+  }
+  return 'smtp';
+}
+
+function getResendConfigStatus() {
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RESEND_CLIENT) {
+    const emailCfg = config.email || {};
+    const fromAddr = extractSenderAddress(emailCfg.from);
+    if (!emailCfg.from || !isValidEmailAddress(fromAddr)) {
+      return {
+        provider: 'resend',
+        configured: false,
+        mock: false,
+        missing: ['EMAIL_FROM'],
+        reason: 'EMAIL_NOT_CONFIGURED',
+      };
+    }
+    return { provider: 'resend', configured: true, mock: true, missing: [] };
+  }
+
+  const emailCfg = config.email || {};
+  const missing = [];
+  if (!emailCfg.resendApiKey) missing.push('RESEND_API_KEY');
+  if (!emailCfg.from) missing.push('EMAIL_FROM');
+
+  if (missing.length > 0) {
+    return {
+      provider: 'resend',
+      configured: false,
+      mock: false,
+      missing,
+      reason: 'EMAIL_NOT_CONFIGURED',
+    };
+  }
+
+  const senderEmail = extractSenderAddress(emailCfg.from);
+  if (!isValidEmailAddress(senderEmail)) {
+    return {
+      provider: 'resend',
+      configured: false,
+      mock: false,
+      missing: [],
+      reason: 'EMAIL_NOT_CONFIGURED',
+      error: 'EMAIL_FROM must contain a valid email address.',
+    };
+  }
+
+  const domain = extractEmailDomain(senderEmail);
+  if (CONSUMER_UNVERIFIED_DOMAINS.has(domain)) {
+    return {
+      provider: 'resend',
+      configured: false,
+      mock: false,
+      missing: [],
+      reason: 'RESEND_UNVERIFIED_SENDER_DOMAIN',
+      error: `Sender domain ${domain} cannot be verified for Resend. Configure EMAIL_FROM using your verified domain or onboarding@resend.dev.`,
+    };
+  }
+
+  return {
+    provider: 'resend',
+    configured: true,
+    mock: false,
+    missing: [],
+  };
 }
 
 function getSmtpConfigStatus() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
-    return { configured: true, mock: true, missing: [] };
+    return { provider: 'mock', configured: true, mock: true, missing: [] };
   }
 
   const smtp = config.smtp || {};
@@ -48,10 +178,370 @@ function getSmtpConfigStatus() {
   if (!smtp.pass) missing.push('SMTP_PASS');
 
   return {
+    provider: 'smtp',
     configured: missing.length === 0,
     mock: false,
     missing,
   };
+}
+
+function getEmailConfigStatus() {
+  const provider = resolveEmailProvider();
+  if (provider === 'mock') {
+    return { provider: 'mock', configured: true, mock: true, missing: [] };
+  }
+  if (provider === 'resend') {
+    return getResendConfigStatus();
+  }
+  return getSmtpConfigStatus();
+}
+
+function getConfiguredFromAddress() {
+  const provider = resolveEmailProvider();
+  if (provider === 'resend') {
+    return (config.email && config.email.from) || '';
+  }
+  return (config.smtp && config.smtp.from) || (config.email && config.email.from) || 'no-reply@schoolportal.local';
+}
+
+function clearEmailVerificationCache() {
+  verifiedResendCache = null;
+  resendVerifyPromise = null;
+  cachedResendClient = null;
+  cachedResendKey = '';
+}
+
+function getResendClient() {
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RESEND_CLIENT) {
+    return global.__MOCK_RESEND_CLIENT;
+  }
+
+  const status = getResendConfigStatus();
+  if (!status.configured) {
+    return null;
+  }
+
+  const apiKey = config.email.resendApiKey;
+  const baseUrl = config.email.resendBaseUrl || '';
+  const clientKey = `${hashValue(apiKey)}|${baseUrl}`;
+
+  if (cachedResendClient && cachedResendKey === clientKey) {
+    return cachedResendClient;
+  }
+
+  cachedResendClient = new Resend(apiKey, baseUrl ? { baseUrl } : undefined);
+  cachedResendKey = clientKey;
+  return cachedResendClient;
+}
+
+async function withTimeoutSignal(fn, timeoutMs) {
+  const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 15000;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer = null;
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      const err = new Error(`Email API request timed out after ${effectiveTimeout}ms`);
+      err.code = 'ETIMEDOUT';
+      err.isTimeout = true;
+      try {
+        controller.abort(err);
+      } catch (_) {}
+      reject(err);
+    }, effectiveTimeout);
+  });
+
+  try {
+    const result = await Promise.race([fn(controller.signal), timeoutPromise]);
+    if (timedOut) {
+      const err = new Error(`Email API request timed out after ${effectiveTimeout}ms`);
+      err.code = 'ETIMEDOUT';
+      err.isTimeout = true;
+      throw err;
+    }
+    return result;
+  } catch (err) {
+    if (timedOut || controller.signal.aborted) {
+      const timeoutErr = new Error(`Email API request timed out after ${effectiveTimeout}ms`);
+      timeoutErr.code = 'ETIMEDOUT';
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function verifyResendConnection() {
+  const status = getResendConfigStatus();
+  if (!status.configured) {
+    return {
+      success: false,
+      ready: false,
+      provider: 'resend',
+      reason: status.reason || 'EMAIL_NOT_CONFIGURED',
+      missing: status.missing,
+      ...(status.error ? { error: status.error } : {}),
+    };
+  }
+
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RESEND_CLIENT) {
+    if (typeof global.__MOCK_RESEND_CLIENT.verify === 'function') {
+      try {
+        const res = await withTimeoutSignal(
+          (signal) => global.__MOCK_RESEND_CLIENT.verify({ signal }),
+          config.email?.timeoutMs
+        );
+        if (res && res.ready === false) {
+          return {
+            success: false,
+            ready: false,
+            provider: 'resend',
+            reason: res.reason || 'RESEND_VERIFICATION_FAILED',
+            error: res.error || 'Resend verification failed.',
+          };
+        }
+      } catch (err) {
+        const reason = err?.isTimeout || err?.code === 'ETIMEDOUT' ? 'RESEND_TIMEOUT' : 'RESEND_VERIFICATION_FAILED';
+        return { success: false, ready: false, provider: 'resend', reason, error: err.message };
+      }
+    }
+    return { success: true, ready: true, provider: 'resend', mock: true };
+  }
+
+  const cacheKey = `${hashValue(config.email.resendApiKey)}|${config.email.from}|${config.email.resendBaseUrl || ''}`;
+  if (verifiedResendCache && verifiedResendCache.key === cacheKey && Date.now() < verifiedResendCache.expiresAt) {
+    return {
+      success: true,
+      ready: true,
+      provider: 'resend',
+      scope: verifiedResendCache.scope,
+      cached: true,
+    };
+  }
+
+  if (resendVerifyPromise) {
+    return resendVerifyPromise;
+  }
+
+  resendVerifyPromise = (async () => {
+    try {
+      const client = getResendClient();
+      if (!client) {
+        return {
+          success: false,
+          ready: false,
+          provider: 'resend',
+          reason: 'EMAIL_NOT_CONFIGURED',
+        };
+      }
+
+      const response = await withTimeoutSignal(
+        (signal) => client.domains.list({}, { signal }),
+        config.email?.timeoutMs
+      );
+
+      if (response?.error) {
+        const errName = String(response.error.name || '').toLowerCase();
+        const statusCode = response.error.statusCode ?? null;
+        const message = String(response.error.message || 'Resend API verification failed.');
+
+        // A sending_access key cannot call GET /domains and Resend explicitly returns restricted_api_key
+        // after validating the Bearer token; sending validation still enforces domain rules per email.
+        if (errName === 'restricted_api_key') {
+          verifiedResendCache = {
+            key: cacheKey,
+            scope: 'sending_only',
+            expiresAt: Date.now() + RESEND_VERIFY_CACHE_TTL_MS,
+          };
+          console.log('[EmailService] Resend sending-only API key verified');
+          return { success: true, ready: true, provider: 'resend', scope: 'sending_only' };
+        }
+
+        if (
+          errName === 'invalid_api_key' ||
+          errName === 'missing_api_key' ||
+          statusCode === 401
+        ) {
+          console.error('[EmailService] Resend authentication verification failed:', { statusCode, errName });
+          return {
+            success: false,
+            ready: false,
+            provider: 'resend',
+            reason: 'RESEND_AUTH_FAILED',
+            error: 'Invalid or revoked Resend API key.',
+          };
+        }
+
+        const reason = statusCode === null ? 'RESEND_UNAVAILABLE' : 'RESEND_VERIFICATION_FAILED';
+        console.error('[EmailService] Resend verification error:', { reason, statusCode, message });
+        return { success: false, ready: false, provider: 'resend', reason, error: message };
+      }
+
+      const domains = Array.isArray(response?.data?.data)
+        ? response.data.data
+        : Array.isArray(response?.data)
+          ? response.data
+          : null;
+
+      const senderDomain = extractEmailDomain(config.email.from);
+      if (senderDomain !== 'resend.dev' && Array.isArray(domains)) {
+        const matched = domains.find((d) => {
+          const domName = String(d?.name || '').toLowerCase().trim();
+          return domName && (senderDomain === domName || senderDomain.endsWith(`.${domName}`));
+        });
+        if (!matched) {
+          return {
+            success: false,
+            ready: false,
+            provider: 'resend',
+            reason: 'RESEND_DOMAIN_NOT_FOUND',
+            error: `Sender domain ${senderDomain} is not registered in Resend.`,
+          };
+        }
+        if (String(matched.status || '').toLowerCase() !== 'verified') {
+          return {
+            success: false,
+            ready: false,
+            provider: 'resend',
+            reason: 'RESEND_DOMAIN_UNVERIFIED',
+            error: `Sender domain ${senderDomain} is not verified in Resend (status: ${matched.status}).`,
+          };
+        }
+      }
+
+      verifiedResendCache = {
+        key: cacheKey,
+        scope: 'full_access',
+        expiresAt: Date.now() + RESEND_VERIFY_CACHE_TTL_MS,
+      };
+      console.log('[EmailService] Resend HTTPS API verified and ready');
+      return { success: true, ready: true, provider: 'resend', scope: 'full_access' };
+    } catch (err) {
+      const isTimeout = Boolean(err?.isTimeout || err?.code === 'ETIMEDOUT');
+      const reason = isTimeout ? 'RESEND_TIMEOUT' : 'RESEND_UNAVAILABLE';
+      console.error('[EmailService] Resend verification exception:', { reason, message: err.message });
+      return { success: false, ready: false, provider: 'resend', reason, error: err.message };
+    } finally {
+      resendVerifyPromise = null;
+    }
+  })();
+
+  return resendVerifyPromise;
+}
+
+async function sendViaResend(mailOptions) {
+  const status = getResendConfigStatus();
+  if (!status.configured) {
+    return {
+      sent: false,
+      provider: 'resend',
+      reason: status.reason || 'EMAIL_NOT_CONFIGURED',
+      ...(status.error ? { error: status.error } : {}),
+    };
+  }
+
+  const client = getResendClient();
+  if (!client) {
+    return { sent: false, provider: 'resend', reason: 'EMAIL_NOT_CONFIGURED' };
+  }
+
+  const fromAddress = mailOptions.from || getConfiguredFromAddress();
+  const recipient = String(mailOptions.to || '').trim();
+  if (!fromAddress || !recipient) {
+    return { sent: false, provider: 'resend', reason: 'MISSING_PARAMETERS' };
+  }
+
+  try {
+    const response = await withTimeoutSignal(
+      (signal) =>
+        client.emails.send(
+          {
+            from: fromAddress,
+            to: [recipient],
+            subject: mailOptions.subject,
+            text: mailOptions.text,
+            html: mailOptions.html,
+          },
+          { signal }
+        ),
+      config.email?.timeoutMs
+    );
+
+    if (response?.error) {
+      const errName = String(response.error.name || '').toLowerCase();
+      const statusCode = response.error.statusCode ?? null;
+      const errMessage = String(response.error.message || 'Resend rejected email request.');
+
+      if (statusCode === 401 || statusCode === 403 || errName === 'invalid_api_key') {
+        verifiedResendCache = null;
+      }
+
+      let reason = 'RESEND_SEND_FAILED';
+      if (errName === 'invalid_api_key' || errName === 'missing_api_key' || statusCode === 401) {
+        reason = 'RESEND_AUTH_FAILED';
+      } else if (
+        errName === 'validation_error' ||
+        errName === 'invalid_parameter' ||
+        errName === 'missing_required_field' ||
+        statusCode === 403 ||
+        statusCode === 422
+      ) {
+        reason = 'RESEND_VALIDATION_ERROR';
+      } else if (errName === 'rate_limit_exceeded' || errName === 'daily_quota_exceeded' || statusCode === 429) {
+        reason = 'RESEND_RATE_LIMITED';
+      } else if (statusCode === null) {
+        reason = 'RESEND_NETWORK_ERROR';
+      }
+
+      console.error('[EmailService] Resend rejected email delivery:', {
+        reason,
+        statusCode,
+        errName,
+        message: errMessage,
+      });
+
+      return {
+        sent: false,
+        provider: 'resend',
+        reason,
+        statusCode,
+        error: errMessage,
+      };
+    }
+
+    const messageId = response?.data?.id;
+    if (typeof messageId !== 'string' || messageId.trim() === '') {
+      console.error('[EmailService] Resend response missing message ID');
+      return {
+        sent: false,
+        provider: 'resend',
+        reason: 'UNCONFIRMED_DELIVERY_STATUS',
+        error: 'Resend API did not confirm delivery with a message ID.',
+      };
+    }
+
+    console.log('[EmailService] Resend email accepted:', { messageId });
+    return {
+      sent: true,
+      provider: 'resend',
+      messageId,
+      accepted: [recipient],
+    };
+  } catch (err) {
+    const isTimeout = Boolean(err?.isTimeout || err?.code === 'ETIMEDOUT');
+    const reason = isTimeout ? 'RESEND_TIMEOUT' : 'RESEND_NETWORK_ERROR';
+    console.error('[EmailService] Resend request failed:', { reason, message: err.message });
+    return {
+      sent: false,
+      provider: 'resend',
+      reason,
+      error: err.message,
+    };
+  }
 }
 
 /**
@@ -148,39 +638,57 @@ function getTransporter() {
 }
 
 /**
- * Verify SMTP configuration and live transporter connectivity.
- * Does not call transporter.verify() on every call - only validates config.
+ * Verify active email transport configuration and live connectivity.
+ * In production, uses Resend HTTPS API only; locally falls back to SMTP only if Resend is not configured.
  */
-async function verifySmtpConnection() {
+async function verifyEmailConnection() {
+  const provider = resolveEmailProvider();
+
+  if (provider === 'mock') {
+    if (typeof global.__MOCK_EMAIL_TRANSPORT?.verify === 'function') {
+      try {
+        await global.__MOCK_EMAIL_TRANSPORT.verify();
+      } catch (err) {
+        return { success: false, ready: false, provider: 'mock', reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+      }
+    }
+    return { success: true, ready: true, provider: 'mock', mock: true };
+  }
+
+  if (provider === 'resend') {
+    return verifyResendConnection();
+  }
+
   const status = getSmtpConfigStatus();
   if (!status.configured) {
     return {
       success: false,
       ready: false,
+      provider: 'smtp',
       reason: 'SMTP_NOT_CONFIGURED',
       missing: status.missing,
     };
   }
 
-  if (status.mock) {
-    if (typeof global.__MOCK_EMAIL_TRANSPORT?.verify === 'function') {
-      try {
-        await global.__MOCK_EMAIL_TRANSPORT.verify();
-      } catch (err) {
-        return { success: false, ready: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
-      }
-    }
-    return { success: true, ready: true, mock: true };
-  }
-
   try {
-    // Just check if we can get a transporter (will initialize if needed)
     await getTransporter();
-    return { success: true, ready: true, mock: false };
+    return { success: true, ready: true, provider: 'smtp', mock: false };
   } catch (err) {
     console.error('[EmailService] SMTP verification failed:', err.message);
-    return { success: false, ready: false, reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
+    return { success: false, ready: false, provider: 'smtp', reason: 'SMTP_VERIFICATION_FAILED', error: err.message };
   }
+}
+
+async function verifySmtpConnection() {
+  return verifyEmailConnection();
+}
+
+function shouldBlockPlaceholderRecipient(email) {
+  if (!isPlaceholderEmail(email)) return false;
+  if (process.env.NODE_ENV === 'test' && (global.__MOCK_EMAIL_TRANSPORT || global.__MOCK_RESEND_CLIENT)) {
+    return false;
+  }
+  return true;
 }
 
 function verifySendMailResult(info, recipient, isMock = false) {
@@ -208,6 +716,11 @@ function verifySendMailResult(info, recipient, isMock = false) {
 }
 
 async function sendVerifiedMail(mailOptions) {
+  const provider = resolveEmailProvider();
+  if (provider === 'resend') {
+    return sendViaResend(mailOptions);
+  }
+
   let transporter = null;
   try {
     transporter = await getTransporter();
@@ -225,10 +738,11 @@ async function sendVerifiedMail(mailOptions) {
     const check = verifySendMailResult(info, mailOptions.to, isMock);
     if (!check.ok) {
       console.error('[EmailService] Mail server did not accept recipient:', check.reason);
-      return { sent: false, reason: 'SMTP_SEND_FAILED', error: check.reason };
+      return { sent: false, provider: isMock ? 'mock' : 'smtp', reason: 'SMTP_SEND_FAILED', error: check.reason };
     }
     return {
       sent: true,
+      provider: isMock ? 'mock' : 'smtp',
       messageId: info.messageId || null,
       accepted: info.accepted || [mailOptions.to],
     };
@@ -254,7 +768,7 @@ async function sendVerifiedMail(mailOptions) {
       initializationPromise = null;
     }
     console.error('[EmailService] SMTP sendMail failed:', err.message);
-    return { sent: false, reason: 'SMTP_SEND_FAILED', error: err.message };
+    return { sent: false, provider: isMock ? 'mock' : 'smtp', reason: 'SMTP_SEND_FAILED', error: err.message };
   }
 }
 
@@ -268,12 +782,15 @@ async function sendAccountSetupEmail({ to, name, role, resetLink }) {
   }
 
   // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
-  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+  if (shouldBlockPlaceholderRecipient(to)) {
     console.warn('[EmailService] Blocked email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
   }
 
-  const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
+  const fromAddress = getConfiguredFromAddress();
+  if (!fromAddress) {
+    return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
+  }
   const displayRole = String(role || 'user').replace(/_/g, ' ');
   const safeName = name || 'User';
 
@@ -375,12 +892,15 @@ async function sendOtpEmail({ to, otp, schoolName, expiryMinutes = 5 }) {
   }
 
   // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
-  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+  if (shouldBlockPlaceholderRecipient(to)) {
     console.warn('[EmailService] Blocked OTP email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
   }
 
-  const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
+  const fromAddress = getConfiguredFromAddress();
+  if (!fromAddress) {
+    return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
+  }
   const safeSchoolName = schoolName || 'School Management Portal';
 
   const mailOptions = {
@@ -450,12 +970,15 @@ async function sendResetLinkEmail({ to, resetLink, schoolName, expiryHours = 1 }
   }
 
   // Block placeholder/test emails to prevent accidental real sends unless mock transport is active
-  if (isPlaceholderEmail(to) && !(process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT)) {
+  if (shouldBlockPlaceholderRecipient(to)) {
     console.warn('[EmailService] Blocked reset link email to placeholder address');
     return { sent: false, reason: 'PLACEHOLDER_EMAIL_BLOCKED' };
   }
 
-  const fromAddress = (config.smtp && config.smtp.from) || 'no-reply@schoolportal.local';
+  const fromAddress = getConfiguredFromAddress();
+  if (!fromAddress) {
+    return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
+  }
   const safeSchoolName = schoolName || 'School Management Portal';
 
   const mailOptions = {
@@ -524,6 +1047,11 @@ module.exports = {
   sendOtpEmail,
   sendResetLinkEmail,
   getTransporter,
+  getResendClient,
   getSmtpConfigStatus,
+  getResendConfigStatus,
+  getEmailConfigStatus,
+  verifyEmailConnection,
   verifySmtpConnection,
+  clearEmailVerificationCache,
 };

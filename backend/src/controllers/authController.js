@@ -8,7 +8,11 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { Otp, hashOtp, verifyOtp, generateOtp, generateResetToken, hashResetToken } = require('../models/Otp');
-const { sendOtpEmail, sendResetLinkEmail, verifySmtpConnection } = require('../services/emailService');
+const {
+  sendOtpEmail,
+  sendResetLinkEmail,
+  verifyEmailConnection,
+} = require('../services/emailService');
 
 function generateToken(payload, expiresIn = '24h') {
   if (!config.jwtSecret) {
@@ -535,15 +539,25 @@ async function ensureDatabaseReady(res) {
 }
 
 async function ensureSmtpReady(res) {
-  const smtpCheck = await verifySmtpConnection();
-  if (!smtpCheck.ready) {
-    const isUnconfigured = smtpCheck.reason === 'SMTP_NOT_CONFIGURED';
+  const emailCheck = await verifyEmailConnection();
+  if (!emailCheck.ready) {
+    const isUnconfigured =
+      emailCheck.reason === 'EMAIL_NOT_CONFIGURED' ||
+      emailCheck.reason === 'SMTP_NOT_CONFIGURED';
+    const errorCode =
+      emailCheck.reason === 'SMTP_NOT_CONFIGURED'
+        ? 'SMTP_NOT_CONFIGURED'
+        : isUnconfigured
+          ? 'EMAIL_NOT_CONFIGURED'
+          : emailCheck.provider === 'resend'
+            ? 'EMAIL_SERVICE_UNAVAILABLE'
+            : 'SMTP_UNAVAILABLE';
     res.status(503).json({
       success: false,
       message: isUnconfigured
         ? 'Email service is not configured. Please contact your administrator.'
         : 'Email delivery service is temporarily unavailable. Please try again later.',
-      errorCode: isUnconfigured ? 'SMTP_NOT_CONFIGURED' : 'SMTP_UNAVAILABLE',
+      errorCode,
     });
     return false;
   }

@@ -34,9 +34,9 @@ async function sendInvitation({ email, name, role }) {
   }
 
   if (resetLink) {
-    const smtpResult = await sendAccountSetupEmail({ to: email, name, role, resetLink });
-    if (smtpResult.sent) {
-      return { sent: true, provider: 'smtp', linkGenerated: true };
+    const emailResult = await sendAccountSetupEmail({ to: email, name, role, resetLink });
+    if (emailResult.sent) {
+      return { sent: true, provider: emailResult.provider || 'email', linkGenerated: true };
     }
   }
 
