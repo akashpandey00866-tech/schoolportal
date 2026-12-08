@@ -102,6 +102,35 @@ async function refundRazorpayPayment({ paymentId, amountInRupees, notes = {} }) 
   });
 }
 
+/**
+ * Fetch payment status from Razorpay API for reconciliation.
+ * Returns payment entity with status: captured, authorized, failed, pending, etc.
+ */
+async function fetchRazorpayPayment(paymentId) {
+  const client = getRazorpayClient();
+  if (!client) {
+    const err = new Error('Razorpay credentials are not configured.');
+    err.statusCode = 503;
+    err.errorCode = 'RAZORPAY_NOT_CONFIGURED';
+    throw err;
+  }
+  return client.payments.fetch(paymentId);
+}
+
+/**
+ * Fetch order status from Razorpay API for reconciliation.
+ */
+async function fetchRazorpayOrder(orderId) {
+  const client = getRazorpayClient();
+  if (!client) {
+    const err = new Error('Razorpay credentials are not configured.');
+    err.statusCode = 503;
+    err.errorCode = 'RAZORPAY_NOT_CONFIGURED';
+    throw err;
+  }
+  return client.orders.fetch(orderId);
+}
+
 module.exports = {
   isRazorpayConfigured,
   getRazorpayClient,
@@ -109,4 +138,6 @@ module.exports = {
   verifyWebhookSignature,
   createRazorpayOrder,
   refundRazorpayPayment,
+  fetchRazorpayPayment,
+  fetchRazorpayOrder,
 };

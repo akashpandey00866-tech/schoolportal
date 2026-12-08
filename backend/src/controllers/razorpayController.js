@@ -11,6 +11,8 @@ const {
   verifyPaymentSignature,
   verifyWebhookSignature,
   refundRazorpayPayment,
+  fetchRazorpayPayment,
+  fetchRazorpayOrder,
 } = require('../services/razorpayService');
 const {
   generateReceiptNumber,
@@ -473,6 +475,24 @@ async function handleWebhook(req, res) {
     const signature = req.headers['x-razorpay-signature'];
     const rawBody = req.rawBody || (Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body));
 
+    // Check if webhook secret is configured
+    if (!config.razorpay.webhookSecret) {
+      console.warn('[Webhook] RAZORPAY_WEBHOOK_SECRET not configured. Webhook verification cannot be performed.');
+      await recordSecurityEvent(req, {
+        action: 'RAZORPAY_WEBHOOK_SECRET_MISSING',
+        status: 'WARNING',
+        module: 'razorpay',
+        reason: 'Webhook received but RAZORPAY_WEBHOOK_SECRET is not configured. Cannot verify signature.',
+        details: { event: req.body?.event, eventId: req.body?.id },
+      });
+      // Return 503 to indicate webhook is not properly configured (not a signature mismatch)
+      return res.status(503).json({
+        success: false,
+        message: 'Webhook verification not configured. Set RAZORPAY_WEBHOOK_SECRET to enable webhook processing.',
+        errorCode: 'WEBHOOK_SECRET_MISSING',
+      });
+    }
+
     if (!verifyWebhookSignature(rawBody, signature)) {
       await recordSecurityEvent(req, {
         action: 'RAZORPAY_WEBHOOK_INVALID_SIGNATURE',
@@ -729,6 +749,233 @@ async function processRefund(req, res) {
   }
 }
 
+/**
+ * Payment Reconciliation Endpoint
+ * Fetches authoritative payment status from Razorpay and reconciles local records.
+ * Handles cases where browser closed before /verify, network errors, or user returns later.
+ */
+async function reconcilePayment(req, res) {
+  try {
+    const { orderId } = req.params;
+    if (!orderId) {
+      return res.status(400).json({ success: false, message: 'orderId is required.' });
+    }
+
+    // Find the payment intent in our database
+    let paymentDoc = null;
+    if (isMongoConnected()) {
+      paymentDoc = await FeePayment.findOne({ razorpayOrderId: orderId });
+    } else {
+      const snap = await db
+        .collection(COLLECTIONS.FEE_PAYMENTS)
+        .where('razorpayOrderId', '==', orderId)
+        .get();
+      if (!snap.empty) paymentDoc = { id: snap.docs[0].id, ...snap.docs[0].data() };
+    }
+
+    if (!paymentDoc) {
+      return res.status(404).json({ success: false, message: 'Payment intent not found for this order.' });
+    }
+
+    // Ownership check for student role
+    if (req.user.role === 'student' && !req.user.isOwner) {
+      const ownerId = String(paymentDoc.studentId || paymentDoc.legacyStudentId || '');
+      if (!req.user.studentId || ownerId !== String(req.user.studentId)) {
+        await recordSecurityEvent(req, {
+          action: 'UNAUTHORIZED_RECONCILE_ATTEMPT',
+          status: 'DENIED',
+          module: 'razorpay',
+          reason: 'Student attempted to reconcile another student\'s payment.',
+          details: { razorpayOrderId: orderId },
+        });
+        return res.status(403).json({ success: false, message: 'Forbidden: You can only reconcile your own payments.' });
+      }
+    }
+
+    // If already completed, return existing record (idempotent)
+    if (paymentDoc.status === 'COMPLETED') {
+      let existingReceipt = null;
+      if (isMongoConnected()) {
+        existingReceipt = await FeeReceipt.findOne({ paymentId: paymentDoc._id });
+      } else {
+        const snap = await db
+          .collection(COLLECTIONS.FEE_RECEIPTS)
+          .where('paymentId', '==', paymentDoc._id || paymentDoc.id)
+          .get();
+        if (!snap.empty) existingReceipt = { id: snap.docs[0].id, ...snap.docs[0].data() };
+      }
+      return res.json({
+        success: true,
+        message: 'Payment already reconciled.',
+        data: paymentDoc,
+        receipt: existingReceipt?.toJSON?.() || existingReceipt || null,
+        duplicate: true,
+      });
+    }
+
+    // If no razorpayPaymentId yet, we need to fetch from Razorpay using the order
+    let paymentId = paymentDoc.razorpayPaymentId;
+    let paymentEntity = null;
+
+    if (!paymentId) {
+      // Try to fetch order from Razorpay to get associated payment
+      try {
+        const orderEntity = await fetchRazorpayOrder(orderId);
+        // Razorpay order may have payments array or we need to fetch payments for order
+        if (orderEntity && orderEntity.payments && orderEntity.payments.length > 0) {
+          // Check for captured/authorized payments first (successful)
+          const capturedPayment = orderEntity.payments.find(p => p.status === 'captured' || p.status === 'authorized');
+          if (capturedPayment) {
+            paymentId = capturedPayment.id;
+            paymentEntity = capturedPayment;
+          } else {
+            // Check for failed payments
+            const failedPayment = orderEntity.payments.find(p => p.status === 'failed');
+            if (failedPayment) {
+              paymentId = failedPayment.id;
+              paymentEntity = failedPayment;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[Reconcile] Could not fetch order from Razorpay:', err.message);
+      }
+    }
+
+    // If we have a paymentId, fetch the authoritative payment status
+    if (paymentId) {
+      try {
+        paymentEntity = await fetchRazorpayPayment(paymentId);
+      } catch (err) {
+        console.warn('[Reconcile] Could not fetch payment from Razorpay:', err.message);
+      }
+    }
+
+    // If still no payment entity, check if order is paid (order.paid webhook equivalent)
+    if (!paymentEntity) {
+      try {
+        const orderEntity = await fetchRazorpayOrder(orderId);
+        if (orderEntity && orderEntity.status === 'paid') {
+          // Order is paid but we don't have payment details - this shouldn't happen normally
+          // but we can attempt to find payments for this order
+          return res.json({
+            success: false,
+            message: 'Order shows as paid but payment details not available. Please contact support.',
+            errorCode: 'RECONCILE_PAYMENT_NOT_FOUND',
+            data: { orderId, orderStatus: orderEntity.status },
+          });
+        }
+        if (orderEntity && orderEntity.status === 'created') {
+          return res.json({
+            success: false,
+            message: 'Payment not yet completed. Order status: created.',
+            errorCode: 'RECONCILE_PAYMENT_PENDING',
+            data: { orderId, orderStatus: orderEntity.status },
+          });
+        }
+        if (orderEntity && orderEntity.status === 'attempted') {
+          return res.json({
+            success: false,
+            message: 'Payment was attempted but not completed. Order status: attempted.',
+            errorCode: 'RECONCILE_PAYMENT_ATTEMPTED',
+            data: { orderId, orderStatus: orderEntity.status },
+          });
+        }
+      } catch (err) {
+        console.warn('[Reconcile] Could not fetch order status from Razorpay:', err.message);
+      }
+    }
+
+    // If we got a payment entity, check its status and reconcile
+    if (paymentEntity) {
+      const razorpayStatus = paymentEntity.status; // captured, authorized, failed, pending, refunded
+      const razorpayPaymentId = paymentEntity.id;
+
+      // Only reconcile if payment is captured (successful)
+      if (razorpayStatus === 'captured') {
+        // Verify the payment belongs to this order
+        if (paymentEntity.order_id !== orderId) {
+          return res.status(400).json({ success: false, message: 'Payment does not match order.' });
+        }
+
+        // Use existing settlement logic (idempotent)
+        const result = await settleRazorpayOrder({
+          orderId,
+          paymentId: razorpayPaymentId,
+          source: 'reconcile',
+          req,
+        });
+
+        return res.json({
+          success: true,
+          message: result.duplicate ? 'Payment already reconciled.' : 'Payment reconciled and receipt generated.',
+          data: result.payment,
+          receipt: result.receipt,
+          duplicate: result.duplicate,
+        });
+      }
+
+      // Handle failed payment
+      if (razorpayStatus === 'failed') {
+        // Update local record to FAILED if not already completed
+        if (isMongoConnected()) {
+          await FeePayment.updateOne(
+            { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
+            { $set: { status: 'FAILED', remarks: `Payment failed: ${paymentEntity.error_description || 'Unknown error'}` } }
+          );
+        } else {
+          const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
+          for (const d of snap.docs) {
+            if (d.data().status !== 'COMPLETED') {
+              await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
+                status: 'FAILED',
+                remarks: `Payment failed: ${paymentEntity.error_description || 'Unknown error'}`,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        }
+
+        return res.json({
+          success: false,
+          message: 'Payment failed at gateway.',
+          errorCode: 'RECONCILE_PAYMENT_FAILED',
+          data: { orderId, paymentId: razorpayPaymentId, error: paymentEntity.error_description },
+        });
+      }
+
+      // Handle authorized but not captured (should auto-capture within 5 days typically)
+      if (razorpayStatus === 'authorized') {
+        return res.json({
+          success: false,
+          message: 'Payment authorized but not yet captured. Will auto-capture or can be manually captured.',
+          errorCode: 'RECONCILE_PAYMENT_AUTHORIZED',
+          data: { orderId, paymentId: razorpayPaymentId, status: 'authorized' },
+        });
+      }
+
+      // Other statuses (pending, refunded, etc.)
+      return res.json({
+        success: false,
+        message: `Payment status: ${razorpayStatus}. No reconciliation action taken.`,
+        errorCode: 'RECONCILE_PAYMENT_STATUS_OTHER',
+        data: { orderId, paymentId: razorpayPaymentId, status: razorpayStatus },
+      });
+    }
+
+    // If we couldn't determine status from Razorpay
+    return res.status(503).json({
+      success: false,
+      message: 'Could not determine payment status from Razorpay. Please try again later or contact support.',
+      errorCode: 'RECONCILE_RAZORPAY_UNAVAILABLE',
+      data: { orderId },
+    });
+  } catch (error) {
+    console.error('[Reconcile Payment Error]:', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+}
+
 module.exports = {
   getRazorpayConfigStatus,
   createOrder,
@@ -736,4 +983,5 @@ module.exports = {
   handleWebhook,
   processRefund,
   settleRazorpayOrder,
+  reconcilePayment,
 };

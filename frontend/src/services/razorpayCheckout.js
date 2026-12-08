@@ -57,10 +57,13 @@ export async function payFeeWithRazorpay({
     const orderAmount = payload.amount ?? payload.order?.amount;
     const currency = payload.currency || payload.order?.currency || 'INR';
     const receiptNumber = payload.receiptNumber || payload.order?.receipt || studentFeeId;
-    const keyId = payload.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
+    const keyId = payload.keyId;
 
-    if (!orderId || !orderAmount || !keyId) {
-      throw new Error('Incomplete Razorpay order response from server.');
+    if (!orderId || !orderAmount) {
+      throw new Error('Incomplete Razorpay order response from server: missing orderId or amount.');
+    }
+    if (!keyId) {
+      throw new Error('Backend did not return a valid Razorpay Key ID. Checkout cannot proceed.');
     }
 
     const options = {
@@ -106,5 +109,19 @@ export async function payFeeWithRazorpay({
     rzp.open();
   } catch (err) {
     onError && onError(err);
+  }
+}
+
+/**
+ * Attempt to reconcile a payment by order ID.
+ * Useful when user returns to app after payment or after network error during verification.
+ * Calls the backend reconciliation endpoint which fetches authoritative status from Razorpay.
+ */
+export async function reconcilePayment(orderId) {
+  try {
+    const res = await api.post(`/accounts/razorpay/reconcile/${orderId}`);
+    return res.data;
+  } catch (err) {
+    throw new Error(err.response?.data?.message || err.message || 'Reconciliation failed.');
   }
 }

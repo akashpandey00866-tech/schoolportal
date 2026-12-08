@@ -10,5 +10,6 @@ router.get('/config', requireStudentOrAccounts, razorpayController.getRazorpayCo
 router.post('/orders', requireStudentOrAccounts, razorpayController.createOrder);
 router.post('/verify', requireStudentOrAccounts, razorpayController.verifyCheckoutPayment);
 router.post('/refund/:paymentId', requireSensitiveFinance, razorpayController.processRefund);
+router.post('/reconcile/:orderId', requireStudentOrAccounts, razorpayController.reconcilePayment);
 
 module.exports = router;
