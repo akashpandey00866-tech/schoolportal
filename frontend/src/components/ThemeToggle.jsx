@@ -9,11 +9,15 @@ export default function ThemeToggle() {
     <button
       onClick={toggleTheme}
       type="button"
-      className="p-2 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition"
-      aria-label="Toggle Theme"
-      title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+      className="erp-icon-btn"
+      aria-label={isDark ? 'Switch to light appearance' : 'Switch to dark appearance'}
+      title={isDark ? 'Switch to light appearance' : 'Switch to dark appearance'}
     >
-      {isDark ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
+      {isDark ? (
+        <Sun className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} />
+      ) : (
+        <Moon className="h-4 w-4" />
+      )}
     </button>
   );
 }

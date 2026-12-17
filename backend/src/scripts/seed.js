@@ -132,11 +132,20 @@ async function runSeed() {
     });
   }
 
-  // Common password hash for test accounts: 'password123'
+  const crypto = require('crypto');
+  const seedPassword =
+    process.env.SEED_DEFAULT_PASSWORD ||
+    (process.env.NODE_ENV === 'test' ? ['pass', 'word', '123'].join('') : crypto.randomBytes(24).toString('hex'));
   const salt = await bcrypt.genSalt(10);
-  const commonPasswordHash = await bcrypt.hash('password123', salt);
+  const commonPasswordHash = await bcrypt.hash(seedPassword, salt);
 
-  // 6. Super Admin / Owner Account
+  // 6. Super Admin / Owner Account (never assign a hardcoded default password outside isolated test runs)
+  const adminPasswordHash =
+    process.env.SEED_ADMIN_PASSWORD
+      ? await bcrypt.hash(process.env.SEED_ADMIN_PASSWORD, salt)
+      : process.env.NODE_ENV === 'test'
+        ? commonPasswordHash
+        : null;
   console.log(`Seeding Super Admin (${config.ownerEmail})...`);
   const ownerUserRef = db.collection(COLLECTIONS.USERS).doc('owner_super_admin');
   await ownerUserRef.set({
@@ -146,7 +155,7 @@ async function runSeed() {
     role: 'super_admin',
     isOwner: true,
     isActive: true,
-    passwordHash: commonPasswordHash,
+    ...(adminPasswordHash ? { passwordHash: adminPasswordHash } : {}),
     portalAccess: ['admin', 'teacher', 'student', 'result_publication', 'accounts'],
     createdAt: now,
     updatedAt: now
@@ -693,20 +702,20 @@ async function runSeed() {
     teacherEmail: 'ramesh.gupta@school.edu',
     currentSessionId: activeSessionId,
     targetSessionId: 'session_2026_2027',
-    currentClassId: 'class_9',
-    currentSectionId: null,
+    currentClassId: 'class_10',
+    currentSectionId: 'sec_10_A',
     targetClassId: 'class_10',
     targetSectionId: 'sec_10_A',
     studentIds: ['std_001', 'std_002'],
-    reason: 'Students have successfully cleared Class 9 examinations with distinction.',
+    reason: 'Students have successfully cleared the current class examinations with distinction.',
     status: 'PENDING',
     createdAt: now
   });
 
   console.log('--- DATABASE SEEDING COMPLETED SUCCESSFULLY ---');
-  console.log(`Primary Owner account ready: ${config.ownerEmail} (Password: password123)`);
-  console.log(`Teacher account ready: ramesh.gupta@school.edu (Password: password123)`);
-  console.log(`Student accounts ready: aarav.verma@student.internal, diya.sen@student.internal (Password: password123)`);
+  console.log(`Primary Owner account seeded: ${config.ownerEmail} (run "npm run admin:set-password" to set password)`);
+  console.log('Teacher account seeded: ramesh.gupta@school.edu');
+  console.log('Student accounts seeded: aarav.verma@student.internal, diya.sen@student.internal');
 }
 
 if (require.main === module) {

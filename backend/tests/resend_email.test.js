@@ -33,6 +33,10 @@ const originalIsProduction = config.isProduction;
 const testEmail = `resend.test.${process.pid}@schoolportal-verified.example`;
 const unrelatedEmail = `resend.other.${process.pid}@schoolportal-verified.example`;
 
+// OTP/reset-token storage has no JSON-file fallback, so this integration suite
+// cannot run without MongoDB. Local mode is covered by the fail-closed tests.
+const MONGO_AVAILABLE_FOR_TESTS = Boolean(config.mongodb.uri);
+
 function restoreConfig() {
   config.isProduction = originalIsProduction;
   Object.assign(config.email, originalEmailConfig);
@@ -40,7 +44,11 @@ function restoreConfig() {
   emailService.clearEmailVerificationCache();
 }
 
-describe('Resend HTTPS Email API Integration & Security Suite', () => {
+describe('Resend HTTPS Email API Integration & Security Suite', {
+  skip: MONGO_AVAILABLE_FOR_TESTS
+    ? false
+    : 'MONGODB_URI is not configured; email reset integration requires MongoDB',
+}, () => {
   before(async () => {
     await new Promise((resolve) => {
       mockResendServer = http.createServer(async (req, res) => {
@@ -123,8 +131,10 @@ describe('Resend HTTPS Email API Integration & Security Suite', () => {
     if (fs.existsSync(TEST_DB_FILE)) fs.unlinkSync(TEST_DB_FILE);
   });
 
-  test('Production refuses unconfigured Resend and never silently falls back to SMTP', async () => {
-    config.isProduction = true;
+  test('NODE_ENV=production refuses unconfigured email and never returns reset-link preview fields', async () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    config.isProduction = false;
     config.email.provider = '';
     config.email.resendApiKey = '';
     config.email.from = '';
@@ -132,19 +142,31 @@ describe('Resend HTTPS Email API Integration & Security Suite', () => {
     config.smtp.user = 'user@gmail.com';
     config.smtp.pass = 'local-app-pass';
 
-    const check = await emailService.verifyEmailConnection();
-    assert.strictEqual(check.ready, false);
-    assert.strictEqual(check.provider, 'resend');
-    assert.strictEqual(check.reason, 'EMAIL_NOT_CONFIGURED');
+    try {
+      const check = await emailService.verifyEmailConnection();
+      assert.strictEqual(check.ready, false);
+      assert.strictEqual(check.provider, 'resend');
+      assert.strictEqual(check.reason, 'EMAIL_NOT_CONFIGURED');
 
-    const res = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmail }),
-    });
-    assert.strictEqual(res.status, 503);
-    const body = await res.json();
-    assert.strictEqual(body.errorCode, 'EMAIL_NOT_CONFIGURED');
+      for (const pathname of ['/api/auth/forgot-password/send-otp', '/api/auth/forgot-password/send-link']) {
+        const res = await fetch(`${baseUrl}${pathname}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: testEmail }),
+        });
+        assert.strictEqual(res.status, 503);
+        const rawText = await res.text();
+        const body = JSON.parse(rawText);
+        assert.strictEqual(body.errorCode, 'EMAIL_NOT_CONFIGURED');
+        assert.strictEqual(body.devPreview, undefined);
+        assert.strictEqual(body.resetUrl, undefined);
+        assert.strictEqual(body.developmentResetLink, undefined);
+        assert.doesNotMatch(rawText, /devPreview|resetUrl|developmentResetLink|reset-password\?token=/i);
+      }
+    } finally {
+      process.env.NODE_ENV = previousNodeEnv;
+      restoreConfig();
+    }
   });
 
   test('Rejects consumer unverified sender domain like gmail.com for Resend', async () => {

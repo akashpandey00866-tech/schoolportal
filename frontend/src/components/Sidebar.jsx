@@ -1,6 +1,7 @@
 import React from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getPortalFromPath } from './erp/portalRoutes';
 import {
   LayoutDashboard,
   Users,
@@ -24,10 +25,20 @@ import {
   X
 } from 'lucide-react';
 
+const PORTAL_TITLES = {
+  admin: { label: 'Administration', caption: 'School operations' },
+  accounts: { label: 'Accounts & Finance', caption: 'Fees and ledgers' },
+  teacher: { label: 'Teacher Desk', caption: 'Teaching workspace' },
+  student: { label: 'Student Portal', caption: 'Personal record' },
+  result_publication: { label: 'Result Publication', caption: 'Verification desk' },
+};
+
 export default function Sidebar({ isOpen, onClose }) {
   const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const isAccountsStaff = user?.role === 'accounts_staff';
+  const portalKey = getPortalFromPath(location.pathname) || activePortal;
 
   const adminNav = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
@@ -43,12 +54,14 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Promotion System', path: '/admin/promotions', icon: ArrowUpRight },
     { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
     { name: 'School Settings', path: '/admin/settings', icon: Settings },
+    { name: 'School Profile & Website Settings', path: '/admin/school-profile', icon: Building2 },
+    { name: 'Public Website', path: '/admin/public-website', icon: FileText },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: History },
-    { group: 'ATTENDANCE MANAGEMENT' },
+    { group: 'Attendance management' },
     { name: 'Attendance Dashboard', path: '/admin/attendance', icon: Calendar },
     { name: 'Attendance History', path: '/admin/attendance/history', icon: History },
     { name: 'Attendance Reports', path: '/admin/attendance/reports', icon: BarChart3 },
-    { group: 'ACCOUNTS DEPARTMENT' },
+    { group: 'Accounts department' },
     { name: 'Accounts Dashboard', path: '/admin/accounts', icon: Wallet },
     { name: 'Fee Structures', path: '/admin/accounts/fee-structures', icon: FileCheck2 },
     { name: 'Student Fees', path: '/admin/accounts/student-fees', icon: FileText },
@@ -61,23 +74,23 @@ export default function Sidebar({ isOpen, onClose }) {
   ];
 
   const accountsNav = [
-    { group: 'ACCOUNTS DASHBOARD' },
+    { group: 'Accounts dashboard' },
     { name: 'Financial Overview', path: '/accounts', icon: Wallet },
-    { group: 'FEE MANAGEMENT' },
+    { group: 'Fee management' },
     { name: 'Fee Structures', path: '/accounts/fee-structures', icon: FileCheck2 },
     { name: 'Student Fee Assignment', path: '/accounts/student-fees', icon: FileText },
     { name: 'Fee Collection', path: '/accounts/fee-collection', icon: ClipboardList },
     { name: 'Receipts & History', path: '/accounts/receipts', icon: Receipt },
     { name: 'Discounts & Concessions', path: '/accounts/discounts', icon: ArrowUpRight },
-    { group: 'EXPENSE MANAGEMENT' },
+    { group: 'Expense management' },
     { name: 'Expenses & Categories', path: '/accounts/expenses', icon: Settings },
     ...(!isAccountsStaff
       ? [
-          { group: 'SALARY MANAGEMENT' },
+          { group: 'Salary management' },
           { name: 'Salary Processing & Slips', path: '/accounts/salaries', icon: Users },
         ]
       : []),
-    { group: 'FINANCIAL REPORTS' },
+    { group: 'Financial reports' },
     { name: 'Daily Collection Report', path: '/accounts/reports?type=daily_collection', icon: BarChart3 },
     { name: 'Monthly Collection Report', path: '/accounts/reports?type=monthly_collection', icon: BarChart3 },
     { name: 'Outstanding Fee Report', path: '/accounts/reports?type=outstanding_fees', icon: BarChart3 },
@@ -118,10 +131,12 @@ export default function Sidebar({ isOpen, onClose }) {
   ];
 
   let currentNav = adminNav;
-  if (activePortal === 'accounts') currentNav = accountsNav;
-  else if (activePortal === 'teacher') currentNav = teacherNav;
-  else if (activePortal === 'student') currentNav = studentNav;
-  else if (activePortal === 'result_publication') currentNav = publicationNav;
+  if (portalKey === 'accounts') currentNav = accountsNav;
+  else if (portalKey === 'teacher') currentNav = teacherNav;
+  else if (portalKey === 'student') currentNav = studentNav;
+  else if (portalKey === 'result_publication') currentNav = publicationNav;
+
+  const portal = PORTAL_TITLES[portalKey] || PORTAL_TITLES.admin;
 
   return (
     <>
@@ -129,54 +144,52 @@ export default function Sidebar({ isOpen, onClose }) {
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm lg:hidden"
           onClick={onClose}
+          aria-hidden="true"
         />
       )}
 
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-transform duration-200 ease-in-out lg:translate-x-0 lg:static lg:h-[calc(100vh-4rem)] flex flex-col ${
+        className={`erp-sidebar erp-scroll fixed bottom-0 left-0 top-0 z-50 flex w-64 flex-col overflow-hidden transition-transform duration-200 ease-out lg:static lg:h-[calc(100vh-4rem)] lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
+        aria-label="Portal navigation"
       >
-        <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-slate-800 lg:hidden">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Navigation Menu
-          </span>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="w-5 h-5" />
+        <div
+          className="flex items-center justify-between px-4 py-3.5 lg:hidden"
+          style={{ borderBottom: '1px solid var(--e-rule)' }}
+        >
+          <span className="erp-stat-label">Navigation</span>
+          <button type="button" onClick={onClose} className="erp-icon-btn" aria-label="Close navigation">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            Active Workspace
+        <div className="px-5 pb-4 pt-5">
+          <p className="erp-eyebrow">Workspace</p>
+          <h2 className="erp-side-title mt-2">{portal.label}</h2>
+          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+            {portal.caption}
           </p>
-          <div className="flex items-center justify-between mt-1">
-            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-              {activePortal === 'admin' && 'ADMINISTRATION'}
-              {activePortal === 'accounts' && 'ACCOUNTS & FINANCE'}
-              {activePortal === 'teacher' && 'TEACHER DESK'}
-              {activePortal === 'student' && 'STUDENT PORTAL'}
-              {activePortal === 'result_publication' && 'RESULT PUBLICATION'}
-            </span>
-            {isSuperAdmin && activePortal !== 'admin' && (
-              <button
-                onClick={() => switchPortal('admin')}
-                className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
-              >
-                Back to Admin
-              </button>
-            )}
-          </div>
+          {isSuperAdmin && portalKey !== 'admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                switchPortal('admin');
+                navigate('/admin');
+              }}
+              className="mt-3 text-[11px] font-medium underline-offset-2 hover:underline"
+              style={{ color: 'var(--e-brass-ink)' }}
+            >
+              Return to administration
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="erp-scroll flex-1 overflow-y-auto pb-4" aria-label="Main sections">
           {currentNav.map((item, idx) => {
             if (item.group) {
               return (
-                <div key={`grp_${idx}`} className="pt-3 pb-1 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div key={`grp_${idx}`} className="erp-side-group">
                   {item.group}
                 </div>
               );
@@ -197,27 +210,26 @@ export default function Sidebar({ isOpen, onClose }) {
                   item.path === '/publication'
                 }
                 onClick={() => onClose && onClose()}
-                className={({ isActive }) => {
-                  const activeState = hasQuery ? fullCurrent === item.path : isActive;
-                  return `flex items-center px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                    activeState
-                      ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 font-semibold shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-                  }`;
-                }}
+                className="erp-nav-link"
+                aria-current={
+                  (hasQuery ? fullCurrent === item.path : location.pathname === item.path)
+                    ? 'page'
+                    : undefined
+                }
               >
-                <Icon className="w-4 h-4 mr-3 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 <span className="truncate">{item.name}</span>
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-          <span>CBSE Academic Core</span>
-          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono text-[10px]">
-            v3.0
-          </span>
+        <div
+          className="flex items-center justify-between px-4 py-3 text-[10px]"
+          style={{ borderTop: '1px solid var(--e-rule)', color: 'var(--e-ink-muted)' }}
+        >
+          <span>Academic core</span>
+          <span className="erp-chip !text-[9px]">v3.0</span>
         </div>
       </aside>
     </>

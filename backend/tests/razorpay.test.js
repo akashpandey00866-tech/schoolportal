@@ -4,6 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 process.env.NODE_ENV = 'test';
+// This suite runs against the isolated local JSON store, not Atlas.
+process.env.MONGODB_URI = '';
 const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_razorpay_test_${process.pid}_${Date.now()}.json`);
 process.env.LOCAL_DB_FILE = TEST_DB_FILE;
 
@@ -53,18 +55,7 @@ before(async () => {
         return order;
       },
       fetch: async (orderId) => {
-        const order = mockOrders.get(orderId);
-        if (order) return order;
-        // Fallback for unknown orders
-        const seq = orderId.replace('order_test_', '');
-        return {
-          id: orderId,
-          amount: 100000,
-          currency: 'INR',
-          receipt: `REC-2026-${seq.padStart(5, '0')}`,
-          status: 'created',
-          payments: [],
-        };
+        return mockOrders.get(orderId) || null;
       },
     },
     payments: {
@@ -75,19 +66,7 @@ before(async () => {
         status: 'processed',
       }),
       fetch: async (paymentId) => {
-        const payment = mockPayments.get(paymentId);
-        if (payment) return payment;
-        // Fallback for unknown payments - return captured
-        return {
-          id: paymentId,
-          order_id: `order_test_${paymentId.replace('pay_valid_', '')}`,
-          amount: 100000,
-          currency: 'INR',
-          status: 'captured',
-          method: 'card',
-          captured: true,
-          created_at: Math.floor(Date.now() / 1000),
-        };
+        return mockPayments.get(paymentId) || null;
       },
     },
     // Test helper to associate payment with order
@@ -125,6 +104,14 @@ before(async () => {
           payment.status = status;
           payment.captured = status === 'captured';
         }
+      },
+      updatePayment: (paymentId, patch) => {
+        const payment = mockPayments.get(paymentId);
+        if (payment) Object.assign(payment, patch);
+      },
+      updateOrder: (orderId, patch) => {
+        const order = mockOrders.get(orderId);
+        if (order) Object.assign(order, patch);
       },
       reset: () => {
         mockOrders.clear();
@@ -294,6 +281,7 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     const orderId = ordBody.data.orderId;
     const paymentId = 'pay_valid_001';
     const sig = signPayment(orderId, paymentId);
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(orderId, paymentId, 'captured');
 
     // 1st verify
     const verifyRes = await fetch(`${baseUrl}/api/accounts/razorpay/verify`, {
@@ -406,6 +394,7 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
       event: 'order.paid',
       payload: { payment: { entity: { id: 'pay_final_01', order_id: ordBody.data.orderId } } },
     });
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(ordBody.data.orderId, 'pay_final_01', 'captured');
     const whRes = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signWebhook(whPayload) },
@@ -435,12 +424,20 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
   // Helper to reset student fee balance for reconciliation tests
   async function resetFeeBalance(feeId, balance) {
     const { db, COLLECTIONS } = require('../src/config/firebase');
-    // Reset student fee
+    const { clearCache } = require('../src/middleware/responseCacheMiddleware');
+    // Direct DB writes bypass the API's cache invalidation, so clear it here.
+    clearCache();
+    // Reset student fee. Keep netPayable - paidAmount === pendingBalance so the
+    // specification is not violated; otherwise the next payment would recompute
+    // pending from the full netPayable and jump far above the reset balance.
     const feeRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(feeId);
+    const feeSnap = await feeRef.get();
+    const netPayable = Number(feeSnap.data()?.netPayable || balance);
+    const resetPaidAmount = Math.max(0, netPayable - balance);
     await feeRef.update({
-      paidAmount: 0,
+      paidAmount: resetPaidAmount,
       pendingBalance: balance,
-      status: 'PENDING',
+      status: balance <= 0 ? 'PAID' : resetPaidAmount > 0 ? 'PARTIAL' : 'PENDING',
       updatedAt: new Date().toISOString(),
     });
     // Reset payment intents for this fee
@@ -559,7 +556,9 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
         headers: { Authorization: `Bearer ${student1Token}` },
       })
     ).json();
-    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending - 500 - 300); // from previous tests
+    // The helper reset the fee before this test, so only its own 300 payment
+    // is deducted. The duplicate reconcile must not deduct again.
+    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending - 300);
   });
 
   test('Reconcile endpoint returns 404 for non-existent order', async () => {
@@ -632,8 +631,8 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
         headers: { Authorization: `Bearer ${student1Token}` },
       })
     ).json();
-    // Balance should NOT change for failed payment
-    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending - 500 - 300 - 200 - 100);
+    // Balance should NOT change for failed payment.
+    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending);
   });
 
   test('Reconcile handles authorized but not captured payment', async () => {
@@ -685,5 +684,180 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     const body = await res.json();
     assert.strictEqual(body.success, false);
     assert.strictEqual(body.errorCode, 'RECONCILE_PAYMENT_PENDING');
+  });
+
+  test('Order creation rejects invalid minor-unit and non-scalar amounts', async () => {
+    for (const amount of [10.999, -5, 'abc', null, '']) {
+      const res = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+        body: JSON.stringify({ studentFeeId: targetFeeId, amount }),
+      });
+      assert.strictEqual(res.status, 400, `amount ${JSON.stringify(amount)} should be rejected`);
+      const body = await res.json();
+      assert.strictEqual(body.success, false);
+      assert.strictEqual(body.errorCode, 'INVALID_MONETARY_VALUE');
+    }
+  });
+
+  test('Authorized-only payment is not settled by verify or webhook', async () => {
+    await resetFeeBalance(targetFeeId, phase2InitialPending);
+    const ordBody = await (
+      await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+        body: JSON.stringify({ studentFeeId: targetFeeId, amount: 100 }),
+      })
+    ).json();
+    const orderId = ordBody.data.orderId;
+    const paymentId = `pay_auth_${orderId}`;
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(orderId, paymentId, 'authorized');
+
+    const verifyRes = await fetch(`${baseUrl}/api/accounts/razorpay/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signPayment(orderId, paymentId),
+      }),
+    });
+    assert.strictEqual(verifyRes.status, 400);
+    const verifyBody = await verifyRes.json();
+    assert.strictEqual(verifyBody.errorCode, 'RAZORPAY_PAYMENT_NOT_CAPTURED');
+
+    const whPayload = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: paymentId, order_id: orderId, status: 'captured', captured: true } } },
+    });
+    const whRes = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signWebhook(whPayload) },
+      body: whPayload,
+    });
+    assert.notStrictEqual(whRes.status, 200);
+
+    const feeAfter = await (
+      await fetch(`${baseUrl}/api/accounts/student-fees/${targetFeeId}`, {
+        headers: { Authorization: `Bearer ${student1Token}` },
+      })
+    ).json();
+    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending);
+  });
+
+  test('Amount, currency and order mismatches are rejected without settling', async () => {
+    await resetFeeBalance(targetFeeId, phase2InitialPending);
+    const makeOrder = async (amount) => {
+      const body = await (
+        await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+          body: JSON.stringify({ studentFeeId: targetFeeId, amount }),
+        })
+      ).json();
+      return body.data.orderId;
+    };
+    const verify = (orderId, paymentId) => fetch(`${baseUrl}/api/accounts/razorpay/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signPayment(orderId, paymentId),
+      }),
+    });
+
+    // Payment amount mismatch
+    const amountOrder = await makeOrder(100);
+    const amountPayment = `pay_amount_mismatch_${amountOrder}`;
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(amountOrder, amountPayment, 'captured');
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.updatePayment(amountPayment, { amount: 1 });
+    const amountRes = await verify(amountOrder, amountPayment);
+    assert.strictEqual(amountRes.status, 400);
+    assert.strictEqual((await amountRes.json()).errorCode, 'RAZORPAY_AMOUNT_MISMATCH');
+
+    // Currency mismatch
+    const currencyOrder = await makeOrder(100);
+    const currencyPayment = `pay_currency_mismatch_${currencyOrder}`;
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(currencyOrder, currencyPayment, 'captured');
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.updatePayment(currencyPayment, { currency: 'USD' });
+    const currencyRes = await verify(currencyOrder, currencyPayment);
+    assert.strictEqual(currencyRes.status, 400);
+    assert.strictEqual((await currencyRes.json()).errorCode, 'RAZORPAY_CURRENCY_MISMATCH');
+
+    // Payment belongs to a different order
+    const orderA = await makeOrder(100);
+    const orderB = await makeOrder(100);
+    const crossPayment = `pay_cross_order_${orderB}`;
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(orderA, crossPayment, 'captured');
+    const crossRes = await verify(orderB, crossPayment);
+    assert.strictEqual(crossRes.status, 400);
+    assert.strictEqual((await crossRes.json()).errorCode, 'RAZORPAY_ORDER_MISMATCH');
+
+    // Order amount mismatch: payment matches its own order but order amount was mutated
+    const mutatedOrder = await makeOrder(100);
+    const mutatedPayment = `pay_order_amount_${mutatedOrder}`;
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(mutatedOrder, mutatedPayment, 'captured');
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.updateOrder(mutatedOrder, { amount: 999 });
+    const orderRes = await verify(mutatedOrder, mutatedPayment);
+    assert.strictEqual(orderRes.status, 400);
+    assert.strictEqual((await orderRes.json()).errorCode, 'RAZORPAY_AMOUNT_MISMATCH');
+
+    const feeAfter = await (
+      await fetch(`${baseUrl}/api/accounts/student-fees/${targetFeeId}`, {
+        headers: { Authorization: `Bearer ${student1Token}` },
+      })
+    ).json();
+    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending);
+  });
+
+  test('Signed webhook with untrusted payload for unassociated payment fails closed', async () => {
+    await resetFeeBalance(targetFeeId, phase2InitialPending);
+    const ordBody = await (
+      await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+        body: JSON.stringify({ studentFeeId: targetFeeId, amount: 250 }),
+      })
+    ).json();
+    const orderId = ordBody.data.orderId;
+    const payload = JSON.stringify({
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_payload_only_fake',
+            order_id: orderId,
+            amount: 25000,
+            currency: 'INR',
+            status: 'captured',
+            captured: true,
+          },
+        },
+      },
+    });
+    const res = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signWebhook(payload) },
+      body: payload,
+    });
+    assert.strictEqual(res.status, 500);
+
+    const feeAfter = await (
+      await fetch(`${baseUrl}/api/accounts/student-fees/${targetFeeId}`, {
+        headers: { Authorization: `Bearer ${student1Token}` },
+      })
+    ).json();
+    assert.strictEqual(feeAfter.data.pendingBalance, phase2InitialPending);
+  });
+
+  test('Malformed captured webhook payload without payment entity is rejected', async () => {
+    const payload = JSON.stringify({ event: 'payment.captured', payload: {} });
+    const res = await fetch(`${baseUrl}/api/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signWebhook(payload) },
+      body: payload,
+    });
+    assert.strictEqual(res.status, 400);
   });
 });

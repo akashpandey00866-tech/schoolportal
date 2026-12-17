@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const FeePayment = require('../models/FeePayment');
 const StudentFee = require('../models/StudentFee');
@@ -206,7 +207,7 @@ async function generateReport(req, res) {
     });
   } catch (error) {
     console.error('[AccountsReport] Error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -423,7 +424,7 @@ async function generateReportExport(req, res) {
     return res.status(400).json({ success: false, message: 'Invalid format. Use pdf or excel.' });
   } catch (err) {
     console.error('[ReportExport] Error:', err);
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(err) });
   }
 }
 

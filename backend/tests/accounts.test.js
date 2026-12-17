@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 
 process.env.NODE_ENV = 'test';
+// This suite runs against the isolated local JSON store, not Atlas.
+process.env.MONGODB_URI = '';
 const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_accounts_test_${process.pid}_${Date.now()}.json`);
 process.env.LOCAL_DB_FILE = TEST_DB_FILE;
 

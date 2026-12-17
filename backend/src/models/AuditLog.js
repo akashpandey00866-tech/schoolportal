@@ -49,6 +49,8 @@ auditLogSchema.index({ actorUserId: 1, createdAt: -1 });
 auditLogSchema.index({ module: 1, action: 1, createdAt: -1 });
 auditLogSchema.index({ entityId: 1 });
 auditLogSchema.index({ status: 1, createdAt: -1 });
+auditLogSchema.index({ actorRole: 1, createdAt: -1 });
+auditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
 
 // Strictly enforce append-only immutability on auditLogs
 function blockAuditMutation() {

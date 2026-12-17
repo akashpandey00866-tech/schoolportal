@@ -1,4 +1,5 @@
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const ClassModel = require('../models/Class');
 const Section = require('../models/Section');
 const { recordAudit } = require('../services/auditService');
@@ -36,7 +37,7 @@ async function getClasses(req, res) {
 
     return res.json({ success: true, count: data.length, data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -64,7 +65,7 @@ async function getClassById(req, res) {
       },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -137,7 +138,7 @@ async function createClass(req, res) {
       data: result,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -176,7 +177,7 @@ async function updateClass(req, res) {
 
     return res.json({ success: true, message: 'Class updated successfully.', data: existing.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -209,7 +210,7 @@ async function deleteClass(req, res) {
 
     return res.json({ success: true, message: 'Class deactivated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -262,7 +263,7 @@ async function addSection(req, res) {
       data: created.toJSON(),
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -301,7 +302,7 @@ async function updateSection(req, res) {
 
     return res.json({ success: true, message: 'Section updated successfully.', data: existing.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

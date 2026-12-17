@@ -1,30 +1,100 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Student = require('../models/Student');
 const FeeStructure = require('../models/FeeStructure');
 const StudentFee = require('../models/StudentFee');
 const { calculateFeeBreakdown } = require('../services/feeCalculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { rupeesToPaise, paiseToRupees } = require('../services/moneyService');
+
+const CUSTOM_FEE_FIELDS = [
+  ['customTuitionFee', 'tuitionFee', 'tuitionFee'],
+  ['customAdmissionFee', 'admissionFee', 'admissionFee'],
+  ['customExaminationFee', 'examinationFee', 'examinationFee'],
+  ['customTransportFee', 'transportFee', 'transportFee'],
+  ['customLibraryFee', 'libraryFee', 'libraryFee'],
+  ['customMiscellaneousFee', 'miscellaneousFee', 'miscellaneousFee'],
+];
+
+function isFinanceAdmin(user) {
+  return Boolean(user && (user.isOwner || user.role === 'super_admin' || user.role === 'accounts_admin'));
+}
+
+function parseConcessionAmounts(body) {
+  const discountPaise = rupeesToPaise(body.discountAmount ?? 0, 'discountAmount');
+  const scholarshipPaise = rupeesToPaise(body.scholarshipAmount ?? 0, 'scholarshipAmount');
+  return {
+    discountPaise,
+    scholarshipPaise,
+    discountAmount: paiseToRupees(discountPaise, 'discountAmount'),
+    scholarshipAmount: paiseToRupees(scholarshipPaise, 'scholarshipAmount'),
+  };
+}
+
+function parseCustomFeeOverrides(body) {
+  const overrides = {};
+  let hasOverride = false;
+  for (const [requestField, componentKey] of CUSTOM_FEE_FIELDS) {
+    const raw = body[requestField];
+    if (raw === undefined || raw === null) continue;
+    const paise = rupeesToPaise(raw, requestField);
+    overrides[componentKey] = paiseToRupees(paise, requestField);
+    hasOverride = true;
+  }
+  return { overrides, hasOverride };
+}
+
+async function rejectUnauthorizedConcession(req, res, { discountPaise, scholarshipPaise, hasOverride, route }) {
+  if (isFinanceAdmin(req.user)) return false;
+  if (discountPaise === 0 && scholarshipPaise === 0 && !hasOverride) return false;
+  await recordSecurityEvent(req, {
+    action: 'UNAUTHORIZED_FEE_CONCESSION',
+    status: 'DENIED',
+    module: 'studentFees',
+    reason: 'Non-admin attempted to apply a concession or custom fee override.',
+    details: {
+      route,
+      discountAmount: paiseToRupees(discountPaise, 'discountAmount'),
+      scholarshipAmount: paiseToRupees(scholarshipPaise, 'scholarshipAmount'),
+      hasOverride,
+    },
+  });
+  res.status(403).json({
+    success: false,
+    message: 'Only owner, super admin, or accounts admin can apply concessions or custom fee overrides.',
+    errorCode: 'FINANCE_ADMIN_REQUIRED',
+  });
+  return true;
+}
+
+function buildFeeBreakdownForStructure(base, overrides, concession, paidAmount, dueDate) {
+  return calculateFeeBreakdown({
+    tuitionFee: overrides.tuitionFee ?? base.tuitionFee,
+    admissionFee: overrides.admissionFee ?? base.admissionFee,
+    examinationFee: overrides.examinationFee ?? base.examinationFee,
+    transportFee: overrides.transportFee ?? base.transportFee,
+    libraryFee: overrides.libraryFee ?? base.libraryFee,
+    miscellaneousFee: overrides.miscellaneousFee ?? base.miscellaneousFee,
+    discountAmount: concession.discountAmount,
+    scholarshipAmount: concession.scholarshipAmount,
+    paidAmount,
+    dueDate,
+  });
+}
 
 async function assignFeeStructureToStudent(req, res) {
   try {
     const user = req.user;
+    const body = req.body || {};
     const {
       studentId,
       feeStructureId,
       sessionId,
       academicYear,
-      discountAmount = 0,
-      scholarshipAmount = 0,
-      customTuitionFee,
-      customAdmissionFee,
-      customExaminationFee,
-      customTransportFee,
-      customLibraryFee,
-      customMiscellaneousFee,
       dueDate,
       notes = '',
-    } = req.body;
+    } = body;
 
     if (!studentId || !feeStructureId || !sessionId || !academicYear) {
       return res.status(400).json({
@@ -32,6 +102,15 @@ async function assignFeeStructureToStudent(req, res) {
         message: 'studentId, feeStructureId, sessionId, and academicYear are required.',
       });
     }
+
+    const concession = parseConcessionAmounts(body);
+    const { overrides, hasOverride } = parseCustomFeeOverrides(body);
+    if (await rejectUnauthorizedConcession(req, res, {
+      discountPaise: concession.discountPaise,
+      scholarshipPaise: concession.scholarshipPaise,
+      hasOverride,
+      route: 'assign',
+    })) return;
 
     if (isMongoConnected()) {
       const created = await withMongoTransaction(async (session) => {
@@ -56,18 +135,13 @@ async function assignFeeStructureToStudent(req, res) {
           throw err;
         }
 
-        const breakdown = calculateFeeBreakdown({
-          tuitionFee: customTuitionFee ?? fsDoc.tuitionFee,
-          admissionFee: customAdmissionFee ?? fsDoc.admissionFee,
-          examinationFee: customExaminationFee ?? fsDoc.examinationFee,
-          transportFee: customTransportFee ?? fsDoc.transportFee,
-          libraryFee: customLibraryFee ?? fsDoc.libraryFee,
-          miscellaneousFee: customMiscellaneousFee ?? fsDoc.miscellaneousFee,
-          discountAmount: Number(discountAmount),
-          scholarshipAmount: Number(scholarshipAmount),
-          paidAmount: 0,
-          dueDate: dueDate || fsDoc.dueDate,
-        });
+        const breakdown = buildFeeBreakdownForStructure(
+          fsDoc,
+          overrides,
+          concession,
+          0,
+          dueDate || fsDoc.dueDate
+        );
 
         const [doc] = await StudentFee.create(
           [
@@ -80,14 +154,14 @@ async function assignFeeStructureToStudent(req, res) {
               studentEnrollment: student.enrollmentNumber,
               classId: student.classId || fsDoc.classId,
               sectionId: student.sectionId || null,
-              tuitionFee: Number(customTuitionFee ?? fsDoc.tuitionFee),
-              admissionFee: Number(customAdmissionFee ?? fsDoc.admissionFee),
-              examinationFee: Number(customExaminationFee ?? fsDoc.examinationFee),
-              transportFee: Number(customTransportFee ?? fsDoc.transportFee),
-              libraryFee: Number(customLibraryFee ?? fsDoc.libraryFee),
-              miscellaneousFee: Number(customMiscellaneousFee ?? fsDoc.miscellaneousFee),
-              discountAmount: Number(discountAmount),
-              scholarshipAmount: Number(scholarshipAmount),
+              tuitionFee: breakdown.components.tuitionFee,
+              admissionFee: breakdown.components.admissionFee,
+              examinationFee: breakdown.components.examinationFee,
+              transportFee: breakdown.components.transportFee,
+              libraryFee: breakdown.components.libraryFee,
+              miscellaneousFee: breakdown.components.miscellaneousFee,
+              discountAmount: breakdown.discountAmount,
+              scholarshipAmount: breakdown.scholarshipAmount,
               grossTotal: breakdown.grossTotal,
               netPayable: breakdown.netPayable,
               paidAmount: 0,
@@ -141,18 +215,13 @@ async function assignFeeStructureToStudent(req, res) {
 
     const fsData = fsSnap.data();
     const studentData = sSnap.data();
-    const breakdown = calculateFeeBreakdown({
-      tuitionFee: customTuitionFee ?? fsData.tuitionFee,
-      admissionFee: customAdmissionFee ?? fsData.admissionFee,
-      examinationFee: customExaminationFee ?? fsData.examinationFee,
-      transportFee: customTransportFee ?? fsData.transportFee,
-      libraryFee: customLibraryFee ?? fsData.libraryFee,
-      miscellaneousFee: customMiscellaneousFee ?? fsData.miscellaneousFee,
-      discountAmount: Number(discountAmount),
-      scholarshipAmount: Number(scholarshipAmount),
-      paidAmount: 0,
-      dueDate: dueDate || fsData.dueDate,
-    });
+    const breakdown = buildFeeBreakdownForStructure(
+      fsData,
+      overrides,
+      concession,
+      0,
+      dueDate || fsData.dueDate
+    );
 
     const data = {
       studentId,
@@ -163,14 +232,14 @@ async function assignFeeStructureToStudent(req, res) {
       studentEnrollment: studentData.enrollmentNumber || '',
       classId: studentData.classId || studentData.currentClassId || fsData.classId || '',
       sectionId: studentData.sectionId || studentData.currentSectionId || '',
-      tuitionFee: Number(customTuitionFee ?? fsData.tuitionFee),
-      admissionFee: Number(customAdmissionFee ?? fsData.admissionFee),
-      examinationFee: Number(customExaminationFee ?? fsData.examinationFee),
-      transportFee: Number(customTransportFee ?? fsData.transportFee),
-      libraryFee: Number(customLibraryFee ?? fsData.libraryFee),
-      miscellaneousFee: Number(customMiscellaneousFee ?? fsData.miscellaneousFee),
-      discountAmount: Number(discountAmount),
-      scholarshipAmount: Number(scholarshipAmount),
+      tuitionFee: breakdown.components.tuitionFee,
+      admissionFee: breakdown.components.admissionFee,
+      examinationFee: breakdown.components.examinationFee,
+      transportFee: breakdown.components.transportFee,
+      libraryFee: breakdown.components.libraryFee,
+      miscellaneousFee: breakdown.components.miscellaneousFee,
+      discountAmount: breakdown.discountAmount,
+      scholarshipAmount: breakdown.scholarshipAmount,
       grossTotal: breakdown.grossTotal,
       netPayable: breakdown.netPayable,
       paidAmount: 0,
@@ -197,7 +266,11 @@ async function assignFeeStructureToStudent(req, res) {
     return res.status(201).json({ success: true, message: 'Fee structure assigned to student.', data: { id: docRef.id, ...data } });
   } catch (error) {
     console.error('[StudentFee] Assign error:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -323,7 +396,7 @@ async function getStudentFees(req, res) {
       }
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -354,25 +427,23 @@ async function getStudentFeeById(req, res) {
 
     return res.json({ success: true, data: record });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
 async function updateStudentFee(req, res) {
   try {
     const user = req.user;
-    const {
-      discountAmount,
-      scholarshipAmount,
-      dueDate,
-      notes,
-      customTuitionFee,
-      customAdmissionFee,
-      customExaminationFee,
-      customTransportFee,
-      customLibraryFee,
-      customMiscellaneousFee,
-    } = req.body;
+    const body = req.body || {};
+    const { dueDate, notes } = body;
+    const { overrides } = parseCustomFeeOverrides(body);
+
+    const discountAmount = body.discountAmount !== undefined && body.discountAmount !== null
+      ? paiseToRupees(rupeesToPaise(body.discountAmount, 'discountAmount'), 'discountAmount')
+      : undefined;
+    const scholarshipAmount = body.scholarshipAmount !== undefined && body.scholarshipAmount !== null
+      ? paiseToRupees(rupeesToPaise(body.scholarshipAmount, 'scholarshipAmount'), 'scholarshipAmount')
+      : undefined;
 
     if (isMongoConnected()) {
       const updated = await withMongoTransaction(async (session) => {
@@ -385,26 +456,26 @@ async function updateStudentFee(req, res) {
         }
         const prev = sf.toJSON();
         const breakdown = calculateFeeBreakdown({
-          tuitionFee: customTuitionFee ?? sf.tuitionFee,
-          admissionFee: customAdmissionFee ?? sf.admissionFee,
-          examinationFee: customExaminationFee ?? sf.examinationFee,
-          transportFee: customTransportFee ?? sf.transportFee,
-          libraryFee: customLibraryFee ?? sf.libraryFee,
-          miscellaneousFee: customMiscellaneousFee ?? sf.miscellaneousFee,
-          discountAmount: Number(discountAmount ?? sf.discountAmount),
-          scholarshipAmount: Number(scholarshipAmount ?? sf.scholarshipAmount),
+          tuitionFee: overrides.tuitionFee ?? sf.tuitionFee,
+          admissionFee: overrides.admissionFee ?? sf.admissionFee,
+          examinationFee: overrides.examinationFee ?? sf.examinationFee,
+          transportFee: overrides.transportFee ?? sf.transportFee,
+          libraryFee: overrides.libraryFee ?? sf.libraryFee,
+          miscellaneousFee: overrides.miscellaneousFee ?? sf.miscellaneousFee,
+          discountAmount: discountAmount ?? sf.discountAmount,
+          scholarshipAmount: scholarshipAmount ?? sf.scholarshipAmount,
           paidAmount: sf.paidAmount,
           dueDate: dueDate ?? sf.dueDate,
         });
 
-        sf.discountAmount = Number(discountAmount ?? sf.discountAmount);
-        sf.scholarshipAmount = Number(scholarshipAmount ?? sf.scholarshipAmount);
-        sf.tuitionFee = Number(customTuitionFee ?? sf.tuitionFee);
-        sf.admissionFee = Number(customAdmissionFee ?? sf.admissionFee);
-        sf.examinationFee = Number(customExaminationFee ?? sf.examinationFee);
-        sf.transportFee = Number(customTransportFee ?? sf.transportFee);
-        sf.libraryFee = Number(customLibraryFee ?? sf.libraryFee);
-        sf.miscellaneousFee = Number(customMiscellaneousFee ?? sf.miscellaneousFee);
+        sf.discountAmount = breakdown.discountAmount;
+        sf.scholarshipAmount = breakdown.scholarshipAmount;
+        sf.tuitionFee = breakdown.components.tuitionFee;
+        sf.admissionFee = breakdown.components.admissionFee;
+        sf.examinationFee = breakdown.components.examinationFee;
+        sf.transportFee = breakdown.components.transportFee;
+        sf.libraryFee = breakdown.components.libraryFee;
+        sf.miscellaneousFee = breakdown.components.miscellaneousFee;
         sf.grossTotal = breakdown.grossTotal;
         sf.netPayable = breakdown.netPayable;
         sf.pendingBalance = breakdown.pendingBalance;
@@ -439,28 +510,28 @@ async function updateStudentFee(req, res) {
 
     const existing = snap.data();
     const breakdown = calculateFeeBreakdown({
-      tuitionFee: customTuitionFee ?? existing.tuitionFee,
-      admissionFee: customAdmissionFee ?? existing.admissionFee,
-      examinationFee: customExaminationFee ?? existing.examinationFee,
-      transportFee: customTransportFee ?? existing.transportFee,
-      libraryFee: customLibraryFee ?? existing.libraryFee,
-      miscellaneousFee: customMiscellaneousFee ?? existing.miscellaneousFee,
-      discountAmount: Number(discountAmount ?? existing.discountAmount),
-      scholarshipAmount: Number(scholarshipAmount ?? existing.scholarshipAmount),
+      tuitionFee: overrides.tuitionFee ?? existing.tuitionFee,
+      admissionFee: overrides.admissionFee ?? existing.admissionFee,
+      examinationFee: overrides.examinationFee ?? existing.examinationFee,
+      transportFee: overrides.transportFee ?? existing.transportFee,
+      libraryFee: overrides.libraryFee ?? existing.libraryFee,
+      miscellaneousFee: overrides.miscellaneousFee ?? existing.miscellaneousFee,
+      discountAmount: discountAmount ?? existing.discountAmount,
+      scholarshipAmount: scholarshipAmount ?? existing.scholarshipAmount,
       paidAmount: existing.paidAmount,
       dueDate: dueDate ?? existing.dueDate,
     });
 
     const updated = {
       ...existing,
-      discountAmount: Number(discountAmount ?? existing.discountAmount),
-      scholarshipAmount: Number(scholarshipAmount ?? existing.scholarshipAmount),
-      tuitionFee: Number(customTuitionFee ?? existing.tuitionFee),
-      admissionFee: Number(customAdmissionFee ?? existing.admissionFee),
-      examinationFee: Number(customExaminationFee ?? existing.examinationFee),
-      transportFee: Number(customTransportFee ?? existing.transportFee),
-      libraryFee: Number(customLibraryFee ?? existing.libraryFee),
-      miscellaneousFee: Number(customMiscellaneousFee ?? existing.miscellaneousFee),
+      discountAmount: breakdown.discountAmount,
+      scholarshipAmount: breakdown.scholarshipAmount,
+      tuitionFee: breakdown.components.tuitionFee,
+      admissionFee: breakdown.components.admissionFee,
+      examinationFee: breakdown.components.examinationFee,
+      transportFee: breakdown.components.transportFee,
+      libraryFee: breakdown.components.libraryFee,
+      miscellaneousFee: breakdown.components.miscellaneousFee,
       grossTotal: breakdown.grossTotal,
       netPayable: breakdown.netPayable,
       pendingBalance: breakdown.pendingBalance,
@@ -483,7 +554,11 @@ async function updateStudentFee(req, res) {
 
     return res.json({ success: true, message: 'Student fee record updated.', data: { id: req.params.id, ...updated } });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -494,19 +569,18 @@ async function updateStudentFee(req, res) {
 async function bulkAssignFeeStructure(req, res) {
   try {
     const user = req.user;
+    const body = req.body || {};
     const {
-      studentIds = [],
       feeStructureId,
       sessionId,
       academicYear,
-      discountAmount = 0,
-      scholarshipAmount = 0,
       dueDate,
       notes = '',
       assignmentType = 'individual', // 'individual', 'class', 'section', 'multiple_sections'
-      classId,
-      sectionIds = []
-    } = req.body;
+      classId
+    } = body;
+    const studentIds = Array.isArray(body.studentIds) ? body.studentIds : [];
+    const sectionIds = Array.isArray(body.sectionIds) ? body.sectionIds : [];
 
     if (!feeStructureId || !sessionId || !academicYear) {
       return res.status(400).json({
@@ -514,6 +588,14 @@ async function bulkAssignFeeStructure(req, res) {
         message: 'feeStructureId, sessionId, and academicYear are required.'
       });
     }
+
+    const concession = parseConcessionAmounts(body);
+    if (await rejectUnauthorizedConcession(req, res, {
+      discountPaise: concession.discountPaise,
+      scholarshipPaise: concession.scholarshipPaise,
+      hasOverride: false,
+      route: 'bulk-assign',
+    })) return;
 
     if (isMongoConnected()) {
       const result = await withMongoTransaction(async (session) => {
@@ -584,8 +666,8 @@ async function bulkAssignFeeStructure(req, res) {
           transportFee: fsDoc.transportFee,
           libraryFee: fsDoc.libraryFee,
           miscellaneousFee: fsDoc.miscellaneousFee,
-          discountAmount: Number(discountAmount),
-          scholarshipAmount: Number(scholarshipAmount),
+          discountAmount: concession.discountAmount,
+          scholarshipAmount: concession.scholarshipAmount,
           paidAmount: 0,
           dueDate: dueDate || fsDoc.dueDate,
         });
@@ -600,14 +682,14 @@ async function bulkAssignFeeStructure(req, res) {
           studentEnrollment: student.enrollmentNumber,
           classId: student.classId || fsDoc.classId,
           sectionId: student.sectionId || null,
-          tuitionFee: fsDoc.tuitionFee,
-          admissionFee: fsDoc.admissionFee,
-          examinationFee: fsDoc.examinationFee,
-          transportFee: fsDoc.transportFee,
-          libraryFee: fsDoc.libraryFee,
-          miscellaneousFee: fsDoc.miscellaneousFee,
-          discountAmount: Number(discountAmount),
-          scholarshipAmount: Number(scholarshipAmount),
+          tuitionFee: breakdown.components.tuitionFee,
+          admissionFee: breakdown.components.admissionFee,
+          examinationFee: breakdown.components.examinationFee,
+          transportFee: breakdown.components.transportFee,
+          libraryFee: breakdown.components.libraryFee,
+          miscellaneousFee: breakdown.components.miscellaneousFee,
+          discountAmount: breakdown.discountAmount,
+          scholarshipAmount: breakdown.scholarshipAmount,
           grossTotal: breakdown.grossTotal,
           netPayable: breakdown.netPayable,
           paidAmount: 0,
@@ -661,7 +743,11 @@ async function bulkAssignFeeStructure(req, res) {
     });
   } catch (error) {
     console.error('[StudentFee] Bulk assign error:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -671,18 +757,17 @@ async function bulkAssignFeeStructure(req, res) {
  */
 async function previewBulkAssignFeeStructure(req, res) {
   try {
+    const body = req.body || {};
     const {
-      studentIds = [],
       feeStructureId,
       sessionId,
       academicYear,
-      discountAmount = 0,
-      scholarshipAmount = 0,
       dueDate,
       assignmentType = 'individual',
       classId,
-      sectionIds = []
-    } = req.body;
+    } = body;
+    const studentIds = Array.isArray(body.studentIds) ? body.studentIds : [];
+    const sectionIds = Array.isArray(body.sectionIds) ? body.sectionIds : [];
 
     if (!feeStructureId || !sessionId || !academicYear) {
       return res.status(400).json({
@@ -690,6 +775,14 @@ async function previewBulkAssignFeeStructure(req, res) {
         message: 'feeStructureId, sessionId, and academicYear are required for preview.'
       });
     }
+
+    const concession = parseConcessionAmounts(body);
+    if (await rejectUnauthorizedConcession(req, res, {
+      discountPaise: concession.discountPaise,
+      scholarshipPaise: concession.scholarshipPaise,
+      hasOverride: false,
+      route: 'preview',
+    })) return;
 
     if (isMongoConnected()) {
       const fsDoc = await FeeStructure.findById(feeStructureId);
@@ -757,8 +850,8 @@ async function previewBulkAssignFeeStructure(req, res) {
         transportFee: fsDoc.transportFee,
         libraryFee: fsDoc.libraryFee,
         miscellaneousFee: fsDoc.miscellaneousFee,
-        discountAmount: Number(discountAmount),
-        scholarshipAmount: Number(scholarshipAmount),
+        discountAmount: concession.discountAmount,
+        scholarshipAmount: concession.scholarshipAmount,
         paidAmount: 0,
         dueDate: dueDate || fsDoc.dueDate,
       });
@@ -807,7 +900,11 @@ async function previewBulkAssignFeeStructure(req, res) {
     });
   } catch (error) {
     console.error('[StudentFee] Preview bulk assign error:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 

@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import ThemeToggle from '../../components/ThemeToggle';
+import AuthShell from '../../components/erp/AuthShell';
 import OtpInput from '../../components/OtpInput';
+import { validateEmail } from '../../utils/emailValidation';
 import {
-  GraduationCap,
   Lock,
   Mail,
   ArrowRight,
@@ -36,7 +36,15 @@ function shouldClearOtpOnError(errOrRes) {
 }
 
 export default function LoginPage() {
-  const { login, loginWithGoogle, sendOtp, verifyOtp, resetPassword, sendResetLink } = useAuth();
+  const {
+    login,
+    loginWithGoogle,
+    sendOtp,
+    verifyOtp,
+    resetPassword,
+    sendResetLink,
+    isFirebaseConfigured,
+  } = useAuth();
   const navigate = useNavigate();
 
   // Login form state
@@ -47,6 +55,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [needsSetup, setNeedsSetup] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
+  const [setupNotice, setSetupNotice] = useState(null);
 
   // Password reset method: 'choose' | 'link' | 'otp'
   const [resetMethod, setResetMethod] = useState('choose');
@@ -91,7 +100,24 @@ export default function LoginPage() {
     setConfirmPassword('');
     setResetMessage('');
     setError('');
+    setSetupNotice(null);
     setResendCooldown(0);
+  };
+
+  // Email-based reset is optional infrastructure. If the database is down we
+  // say so; if email is not configured we show a clear non-delivery status
+  // message and never render a direct reset link in the UI.
+  const captureResetConfigIssue = (err) => {
+    const data = err?.response?.data;
+    if (!data?.databaseUnavailable && data?.errorCode !== 'MONGODB_UNAVAILABLE') {
+      return false;
+    }
+    setSetupNotice({
+      message: data.message,
+      errorCode: data.errorCode,
+    });
+    setError('');
+    return true;
   };
 
   // Handle login submit
@@ -101,20 +127,30 @@ export default function LoginPage() {
     setError('');
     setNeedsSetup(false);
 
-    if (!identifier.trim() || !password) {
+    // Read the submitted form as well as React state. Some browsers/password
+    // managers autofill without dispatching the change events React listens
+    // for, which previously looked like an "empty form" submission.
+    const formData = e.currentTarget ? new FormData(e.currentTarget) : null;
+    const identifierValue = String(formData?.get('identifier') ?? identifier ?? '').trim();
+    const passwordValue = String(formData?.get('password') ?? password ?? '');
+    if (identifierValue !== identifier) setIdentifier(identifierValue);
+    if (passwordValue !== password) setPassword(passwordValue);
+
+    if (!identifierValue || !passwordValue) {
       setError('Please enter your email or enrollment number and password.');
       return;
     }
 
     try {
       setLoading(true);
-      const res = await login(identifier.trim(), password);
+      const res = await login(identifierValue, passwordValue);
       if (res.success) {
         if (res.initialPortal === 'admin') navigate('/admin');
         else if (res.initialPortal === 'accounts') navigate('/accounts');
         else if (res.initialPortal === 'teacher') navigate('/teacher');
         else navigate('/student');
       } else {
+        setNeedsSetup(Boolean(res.needsSetup));
         setError(res.message || 'Login failed. Please check credentials.');
       }
     } catch (err) {
@@ -141,24 +177,42 @@ export default function LoginPage() {
     if (linkLoading) return;
     setError('');
     setLinkMessage('');
+    setSetupNotice(null);
     const cleanEmail = linkEmail.trim();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid registered email address.');
+    const emailValidation = validateEmail(cleanEmail);
+    if (!emailValidation.valid) {
+      setError(emailValidation.error || 'Please enter a valid registered email address.');
       return;
     }
     try {
       setLinkLoading(true);
-      const res = await sendResetLink(cleanEmail);
-      if (res.success) {
+      const res = (await sendResetLink(emailValidation.normalized)) || {};
+      if (res.success && res.emailDelivered === false) {
+        setLinkSent(false);
+        setLinkMessage('');
+        setSetupNotice({
+          message:
+            res.message ||
+            'Email delivery is not configured, so no password reset email was sent.',
+          errorCode: res.errorCode,
+        });
+      } else if (res.success) {
         setLinkMessage(
           res.message || 'If an account with that email exists, a password reset link has been sent.'
         );
         setLinkSent(true);
+      } else if (res.databaseUnavailable || res.errorCode === 'MONGODB_UNAVAILABLE') {
+        setSetupNotice({
+          message: res.message,
+          errorCode: res.errorCode,
+        });
       } else {
         setError(res.message || 'Unable to send reset link.');
       }
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Unable to send reset link.');
+      if (!captureResetConfigIssue(err)) {
+        setError(err.response?.data?.message || err.message || 'Unable to send reset link.');
+      }
     } finally {
       setLinkLoading(false);
     }
@@ -170,24 +224,42 @@ export default function LoginPage() {
     if (resetLoading) return;
     setError('');
     setResetMessage('');
+    setSetupNotice(null);
     const cleanEmail = resetEmail.trim();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid registered email address.');
+    const emailValidation = validateEmail(cleanEmail);
+    if (!emailValidation.valid) {
+      setError(emailValidation.error || 'Please enter a valid registered email address.');
       return;
     }
     try {
       setResetLoading(true);
-      const res = await sendOtp(cleanEmail);
-      if (res.success) {
+      const res = (await sendOtp(emailValidation.normalized)) || {};
+      if (res.success && res.emailDelivered === false) {
+        setOtpStep('email');
+        setResetMessage('');
+        setSetupNotice({
+          message:
+            res.message ||
+            'Email delivery is not configured, so no password reset email was sent.',
+          errorCode: res.errorCode,
+        });
+      } else if (res.success) {
         setResetMessage(res.message || 'If an account with that email exists, a 6-digit OTP has been sent.');
         setOtpStep('otp');
         setOtpDigits(['', '', '', '', '', '']);
         setResendCooldown(60);
+      } else if (res.databaseUnavailable || res.errorCode === 'MONGODB_UNAVAILABLE') {
+        setSetupNotice({
+          message: res.message,
+          errorCode: res.errorCode,
+        });
       } else {
         setError(res.message || 'Unable to send OTP.');
       }
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Unable to send OTP.');
+      if (!captureResetConfigIssue(err)) {
+        setError(err.response?.data?.message || err.message || 'Unable to send OTP.');
+      }
     } finally {
       setResetLoading(false);
     }
@@ -237,10 +309,18 @@ export default function LoginPage() {
     if (resendCooldown > 0 || resetLoading) return;
     setError('');
     setResetMessage('');
+    setSetupNotice(null);
     try {
       setResetLoading(true);
-      const res = await sendOtp(resetEmail.trim());
-      if (res.success) {
+      const res = (await sendOtp(resetEmail.trim())) || {};
+      if (res.success && res.emailDelivered === false) {
+        setSetupNotice({
+          message:
+            res.message ||
+            'Email delivery is not configured, so no password reset email was sent.',
+          errorCode: res.errorCode,
+        });
+      } else if (res.success) {
         setResetMessage('A new 6-digit OTP has been sent.');
         setOtpDigits(['', '', '', '', '', '']);
         setResendCooldown(60);
@@ -293,26 +373,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-slate-50 dark:bg-slate-950 transition-colors">
-      <div className="absolute top-4 right-4">
-        <ThemeToggle />
-      </div>
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div className="mx-auto w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md mb-3">
-          <GraduationCap className="w-7 h-7" />
-        </div>
-        <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          St. Xavier Public School
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Integrated School, Accounts &amp; Academic Result Portal
-        </p>
-      </div>
-
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
-        <div className="bg-white dark:bg-slate-900 py-8 px-6 sm:px-10 shadow-sm rounded-2xl border border-slate-200 dark:border-slate-800">
-          {!forgotMode ? (
+    <AuthShell>
+      {!forgotMode ? (
             <form className="space-y-4" onSubmit={handleSubmit}>
               {error && (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
@@ -341,6 +403,7 @@ export default function LoginPage() {
                   </div>
                   <input
                     type="text"
+                    name="identifier"
                     required
                     autoComplete="username"
                     value={identifier}
@@ -370,6 +433,7 @@ export default function LoginPage() {
                   </div>
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    name="password"
                     required
                     autoComplete="current-password"
                     value={password}
@@ -397,6 +461,8 @@ export default function LoginPage() {
                 <ArrowRight className="w-4 h-4 ml-1.5" />
               </button>
 
+              {isFirebaseConfigured && (
+                <>
               <div className="relative my-3">
                 <div className="absolute inset-0 flex items-center">
                   <div className="w-full border-t border-slate-200 dark:border-slate-700" />
@@ -440,6 +506,8 @@ export default function LoginPage() {
                 </svg>
                 Continue with Google
               </button>
+                </>
+              )}
             </form>
           ) : (
             <div className="space-y-4">
@@ -466,6 +534,7 @@ export default function LoginPage() {
                     onClick={() => {
                       setResetMethod('link');
                       setError('');
+                      setSetupNotice(null);
                       setLinkMessage('');
                     }}
                     disabled={linkLoading || resetLoading}
@@ -476,8 +545,7 @@ export default function LoginPage() {
                     </div>
                     <div className="flex-1 text-left">
                       <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
-                        Email Reset Link{' '}
-                        <span className="text-xs text-indigo-500 dark:text-indigo-400 ml-1">(Recommended)</span>
+                        Email Reset Link
                       </p>
                       <p className="text-xs text-indigo-500/80 dark:text-indigo-400/80 mt-0.5">
                         Receive a secure link via email to reset your password
@@ -492,6 +560,7 @@ export default function LoginPage() {
                       setResetMethod('otp');
                       setOtpStep('email');
                       setError('');
+                      setSetupNotice(null);
                       setResetMessage('');
                     }}
                     disabled={linkLoading || resetLoading}
@@ -534,6 +603,15 @@ export default function LoginPage() {
                     <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       <span>{error}</span>
+                    </div>
+                  )}
+
+                  {setupNotice && (
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <p>{setupNotice.message}</p>
+                      </div>
                     </div>
                   )}
 
@@ -618,6 +696,7 @@ export default function LoginPage() {
                           onClick={() => {
                             setResetMethod('choose');
                             setError('');
+                            setSetupNotice(null);
                             setLinkMessage('');
                           }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
@@ -697,6 +776,15 @@ export default function LoginPage() {
                     </div>
                   )}
 
+                  {setupNotice && (
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <p>{setupNotice.message}</p>
+                      </div>
+                    </div>
+                  )}
+
                   {resetMessage && (
                     <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -749,6 +837,7 @@ export default function LoginPage() {
                           onClick={() => {
                             setResetMethod('choose');
                             setError('');
+                            setSetupNotice(null);
                             setResetMessage('');
                           }}
                           className="py-2 px-4 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
@@ -926,8 +1015,6 @@ export default function LoginPage() {
               )}
             </div>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

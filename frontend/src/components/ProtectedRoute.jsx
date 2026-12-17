@@ -1,14 +1,9 @@
 import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getHomePathForUser, hasAllowedRole } from './erp/portalRoutes';
 
-export function getHomePathForUser(user) {
-  if (!user) return '/login';
-  if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return '/admin';
-  if (user.role === 'accounts_admin' || user.role === 'accounts_staff') return '/accounts';
-  if (user.role === 'teacher') return '/teacher';
-  return '/student';
-}
+export { getHomePathForUser };
 
 export default function ProtectedRoute({ allowedRoles = null, children }) {
   const { user, isAuthenticated, loading } = useAuth();
@@ -25,10 +20,8 @@ export default function ProtectedRoute({ allowedRoles = null, children }) {
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && !user.isOwner && user.role !== 'super_admin') {
-    if (!allowedRoles.includes(user.role)) {
-      return <Navigate to={getHomePathForUser(user)} replace />;
-    }
+  if (!hasAllowedRole(user, allowedRoles)) {
+    return <Navigate to={getHomePathForUser(user)} replace />;
   }
 
   return children || <Outlet />;

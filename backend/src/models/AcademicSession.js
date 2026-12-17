@@ -31,5 +31,7 @@ const academicSessionSchema = new mongoose.Schema(
 );
 
 academicSessionSchema.index({ isActive: 1 });
+academicSessionSchema.index({ isArchived: 1, isActive: 1 });
+academicSessionSchema.index({ startDate: -1, endDate: -1 });
 
 module.exports = mongoose.model('AcademicSession', academicSessionSchema);

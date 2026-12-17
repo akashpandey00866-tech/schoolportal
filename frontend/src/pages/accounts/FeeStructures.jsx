@@ -1,14 +1,32 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Edit2, Trash2, ChevronDown } from 'lucide-react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { Plus, Edit2, Trash2, ChevronDown, AlertCircle } from 'lucide-react';
 import api from '../../services/api';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import { formatCurrency, getFrequencyLabel, FREQUENCY_LABELS } from '../../services/feeCalculation';
+import {
+  PageHeader,
+  Card,
+  CardHeader,
+  EmptyState,
+  InlineError,
+  Badge,
+  Spinner,
+} from '../../components/erp/ErpUI';
 
 const emptyForm = {
-  name: '', classId: '', sessionId: '', academicYear: '',
-  tuitionFee: '', admissionFee: '', examinationFee: '',
-  transportFee: '', libraryFee: '', miscellaneousFee: '',
-  frequency: 'annual', dueDate: '', description: ''
+  name: '',
+  classId: '',
+  sessionId: '',
+  academicYear: '',
+  tuitionFee: '',
+  admissionFee: '',
+  examinationFee: '',
+  transportFee: '',
+  libraryFee: '',
+  miscellaneousFee: '',
+  frequency: 'annual',
+  dueDate: '',
+  description: '',
 };
 
 export default function FeeStructures() {
@@ -25,31 +43,82 @@ export default function FeeStructures() {
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
-      const [fsRes, clRes, seRes] = await Promise.all([
+      const [fsRes, clRes, seRes] = await Promise.allSettled([
         api.get('/accounts/fee-structures'),
         api.get('/classes'),
-        api.get('/sessions')
+        api.get('/sessions'),
       ]);
-      setStructures(fsRes.data.data || []);
-      setClasses(clRes.data.data || []);
-      setSessions(seRes.data.data || []);
-    } catch (e) { setError(e.response?.data?.message || e.message); }
-    finally { setLoading(false); }
+
+      if (fsRes.status === 'fulfilled' && fsRes.value.data.success) {
+        setStructures(fsRes.value.data.data || []);
+      } else if (fsRes.status === 'rejected') {
+        console.error('Failed to fetch fee structures:', fsRes.reason);
+      } else if (!fsRes.value.data.success) {
+        console.error('Failed to fetch fee structures:', fsRes.value.data.message);
+      }
+
+      if (clRes.status === 'fulfilled' && clRes.value.data.success) {
+        setClasses(clRes.value.data.data || []);
+      } else if (clRes.status === 'rejected') {
+        console.warn('Failed to fetch classes:', clRes.reason);
+      } else if (!clRes.value.data.success) {
+        console.warn('Failed to fetch classes:', clRes.value.data.message);
+      }
+
+      if (seRes.status === 'fulfilled' && seRes.value.data.success) {
+        setSessions(seRes.value.data.data || []);
+      } else if (seRes.status === 'rejected') {
+        console.warn('Failed to fetch sessions:', seRes.reason);
+      } else if (!seRes.value.data.success) {
+        console.warn('Failed to fetch sessions:', seRes.value.data.message);
+      }
+    } catch (e) {
+      setError(e.response?.data?.message || e.message || 'Failed to load data');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+  }, []);
 
-  const gross = () => ['tuitionFee', 'admissionFee', 'examinationFee', 'transportFee', 'libraryFee', 'miscellaneousFee']
-    .reduce((s, k) => s + Number(form[k] || 0), 0);
+  const gross = () =>
+    ['tuitionFee', 'admissionFee', 'examinationFee', 'transportFee', 'libraryFee', 'miscellaneousFee'].reduce(
+      (s, k) => s + Number(form[k] || 0),
+      0
+    );
+
+  // Helper to get class name from classId
+  const getClassName = (classId) => {
+    const cls = classes.find((c) => c.id === classId);
+    return cls ? cls.name : classId || '&mdash;';
+  };
+
+  // Memoized sorted structures for consistent rendering
+  const sortedStructures = useMemo(
+    () => [...structures].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+    [structures]
+  );
 
   const handleEdit = (fs) => {
     setEditId(fs.id);
     setForm({
-      name: fs.name, classId: fs.classId, sessionId: fs.sessionId, academicYear: fs.academicYear,
-      tuitionFee: fs.tuitionFee, admissionFee: fs.admissionFee, examinationFee: fs.examinationFee,
-      transportFee: fs.transportFee, libraryFee: fs.libraryFee, miscellaneousFee: fs.miscellaneousFee,
-      frequency: fs.frequency, dueDate: fs.dueDate || '', description: fs.description || ''
+      name: fs.name,
+      classId: fs.classId,
+      sessionId: fs.sessionId,
+      academicYear: fs.academicYear,
+      tuitionFee: fs.tuitionFee,
+      admissionFee: fs.admissionFee,
+      examinationFee: fs.examinationFee,
+      transportFee: fs.transportFee,
+      libraryFee: fs.libraryFee,
+      miscellaneousFee: fs.miscellaneousFee,
+      frequency: fs.frequency,
+      dueDate: fs.dueDate || '',
+      description: fs.description || '',
     });
     setShowForm(true);
   };
@@ -68,8 +137,11 @@ export default function FeeStructures() {
       setEditId(null);
       setForm(emptyForm);
       load();
-    } catch (e) { setError(e.response?.data?.message || e.message); }
-    finally { setSaving(false); }
+    } catch (e) {
+      setError(e.response?.data?.message || e.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDelete = async () => {
@@ -77,142 +149,250 @@ export default function FeeStructures() {
       await api.delete(`/accounts/fee-structures/${deleteTarget.id}`);
       setDeleteTarget(null);
       load();
-    } catch (e) { setError(e.response?.data?.message || e.message); }
+    } catch (e) {
+      setError(e.response?.data?.message || e.message);
+    }
   };
 
-  const F = ({ label, name, type = 'number' }) => (
+  const FeeField = ({ label, name, type = 'number' }) => (
     <div>
-      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor={`fee-${name}`}>{label}</label>
-      <input type={type} id={`fee-${name}`} name={name} value={form[name]} onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
-        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
+      <label className="erp-label" htmlFor={`fee-${name}`}>
+        {label}
+      </label>
+      <input
+        type={type}
+        id={`fee-${name}`}
+        name={name}
+        value={form[name]}
+        onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))}
+        className="erp-input"
+      />
     </div>
   );
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">Fee Structures</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Configure class-wise fee structures</p>
-        </div>
-        <button onClick={() => { setShowForm(true); setEditId(null); setForm(emptyForm); }}
-          className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium transition">
-          <Plus className="w-4 h-4" /> Add Fee Structure
-        </button>
-      </div>
+      {/* Page Header */}
+      <PageHeader
+        folio="01"
+        eyebrow="Accounts &amp; Finance"
+        title="Fee Structures"
+        description="Configure class-wise fee structures"
+        actions={
+          <button
+            onClick={() => {
+              setShowForm(true);
+              setEditId(null);
+              setForm(emptyForm);
+            }}
+            className="erp-btn erp-btn-primary"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Fee Structure</span>
+          </button>
+        }
+      />
 
-      {error && <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs">{error}</div>}
+      {error && <InlineError>{error}</InlineError>}
 
       {/* Form */}
       {showForm && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5">
-          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-4">
+        <Card className="p-5">
+          <h2 className="erp-section-title mb-4">
             {editId ? 'Edit Fee Structure' : 'Create Fee Structure'}
           </h2>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
               <div className="col-span-2 lg:col-span-3">
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-name">Structure Name *</label>
-                <input type="text" id="fee-name" name="name" value={form.name} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                <label className="erp-label" htmlFor="fee-name">
+                  Structure Name <span style={{ color: 'var(--e-negative)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  id="fee-name"
+                  name="name"
+                  value={form.name}
+                  required
+                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                   placeholder="e.g. Class 10 Annual Fee 2025-26"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
+                  className="erp-input"
+                />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-class">Class *</label>
-                <select id="fee-class" name="classId" value={form.classId} required onChange={e => setForm(f => ({ ...f, classId: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
+                <label className="erp-label" htmlFor="fee-class">
+                  Class <span style={{ color: 'var(--e-negative)' }}>*</span>
+                </label>
+                <select
+                  id="fee-class"
+                  name="classId"
+                  value={form.classId}
+                  required
+                  onChange={(e) => setForm((f) => ({ ...f, classId: e.target.value }))}
+                  className="erp-input"
+                >
                   <option value="">Select Class</option>
-                  {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-session">Session *</label>
-                <select id="fee-session" name="sessionId" value={form.sessionId} required onChange={e => setForm(f => ({ ...f, sessionId: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
+                <label className="erp-label" htmlFor="fee-session">
+                  Session <span style={{ color: 'var(--e-negative)' }}>*</span>
+                </label>
+                <select
+                  id="fee-session"
+                  name="sessionId"
+                  value={form.sessionId}
+                  required
+                  onChange={(e) => setForm((f) => ({ ...f, sessionId: e.target.value }))}
+                  className="erp-input"
+                >
                   <option value="">Select Session</option>
-                  {sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {sessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-academic-year">Academic Year *</label>
-                <input type="text" id="fee-academic-year" name="academicYear" value={form.academicYear} required placeholder="2025-2026"
-                  onChange={e => setForm(f => ({ ...f, academicYear: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
+                <label className="erp-label" htmlFor="fee-academic-year">
+                  Academic Year <span style={{ color: 'var(--e-negative)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  id="fee-academic-year"
+                  name="academicYear"
+                  value={form.academicYear}
+                  required
+                  placeholder="2025-2026"
+                  onChange={(e) => setForm((f) => ({ ...f, academicYear: e.target.value }))}
+                  className="erp-input"
+                />
               </div>
 
-              <F label="Tuition Fee (₹)" name="tuitionFee" />
-              <F label="Admission Fee (₹)" name="admissionFee" />
-              <F label="Examination Fee (₹)" name="examinationFee" />
-              <F label="Transport Fee (₹)" name="transportFee" />
-              <F label="Library Fee (₹)" name="libraryFee" />
-              <F label="Miscellaneous Fee (₹)" name="miscellaneousFee" />
+              <FeeField label="Tuition Fee (&minus;)" name="tuitionFee" />
+              <FeeField label="Admission Fee (&minus;)" name="admissionFee" />
+              <FeeField label="Examination Fee (&minus;)" name="examinationFee" />
+              <FeeField label="Transport Fee (&minus;)" name="transportFee" />
+              <FeeField label="Library Fee (&minus;)" name="libraryFee" />
+              <FeeField label="Miscellaneous Fee (&minus;)" name="miscellaneousFee" />
 
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="fee-frequency">Frequency *</label>
-                <select id="fee-frequency" name="frequency" value={form.frequency} onChange={e => setForm(f => ({ ...f, frequency: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500">
-                  {Object.entries(FREQUENCY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                <label className="erp-label" htmlFor="fee-frequency">
+                  Frequency <span style={{ color: 'var(--e-negative)' }}>*</span>
+                </label>
+                <select
+                  id="fee-frequency"
+                  name="frequency"
+                  value={form.frequency}
+                  onChange={(e) => setForm((f) => ({ ...f, frequency: e.target.value }))}
+                  className="erp-input"
+                >
+                  {Object.entries(FREQUENCY_LABELS).map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
                 </select>
               </div>
-              <F label="Due Date" name="dueDate" type="date" />
+              <FeeField label="Due Date" name="dueDate" type="date" />
             </div>
 
-            <div className="p-3 bg-teal-50 dark:bg-teal-950/30 rounded-lg">
-              <p className="text-xs font-bold text-teal-700 dark:text-teal-400">
-                Gross Total: {fmt(gross())}
+            <Card className="p-3" style={{ background: 'var(--e-pine-soft)', borderColor: 'var(--e-pine)' }}>
+              <p className="text-xs font-bold" style={{ color: 'var(--e-pine)' }}>
+                Gross Total: {formatCurrency(gross())}
               </p>
-            </div>
+            </Card>
 
             <div className="flex gap-3">
-              <button type="submit" disabled={saving}
-                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium disabled:opacity-50">
-                {saving ? 'Saving...' : (editId ? 'Update' : 'Create')}
+              <button type="submit" disabled={saving} className="erp-btn erp-btn-primary">
+                {saving ? 'Saving...' : editId ? 'Update' : 'Create'}
               </button>
-              <button type="button" onClick={() => { setShowForm(false); setEditId(null); }}
-                className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 rounded-lg text-xs hover:bg-slate-50 dark:hover:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  setEditId(null);
+                }}
+                className="erp-btn erp-btn-ghost"
+              >
                 Cancel
               </button>
             </div>
           </form>
-        </div>
+        </Card>
       )}
 
       {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+      <Card>
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-400">Loading...</div>
-        ) : structures.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">No fee structures configured yet.</div>
+          <div className="p-8 text-center">
+            <Spinner label="Loading fee structures..." />
+          </div>
+        ) : error && structures.length === 0 ? (
+          <div className="p-8 text-center">
+            <EmptyState title="Unable to load fee structures" icon={AlertCircle}>
+              <button onClick={load} className="erp-btn erp-btn-ghost text-xs mt-2">
+                Retry
+              </button>
+            </EmptyState>
+          </div>
+        ) : sortedStructures.length === 0 ? (
+          <EmptyState title="No fee structures configured yet" icon={Plus}>
+            Click "Add Fee Structure" to create your first structure.
+          </EmptyState>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="erp-table w-full">
               <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                  {['Name', 'Class', 'Session', 'Gross Total', 'Frequency', 'Due Date', 'Status', 'Actions'].map(h => (
-                    <th key={h} className="px-4 py-3 text-left font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">{h}</th>
-                  ))}
+                <tr>
+                  <th>Name</th>
+                  <th>Class</th>
+                  <th>Session</th>
+                  <th className="text-right">Gross Total</th>
+                  <th>Frequency</th>
+                  <th>Due Date</th>
+                  <th>Status</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {structures.map(fs => (
-                  <tr key={fs.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                    <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">{fs.name}</td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{fs.classId}</td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{fs.academicYear}</td>
-                    <td className="px-4 py-3 font-semibold text-teal-700 dark:text-teal-400">{formatCurrency(fs.grossTotal)}</td>
-                    <td className="px-4 py-3">{getFrequencyLabel(fs.frequency)}</td>
-                    <td className="px-4 py-3 text-slate-500">{fs.dueDate || '—'}</td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${fs.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-slate-100 text-slate-500'}`}>
-                        {fs.isActive ? 'Active' : 'Inactive'}
-                      </span>
+                {sortedStructures.map((fs) => (
+                  <tr key={fs.id}>
+                    <td className="font-medium" style={{ color: 'var(--e-ink)' }}>
+                      {fs.name || '&mdash;'}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <button onClick={() => handleEdit(fs)} className="p-1 rounded text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40">
+                    <td style={{ color: 'var(--e-ink-soft)' }}>{getClassName(fs.classId)}</td>
+                    <td style={{ color: 'var(--e-ink-soft)' }}>{fs.academicYear || '&mdash;'}</td>
+                    <td className="text-right font-semibold" style={{ color: 'var(--e-pine)' }}>
+                      {formatCurrency(fs.grossTotal)}
+                    </td>
+                    <td>{getFrequencyLabel(fs.frequency)}</td>
+                    <td style={{ color: 'var(--e-ink-muted)' }}>{fs.dueDate || '&mdash;'}</td>
+                    <td>
+                      <Badge tone={fs.isActive ? 'positive' : 'neutral'}>
+                        {fs.isActive ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </td>
+                    <td className="text-right">
+                      <div className="flex items-center justify-end space-x-2">
+                        <button
+                          onClick={() => handleEdit(fs)}
+                          className="erp-icon-btn"
+                          title="Edit"
+                        >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => setDeleteTarget(fs)} className="p-1 rounded text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40">
+                        <button
+                          onClick={() => setDeleteTarget(fs)}
+                          className="erp-icon-btn"
+                          style={{ color: 'var(--e-negative)' }}
+                          title="Delete"
+                        >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -223,16 +403,16 @@ export default function FeeStructures() {
             </table>
           </div>
         )}
-      </div>
+      </Card>
 
       {deleteTarget && (
         <ConfirmationModal
           title="Delete Fee Structure"
           message={`Are you sure you want to delete "${deleteTarget.name}"? This cannot be undone.`}
-          confirmLabel="Delete"
-          variant="danger"
+          confirmText="Delete"
+          confirmVariant="danger"
           onConfirm={handleDelete}
-          onCancel={() => setDeleteTarget(null)}
+          onClose={() => setDeleteTarget(null)}
         />
       )}
     </div>

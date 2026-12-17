@@ -325,6 +325,7 @@ const localFirestoreInstance = new MockFirestore();
 
 module.exports = {
   localDb: localFirestoreInstance,
+  getDbFilePath,
   FieldValue: {
     serverTimestamp: () => ({ _isFieldValueServerTimestamp: true }),
     arrayUnion: (...elements) => elements,

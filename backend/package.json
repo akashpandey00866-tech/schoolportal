@@ -12,7 +12,11 @@
     "dev": "nodemon src/server.js",
     "seed": "node src/scripts/seed.js",
     "seed:dynamic": "node src/scripts/seedDynamic.js",
-    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/razorpay.test.js tests/forgot_password.test.js tests/resend_email.test.js",
+    "admin:set-password": "node src/scripts/setAdminPassword.js",
+    "admin:verify-password": "node src/scripts/setAdminPassword.js --verify",
+    "admin:check-password": "node src/scripts/setAdminPassword.js --check",
+    "admin:set-password:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/set-admin-password.ps1",
+    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/phase0_cache_authz.test.js tests/phase0_firebase_photo.test.js tests/phase1_guardrails.test.js tests/phase2_guardrails.test.js tests/razorpay.test.js tests/forgot_password.test.js tests/password_reset_link.test.js tests/resend_email.test.js tests/auth_flow.test.js tests/admin_firebase_reset.test.js tests/admin_teacher_student_reset_email.test.js tests/attendance_classid.test.js tests/sections_marks_rbac.test.js",
     "verify:live": "node scripts/verifyLiveAuth.js"
   },
   "keywords": [
@@ -31,16 +35,15 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "firebase-admin": "^13.1.0",
-    "helmet": "^8.0.0",
+    "helmet": "^8.3.1",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^9.13.1",
+    "mongoose": "^9.13.6",
     "morgan": "^1.10.0",
-    "nodemailer": "^10.6.3",
+    "nodemailer": "^10.6.7",
     "pdfmake": "^0.2.7",
     "razorpay": "^2.9.8",
-    "resend": "^6.42.0",
-    "uuid": "^11.1.0",
-    "zod": "^3.24.2"
+    "resend": "^6.47.0",
+    "uuid": "^11.1.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

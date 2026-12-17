@@ -2,37 +2,52 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
+    // Helper functions. Authorization is resolved from the backend-managed
+    // user profile document rather than hardcoded emails or client-visible
+    // presentation claims.
     function isAuthenticated() {
       return request.auth != null;
     }
 
+    function hasUserDoc() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return hasUserDoc() && userData().isActive != false;
+    }
+
     function isOwner() {
-      return isAuthenticated() && (
-        request.auth.token.email == "akashpandey00866@gmail.com" ||
-        request.auth.token.isOwner == true ||
-        request.auth.token.role == "super_admin"
-      );
+      return isActiveUser() &&
+        userData().isOwner == true &&
+        userData().role == 'super_admin';
     }
 
     function isAdmin() {
-      return isAuthenticated() && (
-        isOwner() ||
-        request.auth.token.role == "admin"
+      return isOwner() || (
+        isActiveUser() && (
+          userData().role == 'super_admin' ||
+          userData().role == 'admin'
+        )
       );
     }
 
     function isTeacher() {
-      return isAuthenticated() && (
-        isAdmin() ||
-        request.auth.token.role == "teacher"
+      return isAdmin() || (
+        isActiveUser() &&
+        userData().role == 'teacher'
       );
     }
 
     // Users collection
     match /users/{userId} {
       allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-      allow write: if isOwner() || isAdmin();
+      allow write: if isOwner();
     }
 
     // Students collection
@@ -72,7 +87,9 @@ service cloud.firestore {
     // Marks collection
     match /marks/{markId} {
       allow read: if isTeacher();
-      allow write: if isTeacher();
+      // Direct teacher writes are not allowed; marks must be saved through
+      // the server API which enforces class/section assignment checks.
+      allow write: if isAdmin();
     }
 
     // Results collection
@@ -88,10 +105,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Result transition audit history
+    // Result transition audit history. Written only by teaching/admin roles;
+    // students can never forge or alter workflow history entries.
     match /resultHistory/{historyId} {
       allow read: if isAdmin();
-      allow write: if isAuthenticated();
+      allow create: if isTeacher();
+      allow update, delete: if false;
     }
 
     // Promotion requests
@@ -107,11 +126,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Audit logs (immutable read/write for admin/backend)
+    // Audit logs are server-managed through the Admin SDK. Clients cannot
+    // forge, modify or delete entries; admins may read them.
     match /auditLogs/{logId} {
       allow read: if isAdmin();
-      allow create: if isAuthenticated();
-      allow update, delete: if false; // Immutable
+      allow create: if false;
+      allow update, delete: if false;
     }
   }
 }

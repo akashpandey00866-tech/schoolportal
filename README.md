@@ -127,10 +127,10 @@ A production-grade, multi-portal School Management and Result Publication System
 cd backend
 npm install
 
-# Seed the database with sample school settings, classes, subjects, faculty, and students
-npm run seed
+# Optional: seed the LOCAL JSON lab store only (tests). Never writes to MongoDB.
+# npm run seed
 
-# Run automated test suites (16 tests verifying auth, calculation, and workflows)
+# Run automated test suites
 npm test
 
 # Start the backend server (runs on http://localhost:5000)
@@ -151,20 +151,32 @@ npm run build
 
 ---
 
-## 7. Test Credentials (Development Only)
+## 7. Accounts, Data Source & Password Recovery
 
-Test credentials are available **only in development mode** when running with the local Firestore emulation. They are seeded by the development seed script and **are not present in production deployments**.
+The backend reads real records from the MongoDB database configured by `MONGODB_URI` and `MONGODB_DB_NAME` in `backend/.env`. The current development configuration points at the existing `schoolportal_staging` database; the users, students, teachers, fees, receipts, transactions and audit logs shown in the UI are the documents stored there.
 
-| Role | Identifier / Email | Default Password (Dev Only) | Allowed Portals |
-|---|---|---|---|
-| Super Admin / Owner | `akashpandey00866@gmail.com` | `password123` | All 4 Portals |
-| Teacher | `ramesh.gupta@school.edu` | `password123` | Teacher Portal |
-| Student (Roll 1) | `ENR-2025-001` or `aarav.verma@student.internal` | `password123` | Student Portal |
-| **Student (Roll 2)** | `ENR-2025-002` or `diya.sen@student.internal` | `password123` | Student Portal |
+- There are no seeded demo credentials in this mode. Sign in with an existing account from the `users` collection.
+- If MongoDB is configured but unreachable, data APIs return `503 MONGODB_UNAVAILABLE`. The application never substitutes the local JSON sample store while `MONGODB_URI` is set.
+- `npm run seed` only writes to the local JSON lab store (`backend/data/firestore_local.json`) used by tests; it does not modify the configured MongoDB database.
 
-*Note: On the login screen in development mode, convenient 1-click test fill buttons are available for quick evaluation.*
+### Reset a password from the website
 
-> **⚠️ Security Notice**: These credentials are **only for local development and testing**. In production, the seed script does not run automatically, and you must set up real accounts with strong passwords. The `password123` default must be changed immediately on first login in any non-development environment.
+1. Open the login page and choose **Forgot password**.
+2. Enter the account's registered email address.
+3. The backend finds that existing user in MongoDB, creates a random single-use token, stores only its SHA-256 hash with a one-hour expiry, and sends a reset link through the configured email provider.
+4. Open the link, enter and confirm the new password. Only `passwordHash` and the update timestamp change; the user id, email, name, role, portal access, status and linked academic records are preserved.
+5. Used or expired tokens are rejected, and requesting another link invalidates older unused tokens for that email.
+
+Email delivery requires either `RESEND_API_KEY` + `EMAIL_FROM` or `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`. When no provider is configured, the API never claims an email was sent. In non-production it shows the secure reset link directly on the page (clearly labelled as a development preview); in production the request fails with a configuration error.
+
+An optional server-side recovery command remains available for administrators who have lost access to both email and the browser flow:
+
+```powershell
+cd E:\schoolportal\backend
+npm run admin:set-password
+```
+
+It writes to the same store the login endpoint reads and never prints the password or hash. `npm run admin:check-password` shows the account, store, bcrypt rounds and last update time.
 
 ---
 

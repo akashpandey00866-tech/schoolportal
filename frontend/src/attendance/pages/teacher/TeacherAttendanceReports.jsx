@@ -18,6 +18,14 @@ const REPORT_TYPES = [
   { value: 'subject_wise', label: 'Subject-wise Attendance', icon: BookOpen },
 ];
 
+const DATE_RANGE_OPTIONS = [
+  { value: '', label: 'Custom range' },
+  { value: 'today', label: 'Today' },
+  { value: '7d', label: 'Last 7 days' },
+  { value: '30d', label: 'Last 30 days' },
+  { value: 'month', label: 'This month' },
+];
+
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function TeacherAttendanceReports() {
@@ -245,9 +253,6 @@ export default function TeacherAttendanceReports() {
   const renderReportContent = () => {
     if (loading) {
       return <LoadingSpinner />;
-    }
-    if (!reportData) {
-      return null;
     }
     return (
       <div className="space-y-6">

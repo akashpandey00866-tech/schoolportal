@@ -1,10 +1,17 @@
 const mongoose = require('mongoose');
-const uri = 'mongodb+srv://Akashpandey1:RtSqVKWcLzV84fZ4@schoolportal-staging.muczxzh.mongodb.net/schoolportal_staging?retryWrites=true&w=majority';
+require('dotenv').config({ path: require('path').resolve(__dirname, '.env') });
+
+const uri = process.env.MONGODB_URI;
+
+if (!uri) {
+  console.error('MONGODB_URI is not set in environment variables');
+  process.exit(1);
+}
 
 async function test() {
   try {
     await mongoose.connect(uri, {
-      dbName: 'schoolportal_staging',
+      dbName: process.env.MONGODB_DB_NAME || 'schoolportal_staging',
       serverSelectionTimeoutMS: 8000,
     });
     console.log('Connected successfully!');

@@ -1,6 +1,9 @@
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
- * Recursively strips MongoDB query-injection operators (keys starting with '$' or containing '.')
- * from user-supplied request objects in-place without corrupting valid payloads.
+ * Recursively strips MongoDB query-injection operators (keys starting with '$'
+ * or containing '.') and prototype-pollution keys from user-supplied request
+ * objects without corrupting valid payloads.
  */
 function sanitizeObject(value) {
   if (Array.isArray(value)) {
@@ -9,7 +12,7 @@ function sanitizeObject(value) {
   if (value && typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
     const clean = {};
     for (const [key, val] of Object.entries(value)) {
-      if (key.startsWith('$') || key.includes('.')) {
+      if (key.startsWith('$') || key.includes('.') || DANGEROUS_OBJECT_KEYS.has(key)) {
         continue;
       }
       clean[key] = sanitizeObject(val);

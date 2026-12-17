@@ -1,9 +1,11 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Expense = require('../models/Expense');
 const FinancialTransaction = require('../models/FinancialTransaction');
-const { generateExpenseNumber, generateTransactionId } = require('../services/accountsCalculationService');
+const { generateExpenseNumberAsync, generateTransactionIdAsync } = require('../services/accountsCalculationService');
 const { recordAudit } = require('../services/auditService');
+const { rupeesToPaise, paiseToRupees, nonNegativeNumber } = require('../services/moneyService');
 
 const EXPENSE_CATEGORIES = [
   'staff_salary',
@@ -37,7 +39,7 @@ async function createExpense(req, res) {
       sessionId = null,
     } = req.body;
 
-    if (!category || !amount || !expenseDate || !paymentMethod || !paidTo || !financialYear) {
+    if (!category || amount === undefined || amount === null || amount === '' || !expenseDate || !paymentMethod || !paidTo || !financialYear) {
       return res.status(400).json({
         success: false,
         message: 'category, amount, expenseDate, paymentMethod, paidTo, and financialYear are required.',
@@ -49,13 +51,11 @@ async function createExpense(req, res) {
     if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
       return res.status(400).json({ success: false, message: 'Invalid paymentMethod.' });
     }
-    const expAmount = Number(amount);
-    if (isNaN(expAmount) || expAmount <= 0) {
-      return res.status(400).json({ success: false, message: 'amount must be a positive number.' });
-    }
+    const amountPaise = rupeesToPaise(amount, 'amount', { allowZero: false });
+    const expAmount = paiseToRupees(amountPaise, 'amount');
 
-    const expenseNumber = generateExpenseNumber();
-    const transactionId = generateTransactionId();
+    const expenseNumber = await generateExpenseNumberAsync();
+    const transactionId = await generateTransactionIdAsync();
 
     if (isMongoConnected()) {
       const created = await withMongoTransaction(async (session) => {
@@ -174,8 +174,13 @@ async function createExpense(req, res) {
 
     return res.status(201).json({ success: true, message: 'Expense recorded.', data: created });
   } catch (error) {
-    console.error('[Expense] Create error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    if (error.errorCode) console.error('[Expense] Create rejected:', error.errorCode, error.message);
+    else console.error('[Expense] Create error:', error);
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -231,7 +236,7 @@ async function getAllExpenses(req, res) {
     records.sort((a, b) => new Date(b.expenseDate || 0) - new Date(a.expenseDate || 0));
     return res.json({ success: true, data: records });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -248,7 +253,7 @@ async function getExpenseById(req, res) {
     }
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -256,8 +261,16 @@ async function updateExpense(req, res) {
   try {
     const user = req.user;
     const { category, amount, expenseDate, paymentMethod, paidTo, invoiceNumber, description, financialYear } = req.body;
-    if (amount !== undefined && (isNaN(Number(amount)) || Number(amount) <= 0)) {
-      return res.status(400).json({ success: false, message: 'amount must be a positive number.' });
+    if (category !== undefined && !EXPENSE_CATEGORIES.includes(category)) {
+      return res.status(400).json({ success: false, message: `Invalid category. Valid: ${EXPENSE_CATEGORIES.join(', ')}` });
+    }
+    if (paymentMethod !== undefined && !VALID_PAYMENT_METHODS.includes(paymentMethod)) {
+      return res.status(400).json({ success: false, message: 'Invalid paymentMethod.' });
+    }
+    let normalizedAmount;
+    if (amount !== undefined) {
+      const amountPaise = rupeesToPaise(amount, 'amount', { allowZero: false });
+      normalizedAmount = paiseToRupees(amountPaise, 'amount');
     }
 
     if (isMongoConnected()) {
@@ -266,7 +279,7 @@ async function updateExpense(req, res) {
       const prev = doc.toJSON();
 
       if (category !== undefined) doc.category = category;
-      if (amount !== undefined) doc.amount = Number(amount);
+      if (normalizedAmount !== undefined) doc.amount = normalizedAmount;
       if (expenseDate !== undefined) doc.expenseDate = expenseDate;
       if (paymentMethod !== undefined) doc.paymentMethod = paymentMethod;
       if (paidTo !== undefined) doc.paidTo = paidTo;
@@ -295,11 +308,10 @@ async function updateExpense(req, res) {
     }
 
     const existing = snap.data();
-    const updAmount = amount !== undefined ? Number(amount) : existing.amount;
     const updated = {
       ...existing,
       category: category ?? existing.category,
-      amount: updAmount,
+      amount: normalizedAmount ?? nonNegativeNumber(existing.amount, 'amount'),
       expenseDate: expenseDate ?? existing.expenseDate,
       paymentMethod: paymentMethod ?? existing.paymentMethod,
       paidTo: paidTo ?? existing.paidTo,
@@ -323,7 +335,11 @@ async function updateExpense(req, res) {
 
     return res.json({ success: true, message: 'Expense updated.', data: { id: req.params.id, ...updated } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -355,7 +371,7 @@ async function deleteExpense(req, res) {
         await FinancialTransaction.create(
           [
             {
-              transactionId: generateTransactionId(),
+              transactionId: await generateTransactionIdAsync(),
               type: 'EXPENSE_REVERSAL',
               direction: 'CREDIT',
               referenceModel: 'Expense',
@@ -408,7 +424,7 @@ async function deleteExpense(req, res) {
       deletedAt: now,
     });
     await db.collection(COLLECTIONS.TRANSACTIONS).add({
-      transactionId: generateTransactionId(),
+      transactionId: await generateTransactionIdAsync(),
       receiptNumber: existing.expenseNumber,
       type: 'EXPENSE_REVERSAL',
       direction: 'CREDIT',
@@ -435,7 +451,11 @@ async function deleteExpense(req, res) {
 
     return res.json({ success: true, message: 'Expense deleted.' });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 

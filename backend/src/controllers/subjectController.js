@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const Subject = require('../models/Subject');
 const { recordAudit } = require('../services/auditService');
@@ -26,7 +27,7 @@ async function getSubjects(req, res) {
 
     return res.json({ success: true, count: subjects.length, data: subjects });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -48,7 +49,7 @@ async function getSubjectById(req, res) {
     }
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -142,7 +143,7 @@ async function createSubject(req, res) {
       data: { id: docRef.id, ...subjectData },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -231,7 +232,7 @@ async function updateSubject(req, res) {
 
     return res.json({ success: true, message: 'Subject updated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -275,7 +276,7 @@ async function deleteSubject(req, res) {
 
     return res.json({ success: true, message: 'Subject deactivated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

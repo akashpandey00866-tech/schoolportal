@@ -54,5 +54,10 @@ const expenseSchema = new mongoose.Schema(
 );
 
 expenseSchema.index({ expenseDate: -1, category: 1, isDeleted: 1 });
+expenseSchema.index({ financialYear: 1, expenseDate: -1, isDeleted: 1 });
+expenseSchema.index({ category: 1, expenseDate: -1, isDeleted: 1 });
+expenseSchema.index({ paymentMethod: 1, expenseDate: -1, isDeleted: 1 });
+expenseSchema.index({ sessionId: 1, expenseDate: -1, isDeleted: 1 });
+expenseSchema.index({ createdBy: 1, expenseDate: -1 });
 
 module.exports = mongoose.model('Expense', expenseSchema);

@@ -67,5 +67,8 @@ studentFeeSchema.index(
   }
 );
 studentFeeSchema.index({ status: 1, classId: 1 });
+studentFeeSchema.index({ studentId: 1, status: 1 });
+studentFeeSchema.index({ sessionId: 1, classId: 1, status: 1 });
+studentFeeSchema.index({ classId: 1, sectionId: 1, sessionId: 1, status: 1 });
 
 module.exports = mongoose.model('StudentFee', studentFeeSchema);

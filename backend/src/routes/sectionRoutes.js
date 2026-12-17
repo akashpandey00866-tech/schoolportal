@@ -1,38 +1,101 @@
 const express = require('express');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const router = express.Router();
 const authenticate = require('../middleware/authMiddleware');
-const { requireAccountsAccess, requireAccountsStaff, requireAccountsAdmin } = require('../middleware/roleMiddleware');
+const { requireAccountsAccess, requireAccountsStaff, requireAccountsAdmin, requireRoles } = require('../middleware/roleMiddleware');
 const { requirePortalAccess } = require('../middleware/portalMiddleware');
 const Section = require('../models/Section');
 const ClassModel = require('../models/Class');
+const Teacher = require('../models/Teacher');
+const Student = require('../models/Student');
 const { recordAudit } = require('../services/auditService');
 const { isMongoConnected } = require('../config/database');
 
-router.use(authenticate, requirePortalAccess('accounts'));
+router.use(authenticate);
 
-// Get sections for a class
-router.get('/', requireAccountsAccess, async (req, res) => {
-  try {
-    if (!isMongoConnected()) {
-      return res.status(503).json({
-        success: false,
-        message: 'Database service unavailable. MongoDB connection is required.',
-        errorCode: 'MONGODB_UNAVAILABLE',
-      });
-    }
-
-    const { classId, isActive } = req.query;
-    
-    const filter = {};
-    if (classId) filter.classId = classId;
-    if (isActive !== undefined) filter.isActive = isActive === 'true';
-    
-    const docs = await Section.find(filter).sort({ name: 1 });
-    return res.json({ success: true, data: docs.map((d) => d.toJSON()) });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+function normalizeAssignedId(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object') {
+    if (typeof value.toHexString === 'function') return value.toHexString();
+    if (value._id !== undefined && value._id !== value) return normalizeAssignedId(value._id);
+    if (value.id !== undefined && value.id !== value) return normalizeAssignedId(value.id);
+    return '';
   }
-});
+  return String(value).trim();
+}
+
+async function canReadClassSections(user, classId) {
+  if (user.isOwner || ['super_admin', 'admin', 'accounts_admin', 'accounts_staff'].includes(user.role)) {
+    return true;
+  }
+
+  const normalizedClassId = normalizeAssignedId(classId);
+  if (!normalizedClassId) return false;
+
+  if (user.role === 'teacher' && user.teacherId) {
+    const teacher = await Teacher.findById(user.teacherId).select('assignedClasses');
+    return (teacher?.assignedClasses || []).some(
+      (assignment) => normalizeAssignedId(assignment.classId) === normalizedClassId
+    );
+  }
+
+  if (user.role === 'student' && user.studentId) {
+    const student = await Student.findById(user.studentId).select('classId');
+    return Boolean(student) && normalizeAssignedId(student.classId) === normalizedClassId;
+  }
+
+  return false;
+}
+
+// Get sections for a class. Teachers are limited to assigned classes and
+// Students to their own class; existing Accounts/Admin access is preserved.
+router.get(
+  '/',
+  requireRoles('super_admin', 'admin', 'accounts_admin', 'accounts_staff', 'teacher', 'student'),
+  async (req, res) => {
+    try {
+      if (!isMongoConnected()) {
+        return res.status(503).json({
+          success: false,
+          message: 'Database service unavailable. MongoDB connection is required.',
+          errorCode: 'MONGODB_UNAVAILABLE',
+        });
+      }
+
+      const { classId, isActive } = req.query;
+      if ((req.user.role === 'teacher' || req.user.role === 'student') && !req.user.isOwner) {
+        if (!classId) {
+          return res.status(400).json({
+            success: false,
+            message: 'classId is required for section lookup.',
+            errorCode: 'CLASS_ID_REQUIRED',
+          });
+        }
+        const allowed = await canReadClassSections(req.user, classId);
+        if (!allowed) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You are not assigned to this class.',
+            errorCode: 'UNASSIGNED_CLASS',
+          });
+        }
+      }
+
+      const filter = {};
+      if (classId) filter.classId = normalizeAssignedId(classId);
+      if (isActive !== undefined) filter.isActive = isActive === 'true';
+
+      const docs = await Section.find(filter).sort({ name: 1 });
+      return res.json({ success: true, data: docs.map((d) => d.toJSON()) });
+    } catch (error) {
+      return res.status(500).json({ success: false, message: publicErrorMessage(error) });
+    }
+  }
+);
+
+// Preserve the existing Accounts portal requirement for all other section
+// routes (lookup by ID and management operations).
+router.use(requirePortalAccess('accounts'));
 
 // Get section by ID
 router.get('/:id', requireAccountsAccess, async (req, res) => {
@@ -49,7 +112,7 @@ router.get('/:id', requireAccountsAccess, async (req, res) => {
     if (!doc) return res.status(404).json({ success: false, message: 'Section not found.' });
     return res.json({ success: true, data: doc.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 });
 
@@ -103,7 +166,7 @@ router.post('/', requireAccountsStaff, async (req, res) => {
     
     return res.status(201).json({ success: true, message: 'Section added successfully.', data: created.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 });
 
@@ -144,7 +207,7 @@ router.patch('/:id', requireAccountsAdmin, async (req, res) => {
     
     return res.json({ success: true, message: 'Section updated successfully.', data: existing.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 });
 
@@ -183,7 +246,7 @@ router.delete('/:id', requireAccountsAdmin, async (req, res) => {
     
     return res.json({ success: true, message: 'Section deleted.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 });
 

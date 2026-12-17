@@ -7,7 +7,37 @@ dist/
 *serviceAccount*.json
 secure/
 *.log
+*.err
 .DS_Store
 schoolportal.zip
 backend/data/*.json
 backend/backups/
+backend/db_audit*.js
+backend/test_razorpay.js
+/test.json
+/test_session.json
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Local OpenCode configuration
+opencode.json
+opencode.json.backup*
+
+# Local databases and backups
+backend/data/
+backend/backups/
+
+# Environment files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Credentials and private keys
+**/secure/
+**/*serviceAccount*.json
+**/*service-account*.json
+**/*firebase-adminsdk*.json
+*.pem
+*.key
+*.p12
+*.pfx

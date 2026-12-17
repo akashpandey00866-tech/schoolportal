@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { attendanceApi } from '../services/attendanceApi';
+import attendanceApi from '../services/attendanceApi';
 
 // Query Keys
 export const attendanceKeys = {

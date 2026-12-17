@@ -7,12 +7,26 @@ import { ThemeProvider } from './context/ThemeContext';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute';
+import { PORTAL_HOME_PATHS, getAllowedPortals } from './components/erp/portalRoutes';
 
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage';
 import OwnerSetupPage from './pages/auth/OwnerSetupPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import LandingPage from './pages/LandingPage';
+
+// Public Pages
+import AboutPage from './pages/public/AboutPage';
+import AcademicsPage from './pages/public/AcademicsPage';
+import FacilitiesPage from './pages/public/FacilitiesPage';
+import GalleryPage from './pages/public/GalleryPage';
+import NoticesPage from './pages/public/NoticesPage';
+import AdmissionsPage from './pages/public/AdmissionsPage';
+import ContactPage from './pages/public/ContactPage';
+import PrivacyPolicyPage from './pages/public/PrivacyPolicyPage';
+import TermsPage from './pages/public/TermsPage';
+import RefundPolicyPage from './pages/public/RefundPolicyPage';
+import FeeStructurePage from './pages/public/FeeStructurePage';
 
 // Admin Pages
 import AdminDashboard from './pages/admin/AdminDashboard';
@@ -28,6 +42,8 @@ import ResultPublicationPortal from './pages/admin/ResultPublicationPortal';
 import PromotionsManagement from './pages/admin/PromotionsManagement';
 import UsersManagement from './pages/admin/UsersManagement';
 import SchoolSettings from './pages/admin/SchoolSettings';
+import PublicWebsiteManagement from './pages/admin/PublicWebsiteManagement';
+import SchoolProfileWebsiteSettings from './pages/admin/SchoolProfileWebsiteSettings';
 import AuditLogsPage from './pages/admin/AuditLogsPage';
 import AdminAttendanceDashboard from './attendance/pages/admin/AdminAttendanceDashboard';
 import AdminAttendanceReports from './attendance/pages/admin/AdminAttendanceReports';
@@ -70,8 +86,11 @@ function PortalLayout() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+      <div className="erp grid min-h-screen place-items-center">
+        <div
+          className="h-8 w-8 animate-spin rounded-full border-b-2"
+          style={{ borderColor: 'var(--e-pine)' }}
+        />
       </div>
     );
   }
@@ -81,11 +100,11 @@ function PortalLayout() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors">
+    <div className="erp flex min-h-screen flex-col">
       <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex flex-1 overflow-hidden">
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <main id="workspace" className="erp-main flex-1 overflow-y-auto">
           <Outlet />
         </main>
       </div>
@@ -99,10 +118,10 @@ function RootRedirect() {
   if (loading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
 
-  if (activePortal === 'accounts') return <Navigate to="/accounts" replace />;
-  if (activePortal === 'teacher') return <Navigate to="/teacher" replace />;
-  if (activePortal === 'student') return <Navigate to="/student" replace />;
-  if (activePortal === 'result_publication') return <Navigate to="/publication" replace />;
+  const allowedPortals = getAllowedPortals(user);
+  if (allowedPortals.includes(activePortal) && PORTAL_HOME_PATHS[activePortal]) {
+    return <Navigate to={PORTAL_HOME_PATHS[activePortal]} replace />;
+  }
 
   return <Navigate to={getHomePathForUser(user)} replace />;
 }
@@ -115,6 +134,17 @@ export default function App() {
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />} />
+            <Route path="/about" element={<AboutPage />} />
+            <Route path="/academics" element={<AcademicsPage />} />
+            <Route path="/facilities" element={<FacilitiesPage />} />
+            <Route path="/gallery" element={<GalleryPage />} />
+            <Route path="/notices" element={<NoticesPage />} />
+            <Route path="/admissions" element={<AdmissionsPage />} />
+            <Route path="/contact" element={<ContactPage />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/refund-policy" element={<RefundPolicyPage />} />
+            <Route path="/fee-structure" element={<FeeStructurePage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/setup-owner" element={<OwnerSetupPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
@@ -125,7 +155,7 @@ export default function App() {
             {/* Authenticated Portals Layout */}
             <Route element={<PortalLayout />}>
               {/* Admin Portal */}
-              <Route path="/admin" element={<ProtectedRoute allowedRoles={['super_admin', 'admin']} />}>
+              <Route path="/admin" element={<ProtectedRoute allowedRoles={['owner', 'super_admin', 'admin']} />}>
                 <Route index element={<AdminDashboard />} />
                 <Route path="students" element={<StudentsManagement />} />
                 <Route path="teachers" element={<TeachersManagement />} />
@@ -139,6 +169,8 @@ export default function App() {
                 <Route path="promotions" element={<PromotionsManagement />} />
                 <Route path="users" element={<UsersManagement />} />
                 <Route path="settings" element={<SchoolSettings />} />
+                <Route path="public-website" element={<PublicWebsiteManagement />} />
+                <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
                 <Route path="attendance" element={<AdminAttendanceDashboard />} />
                 <Route path="attendance/reports" element={<AdminAttendanceReports />} />
@@ -154,7 +186,7 @@ export default function App() {
                 <Route
                   path="accounts/salaries"
                   element={
-                    <ProtectedRoute allowedRoles={['super_admin', 'accounts_admin']}>
+                    <ProtectedRoute allowedRoles={['owner', 'super_admin', 'accounts_admin']}>
                       <SalaryManagement />
                     </ProtectedRoute>
                   }
@@ -166,7 +198,7 @@ export default function App() {
               {/* Dedicated Accounts Portal (/accounts/*) */}
               <Route
                 path="/accounts"
-                element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'accounts_admin', 'accounts_staff']} />}
+                element={<ProtectedRoute allowedRoles={['owner', 'super_admin', 'admin', 'accounts_admin', 'accounts_staff']} />}
               >
                 <Route index element={<AccountsDashboard />} />
                 <Route path="fee-structures" element={<FeeStructures />} />
@@ -177,7 +209,7 @@ export default function App() {
                 <Route
                   path="salaries"
                   element={
-                    <ProtectedRoute allowedRoles={['super_admin', 'accounts_admin']}>
+                    <ProtectedRoute allowedRoles={['owner', 'super_admin', 'accounts_admin']}>
                       <SalaryManagement />
                     </ProtectedRoute>
                   }
@@ -187,7 +219,7 @@ export default function App() {
               </Route>
 
               {/* Teacher Portal */}
-              <Route path="/teacher" element={<ProtectedRoute allowedRoles={['super_admin', 'teacher']} />}>
+              <Route path="/teacher" element={<ProtectedRoute allowedRoles={['teacher']} />}>
                 <Route index element={<TeacherDashboard />} />
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
@@ -199,7 +231,7 @@ export default function App() {
               </Route>
 
               {/* Student Portal */}
-              <Route path="/student" element={<ProtectedRoute allowedRoles={['super_admin', 'student']} />}>
+              <Route path="/student" element={<ProtectedRoute allowedRoles={['student']} />}>
                 <Route index element={<StudentDashboard />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />
@@ -209,7 +241,7 @@ export default function App() {
               </Route>
 
               {/* Dedicated Result Publication Portal */}
-              <Route path="/publication" element={<ProtectedRoute allowedRoles={['super_admin', 'admin']} />}>
+              <Route path="/publication" element={<ProtectedRoute allowedRoles={['owner', 'super_admin', 'admin']} />}>
                 <Route index element={<ResultPublicationPortal />} />
                 <Route path="*" element={<ResultPublicationPortal />} />
               </Route>

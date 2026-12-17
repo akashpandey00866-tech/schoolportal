@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import ThemeToggle from '../../components/ThemeToggle';
+import AuthShell from '../../components/erp/AuthShell';
 import OtpInput from '../../components/OtpInput';
+import { validateEmail } from '../../utils/emailValidation';
 import {
   Lock,
   Eye,
@@ -69,6 +70,7 @@ export default function ResetPasswordPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [linkSent, setLinkSent] = useState(false);
   const [linkLoading, setLinkLoading] = useState(false);
+  const [noticeMessage, setNoticeMessage] = useState('');
 
   // OTP state
   const [otpStep, setOtpStep] = useState('email'); // 'email' | 'otp' | 'password'
@@ -101,6 +103,7 @@ export default function ResetPasswordPage() {
     setSuccessMessage('');
     setOtpMessage('');
     setLinkSent(false);
+    setNoticeMessage('');
     setViewMode(method);
     if (method === 'link' || method === 'otp') {
       setSearchParams({ method }, { replace: true });
@@ -115,21 +118,31 @@ export default function ResetPasswordPage() {
     if (linkLoading) return;
     setError('');
     setSuccessMessage('');
+    setNoticeMessage('');
     const cleanEmail = resetEmail.trim();
+    const emailValidation = validateEmail(cleanEmail);
 
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid registered email address.');
+    if (!emailValidation.valid) {
+      setError(emailValidation.error || 'Please enter a valid registered email address.');
       return;
     }
 
     try {
       setLinkLoading(true);
-      const res = await sendResetLink(cleanEmail);
-      if (res.success) {
-        setLinkSent(true);
+      const res = (await sendResetLink(emailValidation.normalized)) || {};
+      if (res.success && res.emailDelivered === false) {
+        setLinkSent(false);
+        setSuccessMessage('');
+        setNoticeMessage(
+          res.message ||
+            'Email delivery is not configured, so no password reset email was sent.'
+        );
+      } else if (res.success) {
+        setNoticeMessage('');
         setSuccessMessage(
           res.message || 'If an account with that email exists, a password reset link has been sent.'
         );
+        setLinkSent(true);
       } else {
         setError(res.message || 'Unable to send reset link.');
       }
@@ -146,9 +159,10 @@ export default function ResetPasswordPage() {
     if (linkLoading) return;
     setError('');
     const cleanEmail = resetEmail.trim();
+    const emailValidation = validateEmail(cleanEmail);
 
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter your registered email address.');
+    if (!emailValidation.valid) {
+      setError(emailValidation.error || 'Please enter your registered email address.');
       return;
     }
     if (!newPassword || !confirmPassword) {
@@ -170,7 +184,7 @@ export default function ResetPasswordPage() {
 
     try {
       setLinkLoading(true);
-      const res = await resetPasswordWithLink(cleanEmail, newPassword, confirmPassword, resetToken);
+      const res = await resetPasswordWithLink(emailValidation.normalized, newPassword, confirmPassword, resetToken);
       if (res.success) {
         setSuccessMessage('Password has been reset successfully. Redirecting to login...');
         setTimeout(() => navigate('/login', { replace: true }), 2000);
@@ -190,17 +204,28 @@ export default function ResetPasswordPage() {
     if (otpLoading) return;
     setError('');
     setOtpMessage('');
+    setSuccessMessage('');
+    setNoticeMessage('');
     const cleanEmail = resetEmail.trim();
+    const emailValidation = validateEmail(cleanEmail);
 
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid registered email address.');
+    if (!emailValidation.valid) {
+      setError(emailValidation.error || 'Please enter a valid registered email address.');
       return;
     }
 
     try {
       setOtpLoading(true);
-      const res = await sendOtp(cleanEmail);
-      if (res.success) {
+      const res = (await sendOtp(emailValidation.normalized)) || {};
+      if (res.success && res.emailDelivered === false) {
+        setOtpStep('email');
+        setOtpMessage('');
+        setNoticeMessage(
+          res.message ||
+            'Email delivery is not configured, so no password reset email was sent.'
+        );
+      } else if (res.success) {
+        setNoticeMessage('');
         setOtpMessage(res.message || 'If an account with that email exists, a 6-digit OTP has been sent.');
         setOtpStep('otp');
         setOtpDigits(['', '', '', '', '', '']);
@@ -258,10 +283,18 @@ export default function ResetPasswordPage() {
     if (resendCooldown > 0 || otpLoading) return;
     setError('');
     setOtpMessage('');
+    setSuccessMessage('');
+    setNoticeMessage('');
     try {
       setOtpLoading(true);
-      const res = await sendOtp(resetEmail.trim());
-      if (res.success) {
+      const res = (await sendOtp(resetEmail.trim())) || {};
+      if (res.success && res.emailDelivered === false) {
+        setOtpMessage('');
+        setNoticeMessage(
+          res.message ||
+            'Email delivery is not configured, so no password reset email was sent.'
+        );
+      } else if (res.success) {
         setOtpMessage('A new 6-digit OTP has been sent to your email.');
         setOtpDigits(['', '', '', '', '', '']);
         setResendCooldown(60);
@@ -315,26 +348,8 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-slate-50 dark:bg-slate-950 transition-colors">
-      <div className="absolute top-4 right-4">
-        <ThemeToggle />
-      </div>
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div className="mx-auto w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md mb-3">
-          <KeyRound className="w-7 h-7" />
-        </div>
-        <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-          St. Xavier Public School
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Integrated School, Accounts &amp; Academic Result Portal
-        </p>
-      </div>
-
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
-        <div className="bg-white dark:bg-slate-900 py-8 px-6 sm:px-10 shadow-sm rounded-2xl border border-slate-200 dark:border-slate-800">
-          {/* VIEW 1: METHOD SELECTION */}
+    <AuthShell icon={KeyRound}>
+      {/* VIEW 1: METHOD SELECTION */}
           {viewMode === 'choose' && (
             <div className="space-y-4">
               <div className="flex items-center space-x-2 text-slate-800 dark:text-slate-200 justify-center mb-1">
@@ -355,8 +370,7 @@ export default function ResetPasswordPage() {
                 </div>
                 <div className="flex-1 text-left">
                   <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
-                    Email Reset Link{' '}
-                    <span className="text-xs text-indigo-500 dark:text-indigo-400 ml-1">(Recommended)</span>
+                    Email Reset Link
                   </p>
                   <p className="text-xs text-indigo-500/80 dark:text-indigo-400/80 mt-0.5">
                     Receive a one-time reset link via email
@@ -411,6 +425,13 @@ export default function ResetPasswordPage() {
                 </div>
               )}
 
+              {noticeMessage && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{noticeMessage}</span>
+                </div>
+              )}
+
               {linkSent ? (
                 <div className="text-center py-4">
                   <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3" />
@@ -427,6 +448,7 @@ export default function ResetPasswordPage() {
                         setLinkSent(false);
                         setSuccessMessage('');
                         setError('');
+                        setNoticeMessage('');
                       }}
                       className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
                     >
@@ -689,6 +711,13 @@ export default function ResetPasswordPage() {
                 </div>
               )}
 
+              {noticeMessage && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{noticeMessage}</span>
+                </div>
+              )}
+
               {/* STEP 1: EMAIL */}
               {otpStep === 'email' && (
                 <form className="space-y-4" onSubmit={handleSendOtp}>
@@ -905,9 +934,8 @@ export default function ResetPasswordPage() {
               )}
             </div>
           )}
-        </div>
 
-        <div className="mt-4 text-center">
+        <div className="mt-5 pt-5 text-center" style={{ borderTop: '1px solid var(--e-rule)' }}>
           <Link
             to="/login"
             className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
@@ -915,7 +943,6 @@ export default function ResetPasswordPage() {
             Back to Login
           </Link>
         </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

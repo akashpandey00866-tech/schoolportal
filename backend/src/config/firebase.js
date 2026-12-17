@@ -172,5 +172,6 @@ module.exports = {
     ATTENDANCE: 'attendance',
     NOTIFICATIONS: 'notifications',
     OTPS: 'otps',
+    ADMISSION_INQUIRIES: 'admissionInquiries',
   }
 };

@@ -1,4 +1,6 @@
 const { isMongoConnected } = require('../config/database');
+const { publicErrorMessage } = require('../utils/errorResponse');
+const { db, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
@@ -154,8 +156,8 @@ function computeAnalytics({
       id: s.id,
       fullName: s.fullName,
       enrollmentNumber: s.enrollmentNumber,
-      className: classNameMap.get(String(s.classId || s.currentClassId)) || s.classId || '—',
-      status: s.status || 'active',
+      className: classNameMap.get(String(s.classId || s.currentClassId)) || s.classId || s.currentClassId || '—',
+      status: s.status,
       createdAt: s.createdAt,
     }));
 
@@ -215,7 +217,7 @@ function computeAnalytics({
     const overdueFees = fFees.filter((f) => f.status === 'OVERDUE').reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
     const collectionPercentage = totalFeeDemand > 0 ? Number(((totalFeeCollected / totalFeeDemand) * 100).toFixed(1)) : 0;
     const totalExpenses = fExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const totalSalariesPaid = fSalaries.reduce((s, sl) => s + Number(sl.netSalary || 0), 0);
+    const totalSalaries = fSalaries.reduce((s, sl) => s + Number(sl.netSalary || 0), 0);
 
     // 6-month trend
     const monthBuckets = new Map();
@@ -243,13 +245,13 @@ function computeAnalytics({
       overdueFees,
       collectionPercentage,
       totalExpenses,
-      totalSalariesPaid,
+      totalSalariesPaid: totalSalaries,
       monthlyFeeTrend: Array.from(monthBuckets.values()),
       recentPayments: [...fPayments]
-        .sort((a, b) => new Date(b.createdAt || b.paymentDate || 0) - new Date(a.createdAt || a.paymentDate || 0))
+        .sort((a, b) => new Date(b.paymentDate || b.createdAt || 0) - new Date(a.paymentDate || a.createdAt || 0))
         .slice(0, 5),
       recentExpenses: [...fExpenses]
-        .sort((a, b) => new Date(b.createdAt || b.expenseDate || 0) - new Date(a.createdAt || a.expenseDate || 0))
+        .sort((a, b) => new Date(b.expenseDate || b.createdAt || 0) - new Date(a.expenseDate || a.createdAt || 0))
         .slice(0, 5),
     };
 
@@ -259,6 +261,52 @@ function computeAnalytics({
   }
 
   return out;
+}
+
+// Helper to load all documents from a collection (works with both MongoDB and Firestore)
+async function loadAll(collectionName) {
+  if (isMongoConnected()) {
+    throw new Error('MongoDB path not implemented in this helper');
+  }
+  const snap = await db.collection(collectionName).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+// Helper function to load teacher assigned classes from Firestore/localDb
+async function getTeacherAssignedClassesFromFirestore(user) {
+  const { db, COLLECTIONS } = require('../config/firebase');
+  if (!user.teacherId) return [];
+
+  const teacherSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+  if (!teacherSnap.exists) return [];
+  const teacherData = teacherSnap.data();
+  return teacherData.assignedClasses || [];
+}
+
+// Helper to get student attendance from Firestore/localDb
+async function getStudentAttendanceFromFirestore(user) {
+  const { db, COLLECTIONS } = require('../config/firebase');
+  if (!user.studentId) return { totalDays: 0, presentDays: 0, percentage: 0 };
+
+  const attSnap = await db.collection(COLLECTIONS.ATTENDANCE)
+    .where('records.studentId', '==', user.studentId)
+    .get();
+
+  let totalDays = 0;
+  let presentDays = 0;
+
+  for (const doc of attSnap.docs) {
+    const att = doc.data();
+    totalDays++;
+    const rec = (att.records || []).find(r => String(r.studentId) === String(user.studentId));
+    if (rec && (rec.status === 'PRESENT' || rec.status === 'LATE')) presentDays++;
+  }
+
+  return {
+    totalDays,
+    presentDays,
+    percentage: totalDays > 0 ? Number(((presentDays / totalDays) * 100).toFixed(1)) : 0
+  };
 }
 
 async function getDashboardStats(req, res) {
@@ -276,60 +324,128 @@ async function getDashboardStats(req, res) {
     if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') {
       const includeFinancialAndAudit = true;
 
-      if (!isMongoConnected()) {
-        return res.status(503).json({
-          success: false,
-          message: 'Database service unavailable. MongoDB connection is required.',
-          errorCode: 'MONGODB_UNAVAILABLE',
-        });
+      let students = [];
+      let teachers = [];
+      let classes = [];
+      let sections = [];
+      let sessions = [];
+      let results = [];
+      let promotions = [];
+      let activeUsersCount = 0;
+      let studentFees = [];
+      let payments = [];
+      let expenses = [];
+      let salaries = [];
+      let auditLogs = [];
+
+      if (isMongoConnected()) {
+        const [
+          studentDocs,
+          teacherDocs,
+          classDocs,
+          sectionDocs,
+          sessionDocs,
+          resultDocs,
+          promoDocs,
+          activeUsersCountVal,
+          feeDocs,
+          paymentDocs,
+          expenseDocs,
+          salaryDocs,
+          auditDocs,
+        ] = await Promise.all([
+          Student.find({}),
+          Teacher.find({}),
+          ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
+          Section.find({ isActive: true }),
+          AcademicSession.find({}).sort({ name: -1 }),
+          Result.find({}),
+          PromotionRequest.find({ status: 'PENDING' }),
+          User.countDocuments({ isActive: true }),
+          StudentFee.find({}),
+          FeePayment.find({ status: 'COMPLETED' }),
+          Expense.find({ isDeleted: { $ne: true } }),
+          StaffSalary.find({}),
+          AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
+        ]);
+
+        students = studentDocs.map((d) => d.toJSON());
+        teachers = teacherDocs.map((d) => d.toJSON());
+        classes = classDocs.map((d) => d.toJSON());
+        sections = sectionDocs.map((d) => d.toJSON());
+        sessions = sessionDocs.map((d) => d.toJSON());
+        results = resultDocs.map((d) => d.toJSON());
+        promotions = promoDocs.map((d) => d.toJSON());
+        activeUsersCount = activeUsersCountVal;
+        studentFees = feeDocs.map((d) => d.toJSON());
+        payments = paymentDocs.map((d) => d.toJSON());
+        expenses = expenseDocs.map((d) => d.toJSON());
+        salaries = salaryDocs.map((d) => d.toJSON());
+        auditLogs = auditDocs.map((d) => d.toJSON());
+      } else {
+        // Firestore / localDb fallback
+        const { db, COLLECTIONS } = require('../config/firebase');
+        const [
+          studentsSnap,
+          teachersSnap,
+          classesSnap,
+          sectionsSnap,
+          sessionsSnap,
+          resultsSnap,
+          promotionsSnap,
+          usersSnap,
+          studentFeesSnap,
+          paymentsSnap,
+          expensesSnap,
+          salariesSnap,
+          auditLogsSnap,
+        ] = await Promise.all([
+          db.collection(COLLECTIONS.STUDENTS).get(),
+          db.collection(COLLECTIONS.TEACHERS).get(),
+          db.collection(COLLECTIONS.CLASSES).where('isActive', '==', true).get(),
+          db.collection(COLLECTIONS.SECTIONS).where('isActive', '==', true).get(),
+          db.collection(COLLECTIONS.ACADEMIC_SESSIONS).get(),
+          db.collection(COLLECTIONS.RESULTS).get(),
+          db.collection(COLLECTIONS.PROMOTION_REQUESTS).where('status', '==', 'PENDING').get(),
+          db.collection(COLLECTIONS.USERS).where('isActive', '==', true).get(),
+          db.collection(COLLECTIONS.STUDENT_FEES).get(),
+          db.collection(COLLECTIONS.FEE_PAYMENTS).where('status', '==', 'COMPLETED').get(),
+          db.collection(COLLECTIONS.EXPENSES).where('isDeleted', '==', false).get(),
+          db.collection(COLLECTIONS.STAFF_SALARIES).get(),
+          db.collection(COLLECTIONS.AUDIT_LOGS).orderBy('createdAt', 'desc').limit(15).get(),
+        ]);
+
+        students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        teachers = teachersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        sections = sectionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        sessions = sessionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        results = resultsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        promotions = promotionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        activeUsersCount = usersSnap.size;
+        studentFees = studentFeesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        payments = paymentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        expenses = expensesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        salaries = salariesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        auditLogs = auditLogsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       }
 
-      const [
-        studentDocs,
-        teacherDocs,
-        classDocs,
-        sectionDocs,
-        sessionDocs,
-        resultDocs,
-        promoDocs,
-        activeUsersCount,
-        feeDocs,
-        paymentDocs,
-        expenseDocs,
-        salaryDocs,
-        auditDocs,
-      ] = await Promise.all([
-        Student.find({}),
-        Teacher.find({}),
-        ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
-        Section.find({ isActive: true }),
-        AcademicSession.find({}).sort({ name: -1 }),
-        Result.find({}),
-        PromotionRequest.find({ status: 'PENDING' }),
-        User.countDocuments({ isActive: true }),
-        StudentFee.find({}),
-        FeePayment.find({ status: 'COMPLETED' }),
-        Expense.find({ isDeleted: { $ne: true } }),
-        StaffSalary.find({}),
-        AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
-      ]);
-
       const data = computeAnalytics({
-        students: studentDocs.map((d) => d.toJSON()),
-        teachers: teacherDocs.map((d) => d.toJSON()),
-        classes: classDocs.map((d) => d.toJSON()),
-        sections: sectionDocs.map((d) => d.toJSON()),
-        sessions: sessionDocs.map((d) => d.toJSON()),
-        results: resultDocs.map((d) => d.toJSON()),
-        promotions: promoDocs.map((d) => d.toJSON()),
+        students,
+        teachers,
+        classes,
+        sections,
+        sessions,
+        results,
+        promotions,
         activeUsersCount,
-        studentFees: feeDocs.map((d) => d.toJSON()),
-        payments: paymentDocs.map((d) => d.toJSON()),
-        expenses: expenseDocs.map((d) => d.toJSON()),
-        salaries: salaryDocs.map((d) => d.toJSON()),
-        auditLogs: auditDocs.map((d) => d.toJSON()),
+        studentFees,
+        payments,
+        expenses,
+        salaries,
+        auditLogs,
         filters,
-        includeFinancialAndAudit,
+        includeFinancialAndAudit: true,
       });
 
       return res.json({ success: true, role: user.role, data });
@@ -337,31 +453,56 @@ async function getDashboardStats(req, res) {
 
     // 2. Teacher metrics
     if (user.role === 'teacher') {
-      if (!isMongoConnected()) {
-        return res.status(503).json({
-          success: false,
-          message: 'Database service unavailable. MongoDB connection is required.',
-          errorCode: 'MONGODB_UNAVAILABLE',
-        });
-      }
-
       let tClasses = [];
       let assignedSubjectsCount = 0;
 
-      if (user.teacherId) {
-        const t = await Teacher.findById(user.teacherId);
-        if (t) {
-          tClasses = t.assignedClasses || [];
-          assignedSubjectsCount = (t.assignedSubjects || []).length;
+      if (isMongoConnected()) {
+        if (user.teacherId) {
+          const t = await Teacher.findById(user.teacherId);
+          if (t) {
+            tClasses = t.assignedClasses || [];
+            assignedSubjectsCount = (t.assignedSubjects || []).length;
+          }
+        } else {
+          // Firestore/localDb fallback
+          const { db, COLLECTIONS } = require('../config/firebase');
+          if (user.teacherId) {
+            const teacherSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+            if (teacherSnap.exists) {
+              const teacherData = teacherSnap.data();
+              tClasses = teacherData.assignedClasses || [];
+            }
+          }
         }
-      }
+
       const classIds = [...new Set(tClasses.map((c) => c.classId).filter(Boolean))];
       const sectionIds = [...new Set(tClasses.map((c) => c.sectionId).filter(Boolean))];
 
-      const [assignedStudentsCount, teacherResults] = await Promise.all([
-        classIds.length > 0 ? Student.countDocuments({ classId: { $in: classIds }, status: 'active' }) : 0,
-        classIds.length > 0 ? Result.find({ classId: { $in: classIds } }).select('workflowStatus') : [],
-      ]);
+      let assignedStudentsCount = 0;
+      let teacherResults = [];
+
+      if (isMongoConnected()) {
+        const [assignedStudentsCountVal, teacherResultsVal] = await Promise.all([
+          classIds.length > 0 ? Student.countDocuments({ classId: { $in: classIds }, status: 'active' }) : 0,
+          classIds.length > 0 ? Result.find({ classId: { $in: classIds } }).select('workflowStatus') : [],
+        ]);
+        assignedStudentsCount = assignedStudentsCountVal;
+        teacherResults = teacherResultsVal;
+      } else {
+        // Firestore/localDb fallback
+        if (classIds.length > 0) {
+          const studentsSnap = await db.collection(COLLECTIONS.STUDENTS)
+            .where('classId', 'in', classIds)
+            .where('status', '==', 'active')
+            .get();
+          assignedStudentsCount = studentsSnap.size;
+
+          const resultsSnap = await db.collection(COLLECTIONS.RESULTS)
+            .where('classId', 'in', classIds)
+            .get();
+          teacherResults = resultsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        }
+      }
 
       return res.json({
         success: true,
@@ -383,49 +524,105 @@ async function getDashboardStats(req, res) {
 
     // 3. Student metrics
     if (user.role === 'student') {
-      if (!isMongoConnected()) {
-        return res.status(503).json({
-          success: false,
-          message: 'Database service unavailable. MongoDB connection is required.',
-          errorCode: 'MONGODB_UNAVAILABLE',
-        });
-      }
-
       let publishedResultsCount = 0;
       let studentProfile = null;
       const feeSummary = { totalPayable: 0, totalPaid: 0, pendingBalance: 0 };
       let attendanceSummary = { totalDays: 0, presentDays: 0, percentage: 0 };
       let unreadNotificationsCount = 0;
 
-      if (user.studentId) {
-        const [sDoc, pubCount, fees, attDocs, unreadCount] = await Promise.all([
-          Student.findById(user.studentId).populate('classId sectionId sessionId'),
-          Result.countDocuments({ studentId: user.studentId, workflowStatus: 'PUBLISHED' }),
-          StudentFee.find({ studentId: user.studentId }),
-          Attendance.find({ 'records.studentId': user.studentId }),
-          user._id ? Notification.countDocuments({ recipientUserId: user._id, isRead: false }) : 0,
-        ]);
+      if (isMongoConnected()) {
+        if (user.studentId) {
+          const [sDoc, pubCount, fees, attDocs, unreadCount] = await Promise.all([
+            Student.findById(user.studentId).populate('classId sectionId sessionId'),
+            Result.countDocuments({ studentId: user.studentId, workflowStatus: 'PUBLISHED' }),
+            StudentFee.find({ studentId: user.studentId }),
+            Attendance.find({ 'records.studentId': user.studentId }),
+            user._id ? Notification.countDocuments({ recipientUserId: user._id, isRead: false }) : 0,
+          ]);
 
-        if (sDoc) studentProfile = sDoc.toJSON();
-        publishedResultsCount = pubCount;
-        unreadNotificationsCount = unreadCount;
+          if (sDoc) studentProfile = sDoc.toJSON();
+          publishedResultsCount = pubCount;
+          unreadNotificationsCount = unreadCount;
 
-        for (const f of fees) {
-          feeSummary.totalPayable += Number(f.netPayable || 0);
-          feeSummary.totalPaid += Number(f.paidAmount || 0);
-          feeSummary.pendingBalance += Number(f.pendingBalance || 0);
+          for (const f of fees) {
+            feeSummary.totalPayable += Number(f.netPayable || 0);
+            feeSummary.totalPaid += Number(f.paidAmount || 0);
+            feeSummary.pendingBalance += Number(f.pendingBalance || 0);
+          }
+
+          let presentDays = 0;
+          for (const att of attDocs) {
+            const rec = (att.records || []).find((r) => String(r.studentId) === String(user.studentId));
+            if (rec && (rec.status === 'PRESENT' || rec.status === 'LATE')) presentDays++;
+          }
+          attendanceSummary = {
+            totalDays: attDocs.length,
+            presentDays,
+            percentage: attDocs.length > 0 ? Number(((presentDays / attDocs.length) * 100).toFixed(1)) : 0,
+          };
+        } else {
+          // Firestore/localDb fallback
+          if (user.studentId) {
+            const studentSnap = await db.collection(COLLECTIONS.STUDENTS).doc(user.studentId).get();
+            if (studentSnap.exists) {
+              studentProfile = { id: studentSnap.id, ...studentSnap.data() };
+
+              // Populate class/section/session names
+              if (studentProfile.classId) {
+                const classSnap = await db.collection(COLLECTIONS.CLASSES).doc(studentProfile.classId).get();
+                if (classSnap.exists) studentProfile.classIdObj = { id: classSnap.id, ...classSnap.data() };
+              }
+              if (studentProfile.sectionId) {
+                const sectionSnap = await db.collection(COLLECTIONS.SECTIONS).doc(studentProfile.sectionId).get();
+                if (sectionSnap.exists) studentProfile.sectionIdObj = { id: sectionSnap.id, ...sectionSnap.data() };
+              }
+              if (studentProfile.sessionId) {
+                const sessionSnap = await db.collection(COLLECTIONS.ACADEMIC_SESSIONS).doc(studentProfile.sessionId).get();
+                if (sessionSnap.exists) studentProfile.sessionIdObj = { id: sessionSnap.id, ...sessionSnap.data() };
+              }
+            }
+
+            // Published results count
+            const pubSnap = await db.collection(COLLECTIONS.RESULTS)
+              .where('studentId', '==', user.studentId)
+              .where('workflowStatus', '==', 'PUBLISHED')
+              .get();
+            publishedResultsCount = pubSnap.size;
+
+            // Fee summary
+            const feesSnap = await db.collection(COLLECTIONS.STUDENT_FEES)
+              .where('studentId', '==', user.studentId)
+              .get();
+            for (const doc of feesSnap.docs) {
+              const f = doc.data();
+              feeSummary.totalPayable += Number(f.netPayable || 0);
+              feeSummary.totalPaid += Number(f.paidAmount || 0);
+              feeSummary.pendingBalance += Number(f.pendingBalance || 0);
+            }
+
+            // Attendance summary
+            const { db: dbInstance, COLLECTIONS } = require('../config/firebase');
+            const attSnap = await db.collection(COLLECTIONS.ATTENDANCE)
+              .where('records.studentId', '==', user.studentId)
+              .get();
+
+            let totalDays = 0;
+            let presentDays = 0;
+
+            for (const doc of attSnap.docs) {
+              const att = doc.data();
+              totalDays++;
+              const rec = (att.records || []).find(r => String(r.studentId) === String(user.studentId));
+              if (rec && (rec.status === 'PRESENT' || rec.status === 'LATE')) presentDays++;
+            }
+
+            attendanceSummary = {
+              totalDays,
+              presentDays,
+              percentage: totalDays > 0 ? Number(((presentDays / totalDays) * 100).toFixed(1)) : 0
+            };
+          }
         }
-
-        let presentDays = 0;
-        for (const att of attDocs) {
-          const rec = (att.records || []).find((r) => String(r.studentId) === String(user.studentId));
-          if (rec && (rec.status === 'PRESENT' || rec.status === 'LATE')) presentDays++;
-        }
-        attendanceSummary = {
-          totalDays: attDocs.length,
-          presentDays,
-          percentage: attDocs.length > 0 ? Number(((presentDays / attDocs.length) * 100).toFixed(1)) : 0,
-        };
       }
 
       return res.json({
@@ -442,8 +639,9 @@ async function getDashboardStats(req, res) {
     }
 
     return res.json({ success: true, role: user.role, data: {} });
+  } // end try
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

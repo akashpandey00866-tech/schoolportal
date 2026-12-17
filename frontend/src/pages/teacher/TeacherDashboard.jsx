@@ -1,179 +1,151 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
-import api from '../../services/api';
 import {
   BookOpen,
   ClipboardList,
   FileCheck2,
   AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
   Clock,
-  Award
 } from 'lucide-react';
+import { useTeacherDashboardStats } from '../../hooks/index.mjs';
+import { PageHeader, StatCard, Card } from '../../components/erp/ErpUI';
 
 export default function TeacherDashboard() {
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadStats() {
-      try {
-        setLoading(true);
-        const res = await api.get('/dashboard/stats');
-        if (res.data.success) setStats(res.data.data);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadStats();
-  }, []);
+  const { data: stats, isLoading: loading } = useTeacherDashboardStats();
 
   if (loading) {
-    return <div className="p-8 text-center text-slate-400">Loading teacher dashboard...</div>;
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <div
+          className="h-8 w-8 animate-spin rounded-full border-b-2"
+          style={{ borderColor: 'var(--e-pine)' }}
+          role="status"
+          aria-label="Loading teacher dashboard"
+        />
+      </div>
+    );
   }
 
   const statCards = [
-    { title: 'Assigned Classes', value: stats?.assignedClassesCount ?? 0, icon: BookOpen, color: 'text-indigo-600', bg: 'bg-indigo-50 dark:bg-indigo-950/40', link: '/teacher/marks-entry' },
-    { title: 'Assigned Students', value: stats?.assignedStudentsCount ?? 0, icon: FileCheck2, color: 'text-emerald-600', bg: 'bg-emerald-50 dark:bg-emerald-950/40', link: '/teacher/marks-entry' },
-    { title: 'Submitted to Admin', value: stats?.submittedResults ?? 0, icon: Clock, color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-950/40', link: '/teacher/results' },
-    { title: 'Rejected / Needs Fix', value: stats?.rejectedResults ?? 0, icon: AlertTriangle, color: 'text-rose-600', bg: 'bg-rose-50 dark:bg-rose-950/40', link: '/teacher/results' },
+    { title: 'Assigned classes', value: stats?.assignedClassesCount ?? 0, icon: BookOpen, accent: 'pine', link: '/teacher/marks-entry' },
+    { title: 'Assigned students', value: stats?.assignedStudentsCount ?? 0, icon: FileCheck2, accent: 'positive', link: '/teacher/marks-entry' },
+    { title: 'Submitted to admin', value: stats?.submittedResults ?? 0, icon: Clock, accent: 'warning', link: '/teacher/results' },
+    { title: 'Rejected / needs fix', value: stats?.rejectedResults ?? 0, icon: AlertTriangle, accent: 'negative', link: '/teacher/results' },
+  ];
+
+  const quickActions = [
+    {
+      title: 'Tabular marks entry',
+      body: 'Select a class cohort and record periodic tests (ST1, ST2, ST3), practical marks, or absent status in a high-speed matrix.',
+      to: '/teacher/marks-entry',
+      cta: 'Enter marks',
+      icon: ClipboardList,
+      accent: 'var(--e-pine)',
+      soft: 'var(--e-pine-soft)',
+    },
+    {
+      title: 'Submission & review desk',
+      body: 'Run automatic result calculations, review subject pass/fail ratios, and submit results to the principal for verification.',
+      to: '/teacher/results',
+      cta: 'Review class results',
+      icon: FileCheck2,
+      accent: 'var(--e-info)',
+      soft: 'var(--e-info-soft)',
+    },
+    {
+      title: 'Student promotion requests',
+      body: 'Submit batch promotion requests for students who cleared annual examinations into subsequent grade levels.',
+      to: '/teacher/promotions',
+      cta: 'Request promotions',
+      icon: ArrowUpRight,
+      accent: 'var(--e-brass-ink)',
+      soft: 'var(--e-brass-soft)',
+    },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2">
-            <BookOpen className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-            <span>Faculty Desk & Evaluation Portal</span>
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Enter assessments for assigned classes, calculate term results, submit to administration, and propose student promotions
-          </p>
-        </div>
+      <PageHeader
+        folio="Faculty · Workspace"
+        eyebrow="Teaching desk"
+        title="Faculty desk & evaluation portal"
+        description="Enter assessments for assigned classes, calculate term results, submit to administration, and propose student promotions."
+        actions={
+          <Link to="/teacher/marks-entry" className="erp-btn erp-btn-primary">
+            <ClipboardList className="h-4 w-4" />
+            Open marks entry sheet
+          </Link>
+        }
+      />
 
-        <Link
-          to="/teacher/marks-entry"
-          className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition"
-        >
-          <ClipboardList className="w-4 h-4" />
-          <span>Open Marks Entry Sheet</span>
-        </Link>
-      </div>
-
-      {/* Rejection Alert Banner if rejected results exist */}
       {stats?.rejectedResults > 0 && (
-        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 flex items-start space-x-3">
-          <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+        <div
+          className="erp-note erp-note-danger items-start"
+          role="alert"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <h3 className="text-xs font-bold text-rose-800 dark:text-rose-200">
-              Action Required: {stats.rejectedResults} Student Result(s) Rejected by Admin
-            </h3>
-            <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5">
-              The administration requested corrections on submitted evaluation records. Review feedback, correct marks, and resubmit.
+            <p className="font-semibold" style={{ color: 'var(--e-ink)' }}>
+              Action required: {stats.rejectedResults} student result(s) rejected by admin
+            </p>
+            <p className="mt-1">
+              Administration requested corrections on submitted evaluation records. Review the feedback, correct the marks, and resubmit.
             </p>
             <Link
               to="/teacher/results"
-              className="inline-block mt-2 text-xs font-bold text-rose-800 dark:text-rose-200 underline"
+              className="mt-2 inline-block font-semibold underline underline-offset-2"
             >
-              View Rejected Results & Feedback &rarr;
+              View rejected results &amp; feedback →
             </Link>
           </div>
         </div>
       )}
 
-      {/* Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((c, i) => {
-          const Icon = c.icon;
+      <section aria-label="Teaching workload" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {statCards.map((c) => (
+          <StatCard
+            key={c.title}
+            label={c.title}
+            value={c.value}
+            icon={c.icon}
+            accent={c.accent}
+            to={c.link}
+          />
+        ))}
+      </section>
+
+      <section aria-label="Quick actions" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {quickActions.map((action) => {
+          const Icon = action.icon;
           return (
-            <Link
-              key={i}
-              to={c.link}
-              className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-700 transition block"
-            >
-              <div className="flex items-center justify-between">
-                <div className={`p-2.5 rounded-lg ${c.bg} ${c.color}`}>
-                  <Icon className="w-5 h-5" />
-                </div>
-                <ArrowUpRight className="w-4 h-4 text-slate-300" />
+            <Card key={action.title} className="flex flex-col justify-between">
+              <div className="erp-card-body">
+                <span
+                  className="mb-3 grid h-9 w-9 place-items-center rounded-lg"
+                  style={{ background: action.soft, color: action.accent }}
+                  aria-hidden="true"
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <h2 className="erp-section-title !text-[13.5px]">{action.title}</h2>
+                <p className="mt-1.5 text-[12px] leading-6" style={{ color: 'var(--e-ink-muted)' }}>
+                  {action.body}
+                </p>
               </div>
-              <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {c.title}
-              </p>
-              <h3 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
-                {c.value}
-              </h3>
-            </Link>
+              <div className="px-[18px] pb-[18px]">
+                <Link
+                  to={action.to}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold hover:underline"
+                  style={{ color: action.accent }}
+                >
+                  {action.cta} <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </div>
+            </Card>
           );
         })}
-      </div>
-
-      {/* Quick Action Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-3">
-              <ClipboardList className="w-5 h-5" />
-            </div>
-            <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-              Tabular Marks Entry
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Select class cohort, enter periodic tests (ST1, ST2, ST3), practical marks, or absent status in a high-speed matrix.
-            </p>
-          </div>
-          <Link
-            to="/teacher/marks-entry"
-            className="mt-4 inline-flex items-center text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
-          >
-            Enter Marks &rarr;
-          </Link>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3">
-              <FileCheck2 className="w-5 h-5" />
-            </div>
-            <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-              Submission & Review Desk
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Run automatic result calculations, review subject pass/fail ratios, and submit results to the principal for verification.
-            </p>
-          </div>
-          <Link
-            to="/teacher/results"
-            className="mt-4 inline-flex items-center text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline"
-          >
-            Review Class Results &rarr;
-          </Link>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="w-9 h-9 rounded-lg bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 flex items-center justify-center mb-3">
-              <ArrowUpRight className="w-5 h-5" />
-            </div>
-            <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-              Student Promotion Requests
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Submit batch promotion requests for students who cleared annual academic examinations into subsequent grade levels.
-            </p>
-          </div>
-          <Link
-            to="/teacher/promotions"
-            className="mt-4 inline-flex items-center text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline"
-          >
-            Request Promotions &rarr;
-          </Link>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

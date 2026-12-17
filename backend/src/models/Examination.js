@@ -28,5 +28,7 @@ const examinationSchema = new mongoose.Schema(
 );
 
 examinationSchema.index({ sessionId: 1, code: 1 }, { unique: true });
+examinationSchema.index({ sessionId: 1, isActive: 1 });
+examinationSchema.index({ isActive: 1, startDate: -1 });
 
 module.exports = mongoose.model('Examination', examinationSchema);

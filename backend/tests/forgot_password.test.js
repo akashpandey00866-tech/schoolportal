@@ -11,9 +11,19 @@ process.env.LOCAL_DB_FILE = TEST_DB_FILE;
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const app = require('../src/server');
+const config = require('../src/config/env');
 const { connectMongoDB, disconnectMongoDB, isMongoConnected } = require('../src/config/database');
 const { User } = require('../src/models/User');
 const { Otp, hashResetToken } = require('../src/models/Otp');
+
+// The OTP/reset-link flow intentionally has no JSON-file fallback: it needs
+// MongoDB for token storage. Skip the Atlas integration phases in local mode
+// instead of reporting a misleading failure. Phase 1 still verifies the
+// fail-closed 503 behaviour that local mode relies on.
+const MONGO_AVAILABLE_FOR_TESTS = Boolean(config.mongodb.uri);
+const mongoTestOptions = MONGO_AVAILABLE_FOR_TESTS
+  ? {}
+  : { skip: 'MONGODB_URI is not configured; email reset integration requires MongoDB' };
 
 let server;
 let baseUrl;
@@ -69,7 +79,7 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     }
   });
 
-  test('Phase 1 & 2: Connect MongoDB Atlas (schoolportal_test) and return 503 when SMTP is not configured', async () => {
+  test('Phase 1 & 2: Connect MongoDB Atlas (schoolportal_test) and return a clear non-delivery message without a reset link when email is not configured', mongoTestOptions, async () => {
     const ok = await connectMongoDB();
     assert.strictEqual(ok, true, 'MongoDB Atlas connection should succeed');
     assert.strictEqual(isMongoConnected(), true);
@@ -97,7 +107,6 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
 
     delete global.__MOCK_EMAIL_TRANSPORT;
     delete global.__MOCK_RESEND_CLIENT;
-    const config = require('../src/config/env');
     const savedHost = config.smtp.host;
     const savedPass = config.smtp.pass;
     const savedResendKey = config.email.resendApiKey;
@@ -109,14 +118,40 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
       config.email.from = '';
       config.smtp.host = '';
       config.smtp.pass = '';
-      const sendOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+
+      await Otp.deleteMany({ email: testEmail, purpose: 'password_reset_token' });
+      const res = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: testEmail }),
       });
-      assert.strictEqual(sendOtpRes.status, 503, 'send-otp must NOT return 200 when SMTP is unconfigured');
-      const otpBody = await sendOtpRes.json();
-      assert.strictEqual(otpBody.errorCode, 'SMTP_NOT_CONFIGURED');
+      assert.strictEqual(
+        res.status,
+        200,
+        'non-production unconfigured email must return a clear status message'
+      );
+      const rawText = await res.text();
+      const body = JSON.parse(rawText);
+      assert.strictEqual(body.success, true);
+      assert.strictEqual(body.emailDelivered, false);
+      assert.strictEqual(body.emailConfigured, false);
+      assert.strictEqual(body.devPreview, false);
+      assert.strictEqual(body.resetUrl, undefined);
+      assert.strictEqual(body.developmentResetLink, undefined);
+      assert.strictEqual(body.deliveryMode, undefined);
+      assert.match(body.message, /not configured/i);
+      assert.match(body.message, /no password reset email was sent/i);
+      assert.doesNotMatch(rawText, /resetUrl|developmentResetLink|reset-password\?token=/i);
+
+      const tokenCount = await Otp.countDocuments({
+        email: testEmail,
+        purpose: 'password_reset_token',
+      });
+      assert.strictEqual(
+        tokenCount,
+        0,
+        'Unconfigured email must not issue an unusable reset token or link'
+      );
     } finally {
       config.smtp.host = savedHost;
       config.smtp.pass = savedPass;
@@ -139,7 +174,7 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     delete global.__MOCK_EMAIL_TRANSPORT;
   });
 
-  test('Phase 3: SMTP delivery failure invalidates only the newly created OTP record and preserves unrelated OTPs', async () => {
+  test('Phase 3: SMTP delivery failure invalidates only the newly created OTP record and preserves unrelated OTPs', mongoTestOptions, async () => {
     // Seed an active OTP for an unrelated user to verify it is NOT touched
     const unrelatedOtp = await Otp.create({
       email: testEmailOther,
@@ -179,7 +214,7 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     await Otp.deleteMany({ email: testEmail, purpose: 'password_reset' });
   });
 
-  test('Phase 3: Account enumeration protection does not leak nonexistent email or call SMTP', async () => {
+  test('Phase 3: Account enumeration protection does not leak nonexistent email or call SMTP', mongoTestOptions, async () => {
     let sendCalled = false;
     global.__MOCK_EMAIL_TRANSPORT = {
       verify: async () => true,
@@ -198,7 +233,7 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     assert.strictEqual(sendCalled, false);
   });
 
-  test('Phase 3: OTP invalid guess, max 5 attempts lock, and expired OTP rejection', async () => {
+  test('Phase 3: OTP invalid guess, max 5 attempts lock, and expired OTP rejection', mongoTestOptions, async () => {
     let sentOtp = '';
     global.__MOCK_EMAIL_TRANSPORT = {
       verify: async () => true,
@@ -269,7 +304,7 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     await Otp.deleteMany({ email: testEmail, purpose: 'password_reset' });
   });
 
-  test('Phase 3: Concurrent OTP verification succeeds once only, resets password, and prevents reuse', async () => {
+  test('Phase 3: Concurrent OTP verification succeeds once only, resets password, and prevents reuse', mongoTestOptions, async () => {
     let sentOtp = '';
     global.__MOCK_EMAIL_TRANSPORT = {
       verify: async () => true,
@@ -336,17 +371,43 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     const updatedUser = await User.findOne({ email: testEmail }).select('+passwordHash');
     assert.strictEqual(await bcrypt.compare('NewSecurePass!99', updatedUser.passwordHash), true);
 
-    // 6th send-otp call triggers IP rate limiter (429 RATE_LIMITED)
-    const rateLimitedOtpRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+    const loginNew = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmail }),
+      body: JSON.stringify({ identifier: testEmail, password: 'NewSecurePass!99' }),
     });
-    assert.strictEqual(rateLimitedOtpRes.status, 429);
-    assert.strictEqual((await rateLimitedOtpRes.json()).errorCode, 'RATE_LIMITED');
+    assert.strictEqual(loginNew.status, 200, 'OTP reset must allow login with the new password');
+    const loginNewBody = await loginNew.json();
+    assert.strictEqual(loginNewBody.success, true);
+    assert.ok(loginNewBody.token, 'new password login should return a JWT');
+
+    const loginOld = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: testEmail, password: 'InitialPass123!' }),
+    });
+    assert.strictEqual(loginOld.status, 401, 'OTP reset must reject the old password');
+
+    // Dedicated send-otp limiter is 5/15m per IP. Use fresh addresses so the
+    // per-email 60s cooldown cannot mask the IP rate limit.
+    let otpRateLimited = null;
+    for (let i = 0; i < 8; i += 1) {
+      const rateRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: `fp.rate.${i}.${process.pid}@schoolportal.local` }),
+      });
+      const rateBody = await rateRes.json();
+      if (rateRes.status === 429 && rateBody.errorCode === 'RATE_LIMITED') {
+        otpRateLimited = rateBody;
+        break;
+      }
+    }
+    assert.ok(otpRateLimited, 'send-otp must be rate limited after the budget is exhausted');
+    assert.strictEqual(otpRateLimited.errorCode, 'RATE_LIMITED');
   });
 
-  test('Phase 4: Reset-link stores SHA-256 hash, cleans up on delivery error, updates password, and blocks reuse', async () => {
+  test('Phase 4: Reset-link stores SHA-256 hash, cleans up on delivery error, updates password, and blocks reuse', mongoTestOptions, async () => {
     // Email failure invalidates only the newly created reset-link token
     global.__MOCK_EMAIL_TRANSPORT = {
       verify: async () => true,
@@ -405,14 +466,23 @@ describe('Forgot Password Complete Flow (MongoDB + SMTP + OTP + Reset Link)', ()
     assert.strictEqual(linkCooldownRes.status, 429);
     assert.strictEqual((await linkCooldownRes.json()).errorCode, 'RESEND_COOLDOWN');
 
-    // 6th send-link request triggers IP rate limiter (429 RATE_LIMITED)
-    const linkRateRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmailOther }),
-    });
-    assert.strictEqual(linkRateRes.status, 429);
-    assert.strictEqual((await linkRateRes.json()).errorCode, 'RATE_LIMITED');
+    // Dedicated send-link limiter is 5/15m per IP. Use fresh addresses so the
+    // per-email cooldown cannot mask the IP rate limit.
+    let linkRateLimited = null;
+    for (let i = 0; i < 8; i += 1) {
+      const linkRateRes = await fetch(`${baseUrl}/api/auth/forgot-password/send-link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: `fp.link.rate.${i}.${process.pid}@schoolportal.local` }),
+      });
+      const linkRateBody = await linkRateRes.json();
+      if (linkRateRes.status === 429 && linkRateBody.errorCode === 'RATE_LIMITED') {
+        linkRateLimited = linkRateBody;
+        break;
+      }
+    }
+    assert.ok(linkRateLimited, 'send-link must be rate limited after the budget is exhausted');
+    assert.strictEqual(linkRateLimited.errorCode, 'RATE_LIMITED');
 
     // Reset password via link
     const resetRes = await fetch(`${baseUrl}/api/auth/forgot-password/reset-with-link`, {

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../hooks/index.mjs';
+import { getPortalFromPath, getAllowedPortals } from './erp/portalRoutes';
 import ThemeToggle from './ThemeToggle';
 import {
   GraduationCap,
@@ -13,146 +15,210 @@ import {
   Menu
 } from 'lucide-react';
 
+const PORTALS = {
+  admin: { name: 'Admin Portal', route: '/admin', icon: Shield },
+  accounts: { name: 'Accounts Portal', route: '/accounts', icon: Wallet },
+  teacher: { name: 'Teacher Portal', route: '/teacher', icon: BookOpen },
+  student: { name: 'Student Portal', route: '/student', icon: GraduationCap },
+  result_publication: { name: 'Result Publication', route: '/publication', icon: Award }
+};
+
 export default function Navbar({ onToggleSidebar }) {
-  const { user, isSuperAdmin, activePortal, switchPortal, logout } = useAuth();
+  const { user, activePortal, switchPortal, logout } = useAuth();
+  const { data: settings } = useSettings();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const wrapRef = useRef(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const allowedPortals = getAllowedPortals(user);
+  const portalEntries = Object.entries(PORTALS).filter(([key]) => allowedPortals.includes(key));
+  const pathPortal = getPortalFromPath(location.pathname);
+  const currentPortalKey = allowedPortals.includes(pathPortal)
+    ? pathPortal
+    : allowedPortals.includes(activePortal)
+      ? activePortal
+      : allowedPortals[0] || 'admin';
+  const canSwitchPortals = portalEntries.length > 1;
 
-  const portalLabels = {
-    admin: { name: 'Admin Portal', route: '/admin', icon: Shield },
-    accounts: { name: 'Accounts Portal', route: '/accounts', icon: Wallet },
-    teacher: { name: 'Teacher Portal', route: '/teacher', icon: BookOpen },
-    student: { name: 'Student Portal', route: '/student', icon: GraduationCap },
-    result_publication: { name: 'Result Publication Portal', route: '/publication', icon: Award }
-  };
-
-  const currentPortalConfig = portalLabels[activePortal] || portalLabels.admin;
+  const currentPortalConfig = PORTALS[currentPortalKey] || PORTALS.admin;
   const PortalIcon = currentPortalConfig.icon;
 
+  const schoolName = settings?.schoolName || 'School ERP';
+  const displayName = user?.fullName || user?.name || user?.email || 'Signed in';
+  const roleLabel = user?.isOwner ? 'Primary owner' : String(user?.role || 'member').replace(/_/g, ' ');
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase();
+
+  useEffect(() => {
+    if (!dropdownOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') setDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [dropdownOpen]);
+
   const handlePortalSwitch = (key) => {
-    switchPortal(key);
-    if (portalLabels[key]?.route) {
-      navigate(portalLabels[key].route);
+    if (!switchPortal(key)) return;
+    if (PORTALS[key]?.route) {
+      navigate(PORTALS[key].route);
     }
   };
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-16 px-4 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 transition-colors">
-      <div className="flex items-center space-x-3">
+    <header className="erp-topbar sticky top-0 z-30 flex h-16 items-center justify-between gap-3 px-3 sm:px-5">
+      <div className="flex min-w-0 items-center gap-2.5">
         <button
+          type="button"
           onClick={onToggleSidebar}
-          className="p-2 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 lg:hidden"
+          className="erp-icon-btn lg:hidden"
+          aria-label="Open navigation"
         >
-          <Menu className="w-5 h-5" />
+          <Menu className="h-5 w-5" />
         </button>
 
-        <div className="flex items-center space-x-2">
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm">
-            <GraduationCap className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-bold text-sm sm:text-base leading-tight text-slate-900 dark:text-white">
-              St. Xavier Senior Secondary
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">
-              School Management & Result Publication Portal
-            </p>
-          </div>
+        <div
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg"
+          style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)' }}
+          aria-hidden="true"
+        >
+          <GraduationCap className="h-5 w-5" strokeWidth={1.5} />
+        </div>
+
+        <div className="min-w-0">
+          <p className="erp-side-title truncate leading-tight">{schoolName}</p>
+          <p
+            className="hidden truncate text-[11px] leading-tight sm:block"
+            style={{ color: 'var(--e-ink-muted)' }}
+          >
+            Academic management workspace
+          </p>
         </div>
       </div>
 
-      <div className="flex items-center space-x-3">
-        {isSuperAdmin && (
-          <div className="relative">
+      <div className="flex shrink-0 items-center gap-1.5">
+        {canSwitchPortals ? (
+          <div className="relative" ref={wrapRef}>
             <button
-              onClick={() => setDropdownOpen(!dropdownOpen)}
+              onClick={() => setDropdownOpen((open) => !open)}
               type="button"
-              className="flex items-center space-x-2 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-750 transition"
-              title="Super Admin Portal Switcher"
+              className="erp-portal-chip h-8"
+              aria-haspopup="menu"
+              aria-expanded={dropdownOpen}
+              title="Switch portal"
             >
-              <PortalIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <PortalIcon className="h-3.5 w-3.5" style={{ color: 'var(--e-brass-ink)' }} />
               <span className="hidden md:inline">{currentPortalConfig.name}</span>
-              <span className="inline-block md:hidden">Portal</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <span className="md:hidden">Portal</span>
+              <ChevronDown className="h-3 w-3" style={{ color: 'var(--e-ink-muted)' }} />
             </button>
 
             {dropdownOpen && (
-              <div
-                className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-200 dark:border-slate-800 py-2 z-50"
-                onClick={() => setDropdownOpen(false)}
-              >
-                <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                    Super Admin Portal Switcher
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Switch views seamlessly without re-logging in
+              <div className="erp-menu absolute right-0 z-50 mt-2 w-72 p-1.5" role="menu">
+                <div
+                  className="px-3 py-2.5"
+                  style={{ borderBottom: '1px solid var(--e-rule)' }}
+                >
+                  <p className="erp-eyebrow">Switch workspace</p>
+                  <p className="mt-1.5 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+                    Move between portals without signing in again.
                   </p>
                 </div>
 
-                {Object.entries(portalLabels).map(([key, item]) => {
-                  const ItemIcon = item.icon;
-                  const isActive = activePortal === key;
-                  return (
-                    <button
-                      key={key}
-                      onClick={() => handlePortalSwitch(key)}
-                      className={`w-full flex items-center px-3 py-2.5 text-xs text-left transition ${
-                        isActive
-                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 font-medium'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <ItemIcon className="w-4 h-4 mr-2.5 shrink-0" />
-                      <div className="flex-1">
-                        <p>{item.name}</p>
-                        {key === 'accounts' && <span className="text-[10px] text-slate-400">Fees, receipts, expenses & reports</span>}
-                        {key === 'teacher' && <span className="text-[10px] text-slate-400">Preview teacher marks & submission</span>}
-                        {key === 'student' && <span className="text-[10px] text-slate-400">Preview student marksheet & fees</span>}
-                      </div>
-                    </button>
-                  );
-                })}
+                <div className="pt-1">
+                  {portalEntries.map(([key, item]) => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handlePortalSwitch(key)}
+                        aria-current={currentPortalKey === key ? 'true' : undefined}
+                        className="erp-menu-item"
+                      >
+                        <ItemIcon className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.6} />
+                        <span className="flex-1">
+                          <span className="block">{item.name}</span>
+                          {key === 'accounts' && (
+                            <span className="block text-[10px]" style={{ color: 'var(--e-ink-muted)' }}>
+                              Fees, receipts, expenses and reports
+                            </span>
+                          )}
+                          {key === 'teacher' && (
+                            <span className="block text-[10px]" style={{ color: 'var(--e-ink-muted)' }}>
+                              Marks entry and submissions
+                            </span>
+                          )}
+                          {key === 'student' && (
+                            <span className="block text-[10px]" style={{ color: 'var(--e-ink-muted)' }}>
+                              Marksheet, fees and attendance
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
-        )}
-
-        {!isSuperAdmin && (
-          <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-            <PortalIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>{currentPortalConfig.name}</span>
+        ) : (
+          <div className="erp-portal-chip h-8">
+            <PortalIcon className="h-3.5 w-3.5" style={{ color: 'var(--e-brass-ink)' }} />
+            <span className="hidden sm:inline">{currentPortalConfig.name}</span>
           </div>
         )}
 
         <ThemeToggle />
 
-        <div className="flex items-center pl-2 border-l border-slate-200 dark:border-slate-800 space-x-3">
-          <div className="text-right hidden sm:block">
-            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 leading-tight">
-              {user?.fullName || user?.name || user?.email}
-            </p>
-            <div className="flex items-center justify-end space-x-1">
-              {user?.isOwner ? (
-                <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
-                  PRIMARY OWNER
-                </span>
-              ) : (
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  {user?.role}
-                </span>
-              )}
-            </div>
-          </div>
+        <div
+          className="mx-1 hidden h-7 w-px sm:block"
+          style={{ background: 'var(--e-rule)' }}
+          aria-hidden="true"
+        />
 
-          <button
-            onClick={logout}
-            className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 transition"
-            title="Sign Out"
+        <div className="hidden items-center gap-2.5 sm:flex">
+          <div className="text-right leading-tight">
+            <p className="max-w-[160px] truncate text-xs font-medium" style={{ color: 'var(--e-ink)' }}>
+              {displayName}
+            </p>
+            <p className="text-[10px] capitalize" style={{ color: 'var(--e-ink-muted)' }}>
+              {roleLabel}
+            </p>
+          </div>
+          <div
+            className="grid h-8 w-8 place-items-center rounded-full text-[11px] font-semibold"
+            style={{ background: 'var(--e-surface-2)', color: 'var(--e-pine)' }}
+            aria-hidden="true"
           >
-            <LogOut className="w-4 h-4" />
-          </button>
+            {initials || 'ER'}
+          </div>
         </div>
+
+        <button
+          onClick={logout}
+          type="button"
+          className="erp-icon-btn ml-0.5"
+          title="Sign out"
+          aria-label="Sign out"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
       </div>
     </header>
   );

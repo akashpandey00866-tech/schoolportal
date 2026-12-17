@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Attendance = require('../models/Attendance');
 const Teacher = require('../models/Teacher');
@@ -7,17 +8,101 @@ const ClassModel = require('../models/Class');
 const Section = require('../models/Section');
 const Subject = require('../models/Subject');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { validateStudentsInScope, normalizeId } = require('../services/studentMembershipService');
 
 const VALID_STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'EXCUSED'];
+const INVALID_CLASS_ID_MESSAGE = 'Invalid classId. Expected a valid 24-character class ID.';
+
+function isMongoObjectIdString(value) {
+  return /^[a-f0-9]{24}$/i.test(String(value || ''));
+}
+
+/**
+ * Extracts a class identifier from an ObjectId, populated Mongoose document,
+ * plain object, JSON string, or stringified Mongoose document. Legacy local DB
+ * IDs are preserved; MongoDB callers separately enforce 24-hex ObjectIds.
+ */
+function extractAttendanceClassId(value) {
+  if (value === null || value === undefined) return '';
+
+  if (typeof value === 'object') {
+    if (typeof value.toHexString === 'function') {
+      try {
+        return value.toHexString();
+      } catch (_) {
+        return '';
+      }
+    }
+    if (value._id !== undefined && value._id !== value) {
+      return extractAttendanceClassId(value._id);
+    }
+    if (value.id !== undefined && value.id !== value) {
+      return extractAttendanceClassId(value.id);
+    }
+    return '';
+  }
+
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (!text) return '';
+  if (isMongoObjectIdString(text)) return text;
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      return extractAttendanceClassId(JSON.parse(text));
+    } catch (_) {
+      // Continue with Mongoose/util.inspect string formats below.
+    }
+  }
+
+  const objectIdMatch = text.match(/ObjectId\(\s*['"]([a-f0-9]{24})['"]\s*\)/i);
+  if (objectIdMatch) return objectIdMatch[1];
+
+  const idFieldMatch = text.match(/(?:^|[{,\s])(?:_id|id)\s*:\s*['"]([^'"]+)['"]/i);
+  if (idFieldMatch) return idFieldMatch[1].trim();
+
+  // Local Firestore emulation can use legacy non-ObjectId class identifiers.
+  if (/^[A-Za-z0-9_-]+$/.test(text)) return text;
+  return '';
+}
+
+function parseAttendanceClassId(value) {
+  const provided = value !== undefined && value !== null && value !== '';
+  const id = extractAttendanceClassId(value);
+  return {
+    provided,
+    id,
+    valid: !provided || Boolean(id),
+    mongoValid: !provided || isMongoObjectIdString(id),
+  };
+}
+
+function hasInvalidClassIdForCurrentDatabase(parsedClassId) {
+  return (
+    !parsedClassId.valid ||
+    (parsedClassId.provided && isMongoConnected() && !parsedClassId.mongoValid)
+  );
+}
+
+function sendInvalidClassId(res) {
+  return res.status(400).json({
+    success: false,
+    message: INVALID_CLASS_ID_MESSAGE,
+    errorCode: 'INVALID_CLASS_ID',
+  });
+}
 
 async function verifyTeacherClass(user, classId, sectionId = null) {
   if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return true;
   if (user.role !== 'teacher' || !user.teacherId) return false;
 
+  const normalizedClassId = extractAttendanceClassId(classId);
+  if (!normalizedClassId) return false;
+
   if (isMongoConnected()) {
     const t = await Teacher.findById(user.teacherId);
     return (t?.assignedClasses || []).some((ac) => {
-      const classMatch = String(ac.classId) === String(classId);
+      const classMatch = extractAttendanceClassId(ac.classId) === normalizedClassId;
       const sectionMatch = sectionId ? String(ac.sectionId) === String(sectionId) : true;
       return classMatch && sectionMatch;
     });
@@ -25,24 +110,79 @@ async function verifyTeacherClass(user, classId, sectionId = null) {
   const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
   if (!snap.exists) return false;
   return (snap.data().assignedClasses || []).some((ac) => {
-    const classMatch = String(ac.classId) === String(classId);
+    const classMatch = extractAttendanceClassId(ac.classId) === normalizedClassId;
     const sectionMatch = sectionId ? String(ac.sectionId) === String(sectionId) : true;
     return classMatch && sectionMatch;
   });
 }
 
 async function getTeacherAssignedClasses(user) {
-  if (!user._id && !user.uid) return [];
-  
+  if (!user._id && !user.uid && !user.teacherId) return [];
+
   if (isMongoConnected()) {
-    const teacher = await Teacher.findOne({ userId: user._id || user.uid }).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
+    // teacherId is the authoritative academic-profile link on the user. Keep
+    // the legacy userId lookup for older records that do not have it populated.
+    const teacher = user.teacherId
+      ? await Teacher.findById(user.teacherId).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId')
+      : await Teacher.findOne({ userId: user._id || user.uid }).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
     return teacher?.assignedClasses || [];
   }
-  
-  // Local mode: query by userId field
+
+  if (user.teacherId) {
+    const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+    if (snap.exists) return snap.data().assignedClasses || [];
+  }
   const snap = await db.collection(COLLECTIONS.TEACHERS).where('userId', '==', user._id || user.uid).get();
   if (snap.empty) return [];
   return snap.docs[0].data().assignedClasses || [];
+}
+
+// Resolve class AND section assignments as pairs. Independent class/section
+// allowlists would accidentally allow class A + section B when only class B +
+// section B is assigned, so response records are also checked pair-by-pair.
+async function getTeacherAttendanceScope(user, classId, sectionId) {
+  if (user.role !== 'teacher' || user.isOwner) return null;
+  if (!user.teacherId) {
+    return { error: { status: 403, message: 'Teacher profile not linked.' } };
+  }
+
+  const parsedClassId = parseAttendanceClassId(classId);
+  if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+    return { error: { status: 400, message: INVALID_CLASS_ID_MESSAGE } };
+  }
+
+  const allAssignments = await getTeacherAssignedClasses(user);
+  const classAssignments = parsedClassId.provided
+    ? allAssignments.filter((ac) => extractAttendanceClassId(ac.classId) === parsedClassId.id)
+    : allAssignments;
+  if (parsedClassId.provided && classAssignments.length === 0) {
+    return { error: { status: 403, message: 'Forbidden: Not assigned to this class.' } };
+  }
+
+  const assignments = sectionId
+    ? classAssignments.filter((ac) => !ac.sectionId || String(ac.sectionId) === String(sectionId))
+    : classAssignments;
+  if (sectionId && assignments.length === 0) {
+    return { error: { status: 403, message: 'Forbidden: Not assigned to this class/section.' } };
+  }
+
+  return {
+    assignments,
+    classIds: [...new Set(assignments.map((ac) => extractAttendanceClassId(ac.classId)).filter(Boolean))],
+    empty: assignments.length === 0,
+  };
+}
+
+function matchesTeacherAttendanceScope(record, scope) {
+  if (!scope) return true;
+  const recordClassId = extractAttendanceClassId(record.classId);
+  if (!recordClassId) return false;
+  return scope.assignments.some((ac) => {
+    const assignmentClassId = extractAttendanceClassId(ac.classId);
+    const classMatch = assignmentClassId && assignmentClassId === recordClassId;
+    const sectionMatch = !ac.sectionId || String(ac.sectionId) === String(record.sectionId || '');
+    return classMatch && sectionMatch;
+  });
 }
 
 async function getTeacherDashboardStats(req, res) {
@@ -217,7 +357,7 @@ async function getTeacherDashboardStats(req, res) {
     });
   } catch (error) {
     console.error('[Attendance] Dashboard stats error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -248,7 +388,7 @@ async function markAttendance(req, res) {
     }
 
     // Verify teacher has access to this class/section
-    const allowed = await verifyTeacherClass(req.user, classId);
+    const allowed = await verifyTeacherClass(req.user, classId, sectionId);
     if (!allowed) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_ATTENDANCE_MARK',
@@ -258,6 +398,43 @@ async function markAttendance(req, res) {
         details: { classId, sectionId, date },
       });
       return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class/section.' });
+    }
+
+    // Every submitted student must belong to the submitted class/section/session
+    // before any attendance record is written.
+    const submittedStudentIds = [...new Set(records.map((rec) => normalizeId(rec.studentId)).filter(Boolean))];
+    const membership = await validateStudentsInScope(submittedStudentIds, {
+      classId,
+      sectionId,
+      sessionId,
+    });
+    if (!membership.ok) {
+      await recordSecurityEvent(req, {
+        action: 'CROSS_CLASS_ATTENDANCE_REJECTED',
+        status: 'DENIED',
+        module: 'attendance',
+        reason: 'Attendance submission referenced students outside the submitted class/section/session scope.',
+        details: {
+          classId,
+          sectionId: sectionId || null,
+          sessionId: sessionId || null,
+          date,
+          missingCount: membership.missing.length,
+          mismatchedCount: membership.mismatched.length,
+        },
+      });
+      if (membership.missing.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'One or more submitted student records could not be found.',
+          errorCode: 'INVALID_STUDENT_REFERENCE',
+        });
+      }
+      return res.status(403).json({
+        success: false,
+        message: 'Submitted students do not belong to the selected class, section, or session.',
+        errorCode: 'STUDENT_OUTSIDE_CLASS_SCOPE',
+      });
     }
 
     if (isMongoConnected()) {
@@ -354,7 +531,7 @@ async function markAttendance(req, res) {
     return res.json({ success: true, message: 'Attendance saved successfully.', data: { id: docId, ...payload } });
   } catch (error) {
     console.error('[Attendance] Mark error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -413,24 +590,32 @@ async function getAttendance(req, res) {
       return res.json({ success: true, count: summary.length, data: summary });
     }
 
-    // Teacher can only see their assigned classes
-    if (user.role === 'teacher' && !user.isOwner) {
-      if (!user.teacherId) {
-        return res.status(403).json({ success: false, message: 'Teacher profile not linked.' });
-      }
-      
-      const assignedClasses = await getTeacherAssignedClasses(req.user);
-      const allowedClassIds = assignedClasses.map(ac => String(ac.classId));
-      
-      if (classId && !allowedClassIds.includes(classId)) {
-        return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
-      }
+    const parsedClassId = parseAttendanceClassId(classId);
+    if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+      return sendInvalidClassId(res);
+    }
+
+    const teacherScope = await getTeacherAttendanceScope(user, parsedClassId.id, sectionId);
+    if (teacherScope?.error) {
+      return res.status(teacherScope.error.status).json({ success: false, message: teacherScope.error.message });
+    }
+    if (teacherScope?.empty) {
+      const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 50));
+      return res.json({
+        success: true,
+        data: [],
+        pagination: { page: Math.max(1, parseInt(page) || 1), limit: limitNum, total: 0, totalPages: 0 },
+      });
     }
 
     if (isMongoConnected()) {
       const filter = {};
-      if (classId) filter.classId = classId;
-      if (sectionId) filter.sectionId = sectionId;
+      if (teacherScope) {
+        filter.classId = { $in: teacherScope.classIds.filter(isMongoObjectIdString) };
+      } else {
+        if (parsedClassId.provided) filter.classId = parsedClassId.id;
+        if (sectionId) filter.sectionId = sectionId;
+      }
       if (sessionId) filter.sessionId = sessionId;
       if (date) filter.date = date;
       if (fromDate || toDate) {
@@ -444,11 +629,20 @@ async function getAttendance(req, res) {
       const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 50));
       const skip = (pageNum - 1) * limitNum;
       
-      const [docs, total] = await Promise.all([
-        Attendance.find(filter).sort({ date: -1, createdAt: -1 }).skip(skip).limit(limitNum),
-        Attendance.countDocuments(filter),
-      ]);
-      
+      let docs;
+      let total;
+      if (teacherScope) {
+        const scopedDocs = await Attendance.find(filter).sort({ date: -1, createdAt: -1 });
+        const permittedDocs = scopedDocs.filter((doc) => matchesTeacherAttendanceScope(doc, teacherScope));
+        total = permittedDocs.length;
+        docs = permittedDocs.slice(skip, skip + limitNum);
+      } else {
+        [docs, total] = await Promise.all([
+          Attendance.find(filter).sort({ date: -1, createdAt: -1 }).skip(skip).limit(limitNum),
+          Attendance.countDocuments(filter),
+        ]);
+      }
+
       // Populate class and section names
       const classIds = [...new Set(docs.map(d => d.classId).filter(Boolean))];
       const sectionIds = [...new Set(docs.map(d => d.sectionId).filter(Boolean))];
@@ -481,15 +675,22 @@ async function getAttendance(req, res) {
 
     // Local fallback
     let query = db.collection(COLLECTIONS.ATTENDANCE);
-    if (classId) query = query.where('classId', '==', classId);
-    if (sectionId) query = query.where('sectionId', '==', sectionId);
+    if (teacherScope) {
+      query = query.where('classId', 'in', teacherScope.classIds);
+    } else {
+      if (parsedClassId.provided) query = query.where('classId', '==', parsedClassId.id);
+      if (sectionId) query = query.where('sectionId', '==', sectionId);
+    }
     if (date) query = query.where('date', '==', date);
     if (fromDate) query = query.where('date', '>=', fromDate);
     if (toDate) query = query.where('date', '<=', toDate);
     
     const snap = await query.get();
     let records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    
+    if (teacherScope) {
+      records = records.filter((record) => matchesTeacherAttendanceScope(record, teacherScope));
+    }
+
     if (studentId) {
       records = records.filter((a) => (a.records || []).some((r) => String(r.studentId) === String(studentId)));
     }
@@ -513,7 +714,7 @@ async function getAttendance(req, res) {
     });
   } catch (error) {
     console.error('[Attendance] Get error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -525,17 +726,22 @@ async function getAttendanceHistory(req, res) {
     if (!classId || !date) {
       return res.status(400).json({ success: false, message: 'classId and date are required.' });
     }
+
+    const parsedClassId = parseAttendanceClassId(classId);
+    if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+      return sendInvalidClassId(res);
+    }
     
     // Verify teacher access
     if (user.role === 'teacher' && !user.isOwner) {
-      const allowed = await verifyTeacherClass(user, classId);
+      const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
       if (!allowed) {
         return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
       }
     }
     
     if (isMongoConnected()) {
-      const filter = { classId, date };
+      const filter = { classId: parsedClassId.id, date };
       if (sectionId) filter.sectionId = sectionId;
       
       const doc = await Attendance.findOne(filter);
@@ -565,7 +771,7 @@ async function getAttendanceHistory(req, res) {
     }
     
     // Local fallback
-    const docId = `${classId}_${sectionId || 'all'}_${date}`;
+    const docId = `${parsedClassId.id}_${sectionId || 'all'}_${date}`;
     const snap = await db.collection(COLLECTIONS.ATTENDANCE).doc(docId).get();
     if (!snap.exists) {
       return res.status(404).json({ success: false, message: 'Attendance record not found.' });
@@ -574,7 +780,7 @@ async function getAttendanceHistory(req, res) {
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
     console.error('[Attendance] History error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -590,11 +796,16 @@ async function getAttendanceReports(req, res) {
     if (!fromDate || !toDate) {
       return res.status(400).json({ success: false, message: 'fromDate and toDate are required.' });
     }
+
+    const parsedClassId = parseAttendanceClassId(classId);
+    if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+      return sendInvalidClassId(res);
+    }
     
     // Teacher access check
     if (user.role === 'teacher' && !user.isOwner) {
-      if (classId) {
-        const allowed = await verifyTeacherClass(user, classId);
+      if (parsedClassId.provided) {
+        const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
         if (!allowed) {
           return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
         }
@@ -605,7 +816,7 @@ async function getAttendanceReports(req, res) {
     
     if (isMongoConnected()) {
       const filter = { date: { $gte: fromDate, $lte: toDate } };
-      if (classId) filter.classId = classId;
+      if (parsedClassId.provided) filter.classId = parsedClassId.id;
       if (sectionId) filter.sectionId = sectionId;
       if (sessionId) filter.sessionId = sessionId;
       
@@ -777,7 +988,7 @@ async function getAttendanceReports(req, res) {
     // Local fallback
     let query = db.collection(COLLECTIONS.ATTENDANCE);
     query = query.where('date', '>=', fromDate).where('date', '<=', toDate);
-    if (classId) query = query.where('classId', '==', classId);
+    if (parsedClassId.provided) query = query.where('classId', '==', parsedClassId.id);
     if (sectionId) query = query.where('sectionId', '==', sectionId);
     
     const snap = await query.get();
@@ -787,7 +998,7 @@ async function getAttendanceReports(req, res) {
     return res.json({ success: true, data: { type, fromDate, toDate, message: 'Full report generation requires MongoDB mode.' } });
   } catch (error) {
     console.error('[Attendance] Reports error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -828,10 +1039,10 @@ async function getTeacherAssignedClassesHandler(req, res) {
       return res.json({ success: true, data: enriched });
     }
     
-    return res.json({ success: true, data: [] });
+    return res.json({ success: true, data: assignedClasses });
   } catch (error) {
     console.error('[Attendance] Assigned classes error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -872,7 +1083,7 @@ async function getStudentsForAttendance(req, res) {
     return res.json({ success: true, data: students });
   } catch (error) {
     console.error('[Attendance] Get students error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -884,8 +1095,13 @@ async function getAttendanceBySubject(req, res) {
     if (!classId || !subjectId) {
       return res.status(400).json({ success: false, message: 'classId and subjectId are required.' });
     }
+
+    const parsedClassId = parseAttendanceClassId(classId);
+    if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+      return sendInvalidClassId(res);
+    }
     
-    const allowed = await verifyTeacherClass(user, classId);
+    const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
     if (!allowed) {
       return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
     }
@@ -895,7 +1111,7 @@ async function getAttendanceBySubject(req, res) {
     }
     
     if (isMongoConnected()) {
-      const filter = { classId, subjectId, date: { $gte: fromDate, $lte: toDate } };
+      const filter = { classId: parsedClassId.id, subjectId, date: { $gte: fromDate, $lte: toDate } };
       if (sectionId) filter.sectionId = sectionId;
       
       const docs = await Attendance.find(filter).sort({ date: 1 });
@@ -923,7 +1139,7 @@ async function getAttendanceBySubject(req, res) {
     return res.status(501).json({ success: false, message: 'Subject-wise attendance requires MongoDB mode.' });
   } catch (error) {
     console.error('[Attendance] Subject-wise error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -943,11 +1159,27 @@ async function exportAttendance(req, res) {
       targetStudentId = studentId;
     }
 
+    const parsedClassId = parseAttendanceClassId(classId);
+    if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
+      return sendInvalidClassId(res);
+    }
+
+    const teacherScope = await getTeacherAttendanceScope(user, parsedClassId.id, sectionId);
+    if (teacherScope?.error) {
+      return res.status(teacherScope.error.status).json({ success: false, message: teacherScope.error.message });
+    }
+
     let docs = [];
-    if (isMongoConnected()) {
+    if (teacherScope?.empty) {
+      docs = [];
+    } else if (isMongoConnected()) {
       const filter = {};
-      if (classId) filter.classId = classId;
-      if (sectionId) filter.sectionId = sectionId;
+      if (teacherScope) {
+        filter.classId = { $in: teacherScope.classIds.filter(isMongoObjectIdString) };
+      } else {
+        if (parsedClassId.provided) filter.classId = parsedClassId.id;
+        if (sectionId) filter.sectionId = sectionId;
+      }
       if (sessionId) filter.sessionId = sessionId;
       if (subjectId) filter.subjectId = subjectId;
       if (fromDate) filter.date = { ...filter.date, $gte: fromDate };
@@ -958,8 +1190,12 @@ async function exportAttendance(req, res) {
       docs = docsRaw.map(d => d.toJSON());
     } else {
       let q = db.collection(COLLECTIONS.ATTENDANCE);
-      if (classId) q = q.where('classId', '==', classId);
-      if (sectionId) q = q.where('sectionId', '==', sectionId);
+      if (teacherScope) {
+        q = q.where('classId', 'in', teacherScope.classIds);
+      } else {
+        if (parsedClassId.provided) q = q.where('classId', '==', parsedClassId.id);
+        if (sectionId) q = q.where('sectionId', '==', sectionId);
+      }
       if (sessionId) q = q.where('sessionId', '==', sessionId);
       if (fromDate) q = q.where('date', '>=', fromDate);
       if (toDate) q = q.where('date', '<=', toDate);
@@ -967,6 +1203,10 @@ async function exportAttendance(req, res) {
 
       const snap = await q.get();
       docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    }
+
+    if (teacherScope) {
+      docs = docs.filter((doc) => matchesTeacherAttendanceScope(doc, teacherScope));
     }
 
     // Filter by student if needed
@@ -1040,7 +1280,7 @@ async function exportAttendance(req, res) {
   }
   } catch (error) {
     console.error('[Attendance] Export error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

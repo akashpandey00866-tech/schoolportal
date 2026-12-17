@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const StudentFee = require('../models/StudentFee');
 const FeePayment = require('../models/FeePayment');
@@ -7,14 +8,34 @@ const FinancialTransaction = require('../models/FinancialTransaction');
 const Class = require('../models/Class');
 const Section = require('../models/Section');
 const {
-  generateReceiptNumber,
-  generateTransactionId,
+  generateReceiptNumberAsync,
+  generateTransactionIdAsync,
   applyPayment,
   reversePayment
 } = require('../services/accountsCalculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { rupeesToPaise, paiseToRupees, pendingBalancePaise } = require('../services/moneyService');
 
-const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'razorpay', 'other'];
+const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
+
+function isGatewayPayment(payment) {
+  return Boolean(
+    payment &&
+      (payment.gatewayProvider === 'razorpay' ||
+        payment.paymentMethod === 'razorpay' ||
+        payment.razorpayPaymentId ||
+        payment.razorpayOrderId)
+  );
+}
+
+function rejectManualGatewayCancellation() {
+  const err = new Error(
+    'Gateway payments cannot be cancelled manually. Use the verified Razorpay refund flow.'
+  );
+  err.statusCode = 400;
+  err.errorCode = 'GATEWAY_PAYMENT_REQUIRES_REFUND';
+  return err;
+}
 
 async function processFeePayment(req, res) {
   try {
@@ -37,6 +58,21 @@ async function processFeePayment(req, res) {
       });
     }
 
+    if (paymentMethod === 'razorpay') {
+      await recordSecurityEvent(req, {
+        action: 'MANUAL_RAZORPAY_PAYMENT_REJECTED',
+        status: 'DENIED',
+        module: 'feePayments',
+        reason: 'Manual fee payment endpoint cannot record a Razorpay gateway payment.',
+        details: { studentFeeId, attemptedAmount: amount },
+      });
+      return res.status(400).json({
+        success: false,
+        message: 'Razorpay payments must be settled through the verified Razorpay flow, not manual entry.',
+        errorCode: 'MANUAL_RAZORPAY_NOT_ALLOWED',
+      });
+    }
+
     if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
       return res.status(400).json({
         success: false,
@@ -44,10 +80,8 @@ async function processFeePayment(req, res) {
       });
     }
 
-    const paymentAmount = Number(amount);
-    if (isNaN(paymentAmount) || paymentAmount <= 0) {
-      return res.status(400).json({ success: false, message: 'amount must be a positive number.' });
-    }
+    const amountPaise = rupeesToPaise(amount, 'amount', { allowZero: false });
+    const paymentAmount = paiseToRupees(amountPaise, 'amount');
 
     if (isMongoConnected()) {
       if (idempotencyKey) {
@@ -72,15 +106,15 @@ async function processFeePayment(req, res) {
           throw err;
         }
 
-        const pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
-        if (paymentAmount > pendingBalance) {
-          const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${pendingBalance}).`);
+        const pendingPaise = pendingBalancePaise(sf);
+        if (amountPaise > pendingPaise) {
+          const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${paiseToRupees(pendingPaise)}).`);
           err.statusCode = 400;
           throw err;
         }
 
-        const receiptNumber = generateReceiptNumber();
-        const transactionId = generateTransactionId();
+        const receiptNumber = await generateReceiptNumberAsync(sf);
+        const transactionId = await generateTransactionIdAsync();
         const { newPaidAmount, newPendingBalance, newStatus } = applyPayment({
           netPayable: sf.netPayable,
           paidAmount: sf.paidAmount,
@@ -103,6 +137,8 @@ async function processFeePayment(req, res) {
               sectionId: sf.sectionId || null,
               sessionId: sf.sessionId || null,
               amount: paymentAmount,
+              amountPaise,
+              currency: 'INR',
               paymentMethod,
               paymentDate,
               transactionRef,
@@ -224,18 +260,20 @@ async function processFeePayment(req, res) {
         throw err;
       }
 
-      const pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
-      if (paymentAmount > pendingBalance) {
-        const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${pendingBalance}).`);
+      const pendingPaise = pendingBalancePaise(sf);
+      if (amountPaise > pendingPaise) {
+        const err = new Error(`Payment amount (${paymentAmount}) exceeds pending balance (${paiseToRupees(pendingPaise)}).`);
         err.statusCode = 400;
         throw err;
       }
 
-      const receiptNumber = generateReceiptNumber();
-      const transactionId = generateTransactionId();
-      const newPaidAmount = sf.paidAmount + paymentAmount;
-      const newPendingBalance = Math.max(0, sf.netPayable - newPaidAmount);
-      const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : newPaidAmount > 0 ? 'PARTIAL' : 'PENDING';
+      const receiptNumber = await generateReceiptNumberAsync(sf);
+      const transactionId = await generateTransactionIdAsync();
+      const { newPaidAmount, newPendingBalance, newStatus } = applyPayment({
+        netPayable: sf.netPayable,
+        paidAmount: sf.paidAmount,
+        paymentAmount,
+      });
 
       const paymentRef = db.collection(COLLECTIONS.FEE_PAYMENTS).doc();
       const paymentRecord = {
@@ -249,6 +287,8 @@ async function processFeePayment(req, res) {
         sectionId: sf.sectionId || '',
         sessionId: sf.sessionId || '',
         amount: paymentAmount,
+        amountPaise,
+        currency: 'INR',
         paymentMethod,
         paymentDate,
         transactionRef,
@@ -315,7 +355,9 @@ async function processFeePayment(req, res) {
     });
   } catch (error) {
     console.error('[FeePayment] Process error:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    const body = { success: false, message: publicErrorMessage(error) };
+    if (error.errorCode) body.errorCode = error.errorCode;
+    return res.status(error.statusCode || 500).json(body);
   }
 }
 
@@ -458,7 +500,7 @@ async function getAllFeePayments(req, res) {
       }
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -505,7 +547,7 @@ async function getFeePaymentById(req, res) {
 
     return res.json({ success: true, data: record });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -546,7 +588,7 @@ async function getReceiptByNumber(req, res) {
 
     return res.json({ success: true, data: record });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -571,6 +613,9 @@ async function cancelPayment(req, res) {
           const err = new Error('Payment is already cancelled.');
           err.statusCode = 409;
           throw err;
+        }
+        if (isGatewayPayment(payment)) {
+          throw rejectManualGatewayCancellation();
         }
 
         const sf = await StudentFee.findById(payment.studentFeeId, null, opts);
@@ -610,7 +655,7 @@ async function cancelPayment(req, res) {
         await FinancialTransaction.create(
           [
             {
-              transactionId: generateTransactionId(),
+              transactionId: await generateTransactionIdAsync(),
               type: 'FEE_REVERSAL',
               direction: 'DEBIT',
               referenceModel: 'FeePayment',
@@ -664,6 +709,9 @@ async function cancelPayment(req, res) {
         err.statusCode = 409;
         throw err;
       }
+      if (isGatewayPayment(payment)) {
+        throw rejectManualGatewayCancellation();
+      }
 
       const sfRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(payment.studentFeeId);
       const sfSnap = await tx.get(sfRef);
@@ -698,7 +746,7 @@ async function cancelPayment(req, res) {
       });
 
       await tx.set(db.collection(COLLECTIONS.TRANSACTIONS).doc(), {
-        transactionId: generateTransactionId(),
+        transactionId: await generateTransactionIdAsync(),
         receiptNumber: payment.receiptNumber,
         type: 'FEE_REVERSAL',
         direction: 'DEBIT',
@@ -727,7 +775,20 @@ async function cancelPayment(req, res) {
 
     return res.json({ success: true, message: 'Payment cancelled and fee balance reversed.' });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    if (error.errorCode === 'GATEWAY_PAYMENT_REQUIRES_REFUND') {
+      await recordSecurityEvent(req, {
+        action: 'MANUAL_GATEWAY_CANCEL_REJECTED',
+        status: 'DENIED',
+        module: 'feePayments',
+        reason: 'Manual cancellation of a gateway payment was rejected; refund flow required.',
+        details: { paymentId: req.params.id },
+      });
+    }
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 

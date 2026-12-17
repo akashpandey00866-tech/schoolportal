@@ -3,6 +3,8 @@ const os = require('os');
 const path = require('path');
 
 process.env.NODE_ENV = 'test';
+// This suite runs against the isolated local JSON store, not Atlas.
+process.env.MONGODB_URI = '';
 const TEST_DB_FILE = path.join(os.tmpdir(), `schoolportal_api_test_${process.pid}_${Date.now()}.json`);
 process.env.LOCAL_DB_FILE = TEST_DB_FILE;
 
@@ -239,11 +241,12 @@ describe('School Portal REST API Tests', () => {
       body: JSON.stringify({
         currentSessionId: 'session_2025_2026',
         targetSessionId: 'session_2026_2027',
-        currentClassId: 'class_9',
+        currentClassId: 'class_10',
+        currentSectionId: 'sec_10_A',
         targetClassId: 'class_10',
         targetSectionId: 'sec_10_A',
         studentIds: ['std_001'],
-        reason: 'Cleared class 9 with A grade'
+        reason: 'Cleared current class assessments with A grade'
       })
     });
     assert.strictEqual(promoRes.status, 201);

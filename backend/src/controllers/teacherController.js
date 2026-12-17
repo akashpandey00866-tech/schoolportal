@@ -1,4 +1,5 @@
 const { db, auth, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const { User } = require('../models/User');
 const Teacher = require('../models/Teacher');
@@ -8,6 +9,12 @@ const Subject = require('../models/Subject');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { sendInvitation } = require('../services/invitationService');
+const { nonNegativeNumber } = require('../services/moneyService');
+
+function normalizeTeacherBasicSalary(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  return nonNegativeNumber(value, 'basicSalary');
+}
 
 async function getTeachers(req, res) {
   try {
@@ -21,7 +28,7 @@ async function getTeachers(req, res) {
       .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
     return res.json({ success: true, count: teachers.length, data: teachers });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -40,7 +47,7 @@ async function getTeacherById(req, res) {
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Teacher not found.' });
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -97,7 +104,7 @@ async function getMyAssignments(req, res) {
       assignedSubjects: teacher.assignedSubjects || [],
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -133,6 +140,7 @@ async function createTeacher(req, res) {
       return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
     }
     const finalEmpCode = (employeeCode || employeeId || `TCH-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
+    const normalizedBasicSalary = normalizeTeacherBasicSalary(basicSalary);
 
     // Process assignedClasses to handle isClassTeacher flag
     const processedAssignedClasses = Array.isArray(assignedClasses) ? assignedClasses.map(ac => ({
@@ -218,7 +226,7 @@ async function createTeacher(req, res) {
               phone: phone || '',
               designation: designation || '',
               department: department || '',
-              basicSalary: Number(basicSalary || 0),
+              basicSalary: normalizedBasicSalary,
               assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
               assignedClasses: processedAssignedClasses,
               address: address || '',
@@ -252,7 +260,12 @@ async function createTeacher(req, res) {
 
       if (createdFbUid && isUsingLiveFirebase()) {
         try {
-          await sendInvitation({ email: cleanEmail, name: fullName.trim(), role: 'teacher' });
+          await sendInvitation({
+            email: cleanEmail,
+            name: fullName.trim(),
+            role: 'teacher',
+            requestContext: { requestId: req.requestId, actorId: req.user?.id }
+          });
         } catch (inviteErr) {
           // Invitation delivery is best-effort; account creation succeeded.
         }
@@ -308,7 +321,7 @@ async function createTeacher(req, res) {
       phone: phone || '',
       designation: designation || '',
       department: department || '',
-      basicSalary: Number(basicSalary || 0),
+      basicSalary: normalizedBasicSalary,
       assignedSubjects: Array.isArray(assignedSubjects) ? assignedSubjects : [],
       assignedClasses: processedAssignedClasses,
       address: address || '',
@@ -340,7 +353,7 @@ async function createTeacher(req, res) {
     }
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message,
+      message: publicErrorMessage(error),
       ...(error.errorCode ? { errorCode: error.errorCode } : {}),
     });
   }
@@ -368,6 +381,10 @@ async function updateTeacher(req, res) {
       isClassTeacher,
       classTeacherClassId,
     } = req.body;
+
+    const normalizedBasicSalary = basicSalary !== undefined
+      ? normalizeTeacherBasicSalary(basicSalary)
+      : undefined;
 
     // Process assignedClasses to handle isClassTeacher flag
     let processedAssignedClasses = assignedClasses;
@@ -405,7 +422,7 @@ async function updateTeacher(req, res) {
       if (phone !== undefined) doc.phone = phone;
       if (designation !== undefined) doc.designation = designation;
       if (department !== undefined) doc.department = department;
-      if (basicSalary !== undefined) doc.basicSalary = Number(basicSalary);
+      if (basicSalary !== undefined) doc.basicSalary = normalizedBasicSalary;
       if (assignedSubjects !== undefined) doc.assignedSubjects = assignedSubjects;
       if (processedAssignedClasses !== undefined) doc.assignedClasses = processedAssignedClasses;
       if (status !== undefined) doc.status = status;
@@ -441,7 +458,7 @@ async function updateTeacher(req, res) {
     if (phone !== undefined) updates.phone = phone;
     if (designation !== undefined) updates.designation = designation;
     if (department !== undefined) updates.department = department;
-    if (basicSalary !== undefined) updates.basicSalary = Number(basicSalary);
+    if (basicSalary !== undefined) updates.basicSalary = normalizedBasicSalary;
     if (assignedSubjects !== undefined) updates.assignedSubjects = assignedSubjects;
     if (processedAssignedClasses !== undefined) updates.assignedClasses = processedAssignedClasses;
     if (status !== undefined) updates.status = status;
@@ -467,7 +484,11 @@ async function updateTeacher(req, res) {
 
     return res.json({ success: true, message: 'Teacher profile updated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -514,7 +535,7 @@ async function deleteTeacher(req, res) {
 
     return res.json({ success: true, message: 'Teacher deactivated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

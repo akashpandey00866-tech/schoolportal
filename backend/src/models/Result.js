@@ -78,5 +78,11 @@ resultSchema.index(
   { unique: true, partialFilterExpression: { studentId: { $type: 'objectId' }, sessionId: { $type: 'objectId' }, classId: { $type: 'objectId' } } }
 );
 resultSchema.index({ workflowStatus: 1, classId: 1 });
+resultSchema.index({ studentId: 1, workflowStatus: 1 });
+resultSchema.index({ sessionId: 1, classId: 1, workflowStatus: 1 });
+resultSchema.index({ classId: 1, sectionId: 1, sessionId: 1, workflowStatus: 1 });
+resultSchema.index({ examId: 1, classId: 1, workflowStatus: 1 });
+resultSchema.index({ percentage: -1 });
+resultSchema.index({ publishedAt: -1 });
 
 module.exports = mongoose.model('Result', resultSchema);

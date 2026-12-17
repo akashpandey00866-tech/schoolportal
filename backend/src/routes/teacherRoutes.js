@@ -1,21 +1,9 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const teacherController = require('../controllers/teacherController');
 const authenticate = require('../middleware/authMiddleware');
 const { requireAdmin, requireTeacherOrAdmin } = require('../middleware/roleMiddleware');
-
-const createTeacherLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 15,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many teacher creation requests. Please try again later.',
-    errorCode: 'RATE_LIMITED',
-  },
-});
+const { teacherCreationLimiter: createTeacherLimiter } = require('../middleware/rateLimiters');
 
 router.use(authenticate);
 

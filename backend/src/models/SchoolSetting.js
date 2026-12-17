@@ -15,6 +15,12 @@ const schoolSettingSchema = new mongoose.Schema(
     enableRankDisplay: { type: Boolean, default: true },
     principalName: { type: String, default: '' },
     principalSignatureText: { type: String, default: 'Authorized Signatory / Principal' },
+    tagline: { type: String, default: '' },
+    coverImageUrl: { type: String, default: '' },
+    introduction: { type: String, default: '' }, history: { type: String, default: '' }, vision: { type: String, default: '' }, mission: { type: String, default: '' },
+    principalMessage: { type: String, default: '' }, establishmentYear: { type: String, default: '' }, schoolTimings: { type: String, default: '' }, workingDays: { type: String, default: '' },
+    recognitionDetails: { type: String, default: '' }, locationUrl: { type: String, default: '' }, socialLinks: { type: Map, of: String, default: {} }, admissionInformation: { type: String, default: '' },
+    publicProfilePublished: { type: Boolean, default: false },
   },
   {
     timestamps: true,

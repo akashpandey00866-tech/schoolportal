@@ -39,5 +39,7 @@ const subjectSchema = new mongoose.Schema(
 );
 
 subjectSchema.index({ classId: 1, code: 1, sessionId: 1 }, { unique: true });
+subjectSchema.index({ classId: 1, isActive: 1 });
+subjectSchema.index({ sessionId: 1, isActive: 1 });
 
 module.exports = mongoose.model('Subject', subjectSchema);

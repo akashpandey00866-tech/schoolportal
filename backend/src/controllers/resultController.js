@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Result = require('../models/Result');
 const ResultHistory = require('../models/ResultHistory');
@@ -164,7 +165,7 @@ async function getResults(req, res) {
 
     return res.json({ success: true, count: results.length, data: results });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -210,7 +211,7 @@ async function getResultById(req, res) {
 
     return res.json({ success: true, data: result });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -336,7 +337,7 @@ async function calculateResults(req, res) {
     });
   } catch (error) {
     console.error('[Calculate Results Error]:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -445,7 +446,7 @@ async function saveDraftResults(req, res) {
       data: saved,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -543,7 +544,7 @@ async function submitResults(req, res) {
       message: `Submitted ${resultIds.length} result(s) to Admin for review.`,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -639,7 +640,7 @@ async function verifyResults(req, res) {
       message: `Verified ${resultIds.length} result(s). They are now ready for publication.`,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -742,7 +743,7 @@ async function rejectResults(req, res) {
       message: `Rejected ${resultIds.length} result(s) with feedback for teacher correction.`,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -861,7 +862,7 @@ async function publishResults(req, res) {
       publishedCount,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -880,7 +881,7 @@ async function getResultHistory(req, res) {
 
     return res.json({ success: true, count: history.length, data: history });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

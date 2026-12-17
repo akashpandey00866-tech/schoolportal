@@ -1,24 +1,12 @@
 const express = require('express');
-const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const studentController = require('../controllers/studentController');
 const studentFeeController = require('../controllers/studentFeeController');
 const feePaymentController = require('../controllers/feePaymentController');
 const razorpayController = require('../controllers/razorpayController');
 const authenticate = require('../middleware/authMiddleware');
-const { requireAdmin, requireRoles } = require('../middleware/roleMiddleware');
-
-const createStudentLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 15,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many student admission requests. Please try again later.',
-    errorCode: 'RATE_LIMITED',
-  },
-});
+const { requireAdmin, requireRoles, requireStudentOrAccounts } = require('../middleware/roleMiddleware');
+const { studentCreationLimiter: createStudentLimiter } = require('../middleware/rateLimiters');
 
 router.use(authenticate);
 
@@ -35,6 +23,11 @@ router.delete('/:id', requireAdmin, studentController.deleteStudent);
 // Student Portal - Self Service Fee & Payment Access
 // These endpoints allow students to view ONLY their own financial records
 // ===========================
+
+// Match the primary accounts routes: teachers and unrelated roles must not use
+// these aliases to bypass financial role checks. Student ownership is still
+// enforced by each controller.
+router.use('/me', requireStudentOrAccounts);
 
 // Student fee records (own only)
 router.get('/me/fees', studentFeeController.getStudentFees);

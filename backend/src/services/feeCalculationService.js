@@ -1,3 +1,5 @@
+const { nonNegativeNumber, rupeesToPaise, paiseToRupees, monetaryError } = require('./moneyService');
+
 /**
  * Centralized Fee Calculation Service
  * Single source of truth for ALL fee arithmetic (backend + frontend compatible)
@@ -18,27 +20,44 @@ function calculateFeeBreakdown({
   paidAmount = 0,
   dueDate = ''
 }) {
-  const components = {
-    tuitionFee: Number(tuitionFee || 0),
-    admissionFee: Number(admissionFee || 0),
-    examinationFee: Number(examinationFee || 0),
-    transportFee: Number(transportFee || 0),
-    libraryFee: Number(libraryFee || 0),
-    miscellaneousFee: Number(miscellaneousFee || 0)
-  };
+  const componentFields = [
+    ['tuitionFee', tuitionFee],
+    ['admissionFee', admissionFee],
+    ['examinationFee', examinationFee],
+    ['transportFee', transportFee],
+    ['libraryFee', libraryFee],
+    ['miscellaneousFee', miscellaneousFee]
+  ];
+  const components = {};
+  let grossPaise = 0;
+  for (const [field, rawValue] of componentFields) {
+    const paise = rupeesToPaise(rawValue, field);
+    components[field] = paiseToRupees(paise, field);
+    grossPaise += paise;
+  }
 
-  const grossTotal = Object.values(components).reduce((s, v) => s + v, 0);
-  const totalConcession = Number(discountAmount || 0) + Number(scholarshipAmount || 0);
-  const netPayable = Math.max(0, grossTotal - totalConcession);
-  const currentPaid = Number(paidAmount || 0);
-  const pendingBalance = Math.max(0, netPayable - currentPaid);
+  const discountPaise = rupeesToPaise(discountAmount, 'discountAmount');
+  const scholarshipPaise = rupeesToPaise(scholarshipAmount, 'scholarshipAmount');
+  const concessionPaise = discountPaise + scholarshipPaise;
+  if (concessionPaise > grossPaise) {
+    throw monetaryError('Total discounts and scholarships cannot exceed the gross fee.', 'CONCESSION_EXCEEDS_GROSS');
+  }
+  const netPaise = Math.max(0, grossPaise - concessionPaise);
+  const paidPaise = rupeesToPaise(paidAmount, 'paidAmount');
+  const pendingPaise = Math.max(0, netPaise - paidPaise);
+
+  const grossTotal = paiseToRupees(grossPaise, 'grossTotal');
+  const totalConcession = paiseToRupees(concessionPaise, 'totalConcession');
+  const netPayable = paiseToRupees(netPaise, 'netPayable');
+  const currentPaid = paiseToRupees(paidPaise, 'paidAmount');
+  const pendingBalance = paiseToRupees(pendingPaise, 'pendingBalance');
 
   let status = 'PENDING';
-  if (netPayable > 0 && currentPaid >= netPayable) {
+  if (netPaise > 0 && paidPaise >= netPaise) {
     status = 'PAID';
-  } else if (currentPaid > 0 && currentPaid < netPayable) {
+  } else if (paidPaise > 0 && paidPaise < netPaise) {
     status = 'PARTIAL';
-  } else if (currentPaid === 0 && dueDate) {
+  } else if (paidPaise === 0 && dueDate) {
     const today = new Date().toISOString().split('T')[0];
     if (dueDate < today) status = 'OVERDUE';
   }
@@ -47,8 +66,8 @@ function calculateFeeBreakdown({
     components,
     grossTotal,
     totalConcession,
-    discountAmount: Number(discountAmount || 0),
-    scholarshipAmount: Number(scholarshipAmount || 0),
+    discountAmount: paiseToRupees(discountPaise, 'discountAmount'),
+    scholarshipAmount: paiseToRupees(scholarshipPaise, 'scholarshipAmount'),
     netPayable,
     paidAmount: currentPaid,
     pendingBalance,
@@ -59,36 +78,54 @@ function calculateFeeBreakdown({
 /**
  * Apply payment to student fee record - returns updated values
  */
-function applyPayment({ netPayable, paidAmount, paymentAmount }) {
-  const newPaidAmount = Number(paidAmount || 0) + Number(paymentAmount || 0);
-  const newPendingBalance = Math.max(0, Number(netPayable || 0) - newPaidAmount);
+function applyPayment({ netPayable = 0, paidAmount = 0, paymentAmount = 0 }) {
+  const netPaise = rupeesToPaise(netPayable, 'netPayable');
+  const paidPaise = rupeesToPaise(paidAmount, 'paidAmount');
+  const paymentPaise = rupeesToPaise(paymentAmount, 'paymentAmount');
+  const newPaidPaise = paidPaise + paymentPaise;
+  const newPendingPaise = Math.max(0, netPaise - newPaidPaise);
   let newStatus = 'PENDING';
-  if (newPaidAmount >= Number(netPayable || 0) && Number(netPayable || 0) > 0) {
+  if (newPaidPaise >= netPaise && netPaise > 0) {
     newStatus = 'PAID';
-  } else if (newPaidAmount > 0) {
+  } else if (newPaidPaise > 0) {
     newStatus = 'PARTIAL';
   }
-  return { newPaidAmount, newPendingBalance, newStatus };
+  return {
+    newPaidAmount: paiseToRupees(newPaidPaise, 'paidAmount'),
+    newPendingBalance: paiseToRupees(newPendingPaise, 'pendingBalance'),
+    newStatus,
+  };
 }
 
 /**
  * Reverse payment from student fee record
  */
-function reversePayment({ netPayable, paidAmount, paymentAmount }) {
-  const newPaidAmount = Math.max(0, Number(paidAmount || 0) - Number(paymentAmount || 0));
-  const newPendingBalance = Math.max(0, Number(netPayable || 0) - newPaidAmount);
+function reversePayment({ netPayable = 0, paidAmount = 0, paymentAmount = 0 }) {
+  const netPaise = rupeesToPaise(netPayable, 'netPayable');
+  const paidPaise = rupeesToPaise(paidAmount, 'paidAmount');
+  const paymentPaise = rupeesToPaise(paymentAmount, 'paymentAmount');
+  const newPaidPaise = Math.max(0, paidPaise - paymentPaise);
+  const newPendingPaise = Math.max(0, netPaise - newPaidPaise);
   let newStatus = 'PENDING';
-  if (newPaidAmount >= Number(netPayable || 0) && Number(netPayable || 0) > 0) {
+  if (newPaidPaise >= netPaise && netPaise > 0) {
     newStatus = 'PAID';
-  } else if (newPaidAmount > 0) {
+  } else if (newPaidPaise > 0) {
     newStatus = 'PARTIAL';
   }
-  return { newPaidAmount, newPendingBalance, newStatus };
+  return {
+    newPaidAmount: paiseToRupees(newPaidPaise, 'paidAmount'),
+    newPendingBalance: paiseToRupees(newPendingPaise, 'pendingBalance'),
+    newStatus,
+  };
 }
 
 /**
  * Generate sequential receipt number (no collision risk)
  * Format: REC-YYYY-NNNNNN
+ *
+ * NOTE: This in-memory version is for frontend compatibility only.
+ * Backend should use generateReceiptNumberAsync() from accountsCalculationService
+ * which uses atomic MongoDB counter for persistence across restarts.
  */
 let receiptCounter = 0;
 function generateReceiptNumber() {
@@ -98,8 +135,24 @@ function generateReceiptNumber() {
 }
 
 /**
- * Generate sequential transaction ID
+ * Async version for backend - uses atomic MongoDB counter
+ * This persists across restarts and handles concurrency safely
+ * @param {Object} studentFeeDoc - StudentFee document with studentEnrollment and studentName
+ * @returns {Promise<string>} - Formatted receipt number (e.g., ENR2025001-AKASH-2026-27-001)
+ */
+async function generateReceiptNumberAsync(studentFeeDoc) {
+  // Dynamic import to avoid circular dependency
+  const { getNextReceiptNumber } = require('../models/ReceiptCounter');
+  return getNextReceiptNumber(studentFeeDoc);
+}
+
+/**
+ * Generate sequential transaction ID (in-memory version for frontend compatibility)
  * Format: TXN-YYYY-NNNNNN
+ *
+ * NOTE: This in-memory version is for frontend compatibility only.
+ * Backend should use generateTransactionIdAsync() which uses atomic MongoDB counter
+ * for persistence across restarts and concurrency safety.
  */
 let txnCounter = 0;
 function generateTransactionId() {
@@ -109,7 +162,19 @@ function generateTransactionId() {
 }
 
 /**
- * Generate sequential expense number
+ * Async version for backend - uses atomic MongoDB counter
+ * This persists across restarts and handles concurrency safely
+ * @returns {Promise<string>} - Formatted transaction ID (e.g., TXN-2026-000001)
+ */
+async function generateTransactionIdAsync() {
+  // Dynamic import to avoid circular dependency
+  const { getNextTransactionId } = require('../models/TransactionCounter');
+  return getNextTransactionId();
+}
+
+/**
+ * Generate sequential expense number (in-memory version for frontend compatibility)
+ * Backend should use generateExpenseNumberAsync() from accountsCalculationService
  */
 let expCounter = 0;
 function generateExpenseNumber() {
@@ -119,13 +184,36 @@ function generateExpenseNumber() {
 }
 
 /**
- * Generate sequential salary slip number
+ * Async version for backend - uses atomic MongoDB counter
+ * This persists across restarts and handles concurrency safely
+ * @returns {Promise<string>} - Formatted expense number (e.g., EXP-2026-000001)
+ */
+async function generateExpenseNumberAsync() {
+  // Dynamic import to avoid circular dependency
+  const { getNextExpenseNumber } = require('../models/ExpenseCounter');
+  return getNextExpenseNumber();
+}
+
+/**
+ * Generate sequential salary slip number (in-memory version for frontend compatibility)
+ * Backend should use generateSalarySlipNumberAsync() from accountsCalculationService
  */
 let salCounter = 0;
 function generateSalarySlipNumber() {
   const year = new Date().getFullYear();
   salCounter = (salCounter % 999999) + 1;
   return `SAL-${year}-${String(salCounter).padStart(6, '0')}`;
+}
+
+/**
+ * Async version for backend - uses atomic MongoDB counter
+ * This persists across restarts and handles concurrency safely
+ * @returns {Promise<string>} - Formatted salary slip number (e.g., SAL-2026-000001)
+ */
+async function generateSalarySlipNumberAsync() {
+  // Dynamic import to avoid circular dependency
+  const { getNextSalarySlipNumber } = require('../models/SalarySlipCounter');
+  return getNextSalarySlipNumber();
 }
 
 /**
@@ -202,9 +290,13 @@ module.exports = {
   applyPayment,
   reversePayment,
   generateReceiptNumber,
+  generateReceiptNumberAsync,
   generateTransactionId,
+  generateTransactionIdAsync,
   generateExpenseNumber,
+  generateExpenseNumberAsync,
   generateSalarySlipNumber,
+  generateSalarySlipNumberAsync,
   formatDateForDisplay,
   getPaymentStatusLabel,
   getStatusStyles

@@ -4,6 +4,15 @@ import StatusBadge from '../../components/StatusBadge';
 import MarksheetModal from '../../components/MarksheetModal';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import {
+  PageHeader,
+  Card,
+  CardHeader,
+  EmptyState,
+  InlineError,
+  Badge,
+  Spinner,
+} from '../../components/erp/ErpUI';
+import {
   FileText,
   Calculator,
   Award,
@@ -14,7 +23,7 @@ import {
   Clock,
   Printer,
   Download,
-  AlertCircle
+  AlertCircle,
 } from 'lucide-react';
 
 export default function ResultsManagement() {
@@ -46,12 +55,12 @@ export default function ResultsManagement() {
           params: {
             classId: selectedClass || undefined,
             sessionId: selectedSession || undefined,
-            workflowStatus: selectedStatus || undefined
-          }
+            workflowStatus: selectedStatus || undefined,
+          },
         }),
         api.get('/classes'),
         api.get('/sessions'),
-        api.get('/settings')
+        api.get('/settings'),
       ]);
 
       if (resRes.data.success) setResults(resRes.data.data);
@@ -74,7 +83,7 @@ export default function ResultsManagement() {
       alert('Please select a specific class to run calculations.');
       return;
     }
-    const activeSes = sessions.find(s => s.isActive)?.id || selectedSession;
+    const activeSes = sessions.find((s) => s.isActive)?.id || selectedSession;
     if (!activeSes) {
       alert('No active academic session found.');
       return;
@@ -84,7 +93,7 @@ export default function ResultsManagement() {
       setLoading(true);
       const calcRes = await api.post('/results/calculate', {
         classId: selectedClass,
-        sessionId: activeSes
+        sessionId: activeSes,
       });
 
       if (calcRes.data.success) {
@@ -116,7 +125,7 @@ export default function ResultsManagement() {
     try {
       await api.post('/results/reject', {
         resultIds: [rejectModalId],
-        rejectionReason: reason
+        rejectionReason: reason,
       });
       setRejectModalId(null);
       fetchData();
@@ -136,145 +145,163 @@ export default function ResultsManagement() {
     }
   };
 
+  const getClassSectionLabel = (r) => {
+    const cls = classes.find((c) => String(c.id) === String(r.classId));
+    const sec = cls?.sectionsList?.find((s) => String(s.id) === String(r.sectionId));
+    const classLabel = cls?.name || r.className || r.classId?.replace('class_', 'Class ');
+    const sectionLabel = sec?.name || r.sectionName;
+    if (!classLabel && !sectionLabel) return '—';
+    return `${classLabel || '—'}${sectionLabel ? ` • Sec ${sectionLabel}` : ''}`;
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2">
-            <FileText className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-            <span>Academic Results Workflow</span>
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Audit calculations, examine grade distributions, verify submissions, and publish to students
-          </p>
-        </div>
+      <PageHeader
+        folio="01"
+        eyebrow="Administration"
+        title="Academic Results Workflow"
+        description="Audit calculations, examine grade distributions, verify submissions, and publish to students"
+        actions={
+          <button
+            onClick={handleRunCalculation}
+            className="erp-btn erp-btn-primary"
+          >
+            <Calculator className="w-4 h-4" />
+            <span>Execute Calculation Engine</span>
+          </button>
+        }
+      />
 
-        <button
-          onClick={handleRunCalculation}
-          className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs transition"
-        >
-          <Calculator className="w-4 h-4" />
-          <span>Execute Calculation Engine</span>
-        </button>
-      </div>
-
-      {error && <div className="p-3 rounded-xl bg-rose-50 text-xs text-rose-700">{error}</div>}
+      {error && <InlineError>{error}</InlineError>}
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-        <div>
-          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Filter Class:</label>
-          <select
-            value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="">All Classes</option>
-            {classes.map(c => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-        </div>
+      <Card className="p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="erp-label" htmlFor="filter-class">Filter Class:</label>
+            <select
+              id="filter-class"
+              value={selectedClass}
+              onChange={(e) => setSelectedClass(e.target.value)}
+              className="erp-input"
+            >
+              <option value="">All Classes</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Filter Session:</label>
-          <select
-            value={selectedSession}
-            onChange={(e) => setSelectedSession(e.target.value)}
-            className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="">All Sessions</option>
-            {sessions.map(s => (
-              <option key={s.id} value={s.id}>{s.name} {s.isActive ? '(Active)' : ''}</option>
-            ))}
-          </select>
-        </div>
+          <div>
+            <label className="erp-label" htmlFor="filter-session">Filter Session:</label>
+            <select
+              id="filter-session"
+              value={selectedSession}
+              onChange={(e) => setSelectedSession(e.target.value)}
+              className="erp-input"
+            >
+              <option value="">All Sessions</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} {s.isActive ? '(Active)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div>
-          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Workflow Status:</label>
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="w-full text-xs py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="">All Statuses</option>
-            <option value="DRAFT">Draft</option>
-            <option value="SUBMITTED">Submitted (Pending Review)</option>
-            <option value="VERIFIED">Verified (Ready to Publish)</option>
-            <option value="PUBLISHED">Published</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
+          <div>
+            <label className="erp-label" htmlFor="filter-status">Workflow Status:</label>
+            <select
+              id="filter-status"
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              className="erp-input"
+            >
+              <option value="">All Statuses</option>
+              <option value="DRAFT">Draft</option>
+              <option value="SUBMITTED">Submitted (Pending Review)</option>
+              <option value="VERIFIED">Verified (Ready to Publish)</option>
+              <option value="PUBLISHED">Published</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+          </div>
         </div>
-      </div>
+      </Card>
 
       {/* Results Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+      <Card>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800 uppercase tracking-wider">
+          <table className="erp-table w-full">
+            <thead>
               <tr>
-                <th className="py-3 px-4">Student</th>
-                <th className="py-3 px-3">Enrollment / Roll</th>
-                <th className="py-3 px-3 text-center">Score</th>
-                <th className="py-3 px-3 text-center">Percentage</th>
-                <th className="py-3 px-3 text-center">Rank</th>
-                <th className="py-3 px-3 text-center">Result</th>
-                <th className="py-3 px-3 text-center">Workflow</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th>Student</th>
+                <th>Enrollment / Roll</th>
+                <th className="text-center">Score</th>
+                <th className="text-center">Percentage</th>
+                <th className="text-center">Rank</th>
+                <th className="text-center">Result</th>
+                <th className="text-center">Workflow</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-8 text-slate-400">Loading student results...</td>
+                  <td colSpan="8" className="text-center py-8">
+                    <Spinner label="Loading student results..." />
+                  </td>
                 </tr>
               ) : results.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-8 text-slate-400">No results found for current filters.</td>
+                  <td colSpan="8" className="text-center py-8">
+                    <EmptyState title="No results found for current filters" icon={FileText} />
+                  </td>
                 </tr>
               ) : (
                 results.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
-                    <td className="py-3 px-4">
-                      <p className="font-bold text-slate-900 dark:text-white leading-tight">
+                  <tr key={r.id}>
+                    <td>
+                      <p className="font-bold" style={{ color: 'var(--e-ink)' }}>
                         {r.studentName}
                       </p>
-                      <span className="text-[11px] text-slate-400">
-                        {r.classId?.replace('class_', 'Class ')} &bull; {r.sectionId?.replace(/.*_/, 'Sec ') || 'A'}
+                      <span className="text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+                        {getClassSectionLabel(r)}
                       </span>
                     </td>
-                    <td className="py-3 px-3">
-                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 block">
+                    <td>
+                      <span className="font-mono font-semibold block" style={{ color: 'var(--e-ink)' }}>
                         {r.enrollmentNumber}
                       </span>
-                      <span className="text-[11px] text-slate-400">Roll: {r.rollNumber || 'N/A'}</span>
+                      <span className="text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>Roll: {r.rollNumber || 'N/A'}</span>
                     </td>
-                    <td className="py-3 px-3 text-center font-bold text-slate-800 dark:text-slate-200">
+                    <td className="text-center font-bold" style={{ color: 'var(--e-ink)' }}>
                       {r.grandTotalObtained} / {r.grandTotalMax}
                     </td>
-                    <td className="py-3 px-3 text-center font-bold font-mono text-indigo-600 dark:text-indigo-400">
+                    <td className="text-center font-bold font-mono" style={{ color: 'var(--e-pine)' }}>
                       {r.percentage}%
                     </td>
-                    <td className="py-3 px-3 text-center font-bold">
+                    <td className="text-center font-bold">
                       {r.rank ? `#${r.rank}` : '-'}
                     </td>
-                    <td className="py-3 px-3 text-center">
+                    <td className="text-center">
                       <StatusBadge status={r.overallStatus} />
                     </td>
-                    <td className="py-3 px-3 text-center">
+                    <td className="text-center">
                       <StatusBadge status={r.workflowStatus} />
                       {r.workflowStatus === 'REJECTED' && r.rejectionReason && (
-                        <p className="text-[10px] text-rose-500 mt-0.5 line-clamp-1" title={r.rejectionReason}>
+                        <p className="text-[10px] line-clamp-1 mt-0.5" style={{ color: 'var(--e-negative)' }} title={r.rejectionReason}>
                           {r.rejectionReason}
                         </p>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="text-right">
                       <div className="flex items-center justify-end space-x-1.5">
                         <button
                           onClick={() => setPreviewResult(r)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition"
+                          className="erp-icon-btn"
                           title="Preview Marksheet"
                         >
                           <Eye className="w-4 h-4" />
@@ -285,14 +312,14 @@ export default function ResultsManagement() {
                           <>
                             <button
                               onClick={() => setVerifyModalId(r.id)}
-                              className="px-2 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300 text-[11px] font-semibold transition"
+                              className="erp-btn erp-btn-primary text-[11px] px-2"
                               title="Verify Result"
                             >
                               Verify
                             </button>
                             <button
                               onClick={() => setRejectModalId(r.id)}
-                              className="px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-300 text-[11px] font-semibold transition"
+                              className="erp-btn erp-btn-danger text-[11px] px-2"
                               title="Reject Result"
                             >
                               Reject
@@ -303,7 +330,7 @@ export default function ResultsManagement() {
                         {r.workflowStatus === 'VERIFIED' && (
                           <button
                             onClick={() => setPublishModalId(r.id)}
-                            className="px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-semibold transition shadow-xs"
+                            className="erp-btn erp-btn-primary text-[11px] px-2"
                             title="Publish Result to Student Portal"
                           >
                             Publish
@@ -317,7 +344,7 @@ export default function ResultsManagement() {
             </tbody>
           </table>
         </div>
-      </div>
+      </Card>
 
       {/* Marksheet Modal Preview */}
       <MarksheetModal

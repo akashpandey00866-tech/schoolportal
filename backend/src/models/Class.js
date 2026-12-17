@@ -35,5 +35,6 @@ const classSchema = new mongoose.Schema(
 );
 
 classSchema.index({ gradeLevel: 1 });
+classSchema.index({ isActive: 1, gradeLevel: 1 });
 
 module.exports = mongoose.model('Class', classSchema);

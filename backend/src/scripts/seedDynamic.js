@@ -410,12 +410,7 @@ async function runSeed() {
   }
 
   console.log('[Seed] Dynamic seeding completed successfully!');
-  console.log('[Seed] Test credentials:');
-  console.log('  Owner:    akashpandey00866@gmail.com / password123');
-  console.log('  Admin:    admin@school.edu / password123');
-  console.log('  Teacher:  ramesh.gupta@school.edu / password123');
-  console.log('  Student1: ENR-2025-001 / password123');
-  console.log('  Student2: ENR-2025-002 / password123');
+  console.log(`[Seed] Owner account: ${config.ownerEmail} (set password via "npm run admin:set-password")`);
 }
 
 if (require.main === module) {

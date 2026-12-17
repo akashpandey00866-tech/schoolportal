@@ -2,6 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { Search, Eye, Plus, SlidersHorizontal, X } from 'lucide-react';
 import api from '../../services/api';
 import { formatCurrency, getStatusStyles } from '../../services/feeCalculation';
+import {
+  PageHeader,
+  Card,
+  CardHeader,
+  EmptyState,
+  InlineError,
+  Badge,
+  Spinner,
+} from '../../components/erp/ErpUI';
 
 export default function StudentFees() {
   const [fees, setFees] = useState([]);
@@ -56,7 +65,7 @@ export default function StudentFees() {
     dueDate: '',
     notes: '',
     classId: '',
-    sectionIds: []
+    sectionIds: [],
   });
   const [savingBulkAssign, setSavingBulkAssign] = useState(false);
   const [bulkPreview, setBulkPreview] = useState(null);
@@ -76,7 +85,7 @@ export default function StudentFees() {
       // Pagination
       params.set('page', currentPage);
       params.set('limit', pageSize);
-      
+
       const [sfRes, seRes, clRes, stRes, fsRes] = await Promise.all([
         api.get(`/accounts/student-fees?${params}`),
         api.get('/sessions'),
@@ -174,7 +183,7 @@ export default function StudentFees() {
 
   // Handle class change in bulk assign
   const handleBulkClassChange = (classId) => {
-    setBulkAssignForm(f => ({ ...f, classId, sectionIds: [] }));
+    setBulkAssignForm((f) => ({ ...f, classId, sectionIds: [] }));
     if (classId) loadSections(classId);
     else setSections([]);
   };
@@ -182,12 +191,12 @@ export default function StudentFees() {
   // Preview bulk assignment
   const handleBulkPreview = async () => {
     const { assignmentType, studentIds, feeStructureId, sessionId, classId, sectionIds } = bulkAssignForm;
-    
+
     if (!feeStructureId || !sessionId) {
       setError('Fee Structure and Session are required for preview.');
       return;
     }
-    
+
     if (assignmentType === 'individual' && studentIds.length === 0) {
       setError('Select at least one student for individual assignment.');
       return;
@@ -219,7 +228,7 @@ export default function StudentFees() {
   const handleBulkAssignSubmit = async (e) => {
     e.preventDefault();
     const { assignmentType, studentIds, feeStructureId, sessionId, classId, sectionIds } = bulkAssignForm;
-    
+
     if (!feeStructureId || !sessionId) {
       setError('Fee Structure and Session are required.');
       return;
@@ -258,7 +267,7 @@ export default function StudentFees() {
           dueDate: '',
           notes: '',
           classId: '',
-          sectionIds: []
+          sectionIds: [],
         });
         setBulkPreview(null);
         load();
@@ -272,39 +281,48 @@ export default function StudentFees() {
     }
   };
 
+  const getClassSectionLabel = (f) => {
+    const classLabel = f.className || classes.find((c) => String(c.id) === String(f.classId))?.name;
+    const sectionLabel = f.sectionName || sections.find((s) => String(s.id) === String(f.sectionId))?.name;
+    if (!classLabel && !sectionLabel) return '&mdash;';
+    return `${classLabel || '&mdash;'} / ${sectionLabel || '&mdash;'}`;
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">Student Fee Management</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Assign fee structures, view balances, and manage concessions
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowAssign(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium"
-          >
-            <Plus className="w-4 h-4" /> Assign Fee to Student
-          </button>
-          <button
-            onClick={() => { setShowBulkAssign(true); setBulkPreview(null); }}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium"
-          >
-            <Plus className="w-4 h-4" /> Bulk Assign
-          </button>
-        </div>
-      </div>
+      {/* Page Header */}
+      <PageHeader
+        folio="01"
+        eyebrow="Accounts &amp; Finance"
+        title="Student Fee Management"
+        description="Assign fee structures, view balances, and manage concessions"
+        actions={
+          <>
+            <button
+              onClick={() => setShowAssign(true)}
+              className="erp-btn erp-btn-primary"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Assign Fee to Student</span>
+            </button>
+            <button
+              onClick={() => {
+                setShowBulkAssign(true);
+                setBulkPreview(null);
+              }}
+              className="erp-btn erp-btn-ghost"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Bulk Assign</span>
+            </button>
+          </>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs">
-          {error}
-        </div>
-      )}
+      {error && <InlineError>{error}</InlineError>}
 
       {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+      <Card className="p-4">
         <div className="flex flex-wrap gap-3 items-end">
           <form onSubmit={handleSearch} className="flex gap-2">
             <input
@@ -312,66 +330,46 @@ export default function StudentFees() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by name or enrollment..."
-              className="w-48 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className="erp-input w-48"
             />
-            <button type="submit" className="p-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg">
+            <button type="submit" className="erp-btn erp-btn-primary">
               <Search className="w-4 h-4" />
             </button>
           </form>
-          <select
-            value={sessionFilter}
-            onChange={(e) => setSessionFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-          >
+          <select value={sessionFilter} onChange={(e) => setSessionFilter(e.target.value)} className="erp-input w-auto">
             <option value="">All Sessions</option>
             {sessions.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
             ))}
           </select>
-          <select
-            value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-          >
+          <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="erp-input w-auto">
             <option value="">All Classes</option>
             {classes.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
             ))}
           </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-          >
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="erp-input w-auto">
             <option value="">All Status</option>
             {['PAID', 'PARTIAL', 'PENDING', 'OVERDUE'].map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>
+                {s}
+              </option>
             ))}
           </select>
-          <select
-            value={paymentMethodFilter}
-            onChange={(e) => setPaymentMethodFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-          >
+          <select value={paymentMethodFilter} onChange={(e) => setPaymentMethodFilter(e.target.value)} className="erp-input w-auto">
             <option value="">All Payment Methods</option>
             {['cash', 'upi', 'bank_transfer', 'cheque', 'razorpay', 'other'].map((pm) => (
-              <option key={pm} value={pm}>{pm.replace('_', ' ')}</option>
+              <option key={pm} value={pm}>
+                {pm.replace('_', ' ')}
+              </option>
             ))}
           </select>
-          <input
-            type="date"
-            value={fromDateFilter}
-            onChange={(e) => setFromDateFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-            title="From Date"
-          />
-          <input
-            type="date"
-            value={toDateFilter}
-            onChange={(e) => setToDateFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
-            title="To Date"
-          />
+          <input type="date" value={fromDateFilter} onChange={(e) => setFromDateFilter(e.target.value)} className="erp-input w-auto" title="From Date" />
+          <input type="date" value={toDateFilter} onChange={(e) => setToDateFilter(e.target.value)} className="erp-input w-auto" title="To Date" />
           <button
             type="button"
             onClick={() => {
@@ -385,207 +383,252 @@ export default function StudentFees() {
               setCurrentPage(1);
               load();
             }}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="erp-btn erp-btn-ghost"
           >
             Clear Filters
           </button>
         </div>
-      </div>
+      </Card>
 
       {/* Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+      <Card>
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-400">Loading...</div>
+          <div className="p-8 text-center">
+            <Spinner label="Loading..." />
+          </div>
         ) : fees.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">No student fee records found.</div>
+          <EmptyState title="No student fee records found" icon={Search} />
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                  {['Student', 'Class / Section', 'Gross Total', 'Discount', 'Net Payable', 'Paid', 'Pending', 'Status', 'Actions'].map((h) => (
-                    <th key={h} className="px-4 py-3 text-left font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {fees.map((f) => (
-                  <tr key={f.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-slate-800 dark:text-slate-200">{f.studentName}</p>
-                      <p className="text-[10px] text-slate-400">{f.studentEnrollment}</p>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{f.classId} / {f.sectionId || '—'}</td>
-                    <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{formatCurrency(f.grossTotal)}</td>
-                    <td className="px-4 py-3 text-amber-700 dark:text-amber-400">
-                      {(f.discountAmount || 0) + (f.scholarshipAmount || 0) > 0
-                        ? formatCurrency((f.discountAmount || 0) + (f.scholarshipAmount || 0))
-                        : '—'}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{formatCurrency(f.netPayable)}</td>
-                    <td className="px-4 py-3 text-emerald-700 dark:text-emerald-400 font-semibold">{formatCurrency(f.paidAmount)}</td>
-                    <td className="px-4 py-3">
-                      <span className={f.pendingBalance > 0 ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'}>
-                        {formatCurrency(f.pendingBalance)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${getStatusStyles(f.status)}`}>
-                        {f.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 flex items-center gap-1">
-                      <button
-                        onClick={() => setSelected(f)}
-                        title="View Details"
-                        className="p-1 rounded text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => openAdjust(f)}
-                        title="Adjust Concession"
-                        className="p-1 rounded text-teal-600 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/40"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
+              <table className="erp-table w-full">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Class / Section</th>
+                    <th className="text-right">Gross Total</th>
+                    <th className="text-right">Discount</th>
+                    <th className="text-right">Net Payable</th>
+                    <th className="text-right">Paid</th>
+                    <th className="text-right">Pending</th>
+                    <th>Status</th>
+                    <th className="text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {/* Pagination */}
-          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-xs text-slate-500">
-              Showing {((currentPage - 1) * pageSize) + 1} to {Math.min(currentPage * pageSize, fees.length)} of {fees.length} records
-            </p>
-            <div className="flex items-center gap-2">
-              <select
-                value={pageSize}
-                onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
-                className="px-2 py-1 text-xs border rounded"
-              >
-                <option value={10}>10 per page</option>
-                <option value={20}>20 per page</option>
-                <option value={50}>50 per page</option>
-                <option value={100}>100 per page</option>
-              </select>
-              <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="px-3 py-1 text-xs border rounded disabled:opacity-50"
-              >
-                Previous
-              </button>
-              <span className="px-2 text-xs text-slate-600">
-                Page {currentPage}
-              </span>
-              <button
-                onClick={() => setCurrentPage(p => p + 1)}
-                disabled={fees.length < pageSize}
-                className="px-3 py-1 text-xs border rounded disabled:opacity-50"
-              >
-                Next
-              </button>
+                </thead>
+                <tbody>
+                  {fees.map((f) => (
+                    <tr key={f.id}>
+                      <td>
+                        <p className="font-medium" style={{ color: 'var(--e-ink)' }}>
+                          {f.studentName}
+                        </p>
+                        <p className="text-[10px]" style={{ color: 'var(--e-ink-muted)' }}>
+                          {f.studentEnrollment}
+                        </p>
+                      </td>
+                      <td style={{ color: 'var(--e-ink-soft)' }}>
+                        {getClassSectionLabel(f)}
+                      </td>
+                      <td className="text-right" style={{ color: 'var(--e-ink)' }}>
+                        {formatCurrency(f.grossTotal)}
+                      </td>
+                      <td className="text-right" style={{ color: 'var(--e-warning)' }}>
+                        {(f.discountAmount || 0) + (f.scholarshipAmount || 0) > 0
+                          ? formatCurrency((f.discountAmount || 0) + (f.scholarshipAmount || 0))
+                          : '&mdash;'}
+                      </td>
+                      <td className="text-right font-semibold" style={{ color: 'var(--e-ink)' }}>
+                        {formatCurrency(f.netPayable)}
+                      </td>
+                      <td className="text-right font-semibold" style={{ color: 'var(--e-positive)' }}>
+                        {formatCurrency(f.paidAmount)}
+                      </td>
+                      <td className="text-right">
+                        <span
+                          style={{
+                            color: f.pendingBalance > 0 ? 'var(--e-negative)' : 'var(--e-ink-muted)',
+                            fontWeight: f.pendingBalance > 0 ? 'bold' : 'normal',
+                          }}
+                        >
+                          {formatCurrency(f.pendingBalance)}
+                        </span>
+                      </td>
+                      <td>
+                        <Badge tone={
+                          f.status === 'PAID' ? 'positive' :
+                          f.status === 'OVERDUE' ? 'negative' : 'warning'
+                        }>
+                          {f.status}
+                        </Badge>
+                      </td>
+                      <td className="text-right">
+                        <div className="flex items-center justify-end space-x-1">
+                          <button
+                            onClick={() => setSelected(f)}
+                            className="erp-icon-btn"
+                            title="View Details"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => openAdjust(f)}
+                            className="erp-icon-btn"
+                            style={{ color: 'var(--e-pine)' }}
+                            title="Adjust Concession"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
-        </>)}
-      </div>
+            {/* Pagination */}
+            <div className="flex items-center justify-between px-4 py-3 border-t" style={{ borderColor: 'var(--e-rule)' }}>
+              <p className="text-xs" style={{ color: 'var(--e-ink-muted)' }}>
+                Showing {((currentPage - 1) * pageSize) + 1} to {Math.min(currentPage * pageSize, fees.length)} of {fees.length} records
+              </p>
+              <div className="flex items-center gap-2">
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="erp-input w-auto"
+                >
+                  <option value={10}>10 per page</option>
+                  <option value={20}>20 per page</option>
+                  <option value={50}>50 per page</option>
+                  <option value={100}>100 per page</option>
+                </select>
+                <button
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                  className="erp-btn erp-btn-ghost text-xs"
+                >
+                  Previous
+                </button>
+                <span className="px-2 text-xs" style={{ color: 'var(--e-ink-muted)' }}>
+                  Page {currentPage}
+                </span>
+                <button
+                  onClick={() => setCurrentPage((p) => p + 1)}
+                  disabled={fees.length < pageSize}
+                  className="erp-btn erp-btn-ghost text-xs"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </Card>
 
       {/* Assign Fee Structure Modal */}
       {showAssign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h2 className="text-sm font-bold">Assign Fee Structure to Student</h2>
-              <button onClick={() => setShowAssign(false)} aria-label="Close assign modal"><X className="w-4 h-4" /></button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(10, 20, 16, 0.55)', backdropFilter: 'blur(3px)' }}>
+          <div className="erp relative w-full max-w-md overflow-hidden rounded-xl border shadow-xl" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }} role="dialog" aria-modal="true" aria-label="Assign Fee Structure to Student">
+            <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--e-rule)' }}>
+              <h2 className="text-sm font-bold" style={{ color: 'var(--e-ink)' }}>Assign Fee Structure to Student</h2>
+              <button onClick={() => setShowAssign(false)} className="erp-icon-btn" aria-label="Close assign modal"><X className="w-4 h-4" /></button>
             </div>
-            <form onSubmit={handleAssignSubmit} className="space-y-3">
+            <form onSubmit={handleAssignSubmit} className="p-4 space-y-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Student *</label>
+                <label className="erp-label" htmlFor="assign-student">Student <span style={{ color: 'var(--e-negative)' }}>*</span></label>
                 <select
+                  id="assign-student"
                   required
                   value={assignForm.studentId}
                   onChange={(e) => setAssignForm((f) => ({ ...f, studentId: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                  className="erp-input"
                 >
                   <option value="">Select Student</option>
                   {students.map((s) => (
-                    <option key={s.id} value={s.id}>{s.fullName} ({s.enrollmentNumber})</option>
+                    <option key={s.id} value={s.id}>
+                      {s.fullName} ({s.enrollmentNumber})
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Fee Structure *</label>
+                <label className="erp-label" htmlFor="assign-fee-structure">Fee Structure <span style={{ color: 'var(--e-negative)' }}>*</span></label>
                 <select
+                  id="assign-fee-structure"
                   required
                   value={assignForm.feeStructureId}
                   onChange={(e) => setAssignForm((f) => ({ ...f, feeStructureId: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                  className="erp-input"
                 >
                   <option value="">Select Fee Structure</option>
                   {feeStructures.map((fs) => (
-                    <option key={fs.id} value={fs.id}>{fs.name} ({formatCurrency(fs.grossTotal)})</option>
+                    <option key={fs.id} value={fs.id}>
+                      {fs.name} ({formatCurrency(fs.grossTotal)})
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">Session *</label>
+                  <label className="erp-label" htmlFor="assign-session">Session <span style={{ color: 'var(--e-negative)' }}>*</span></label>
                   <select
+                    id="assign-session"
                     required
                     value={assignForm.sessionId}
                     onChange={(e) => {
                       const s = sessions.find((x) => x.id === e.target.value);
                       setAssignForm((f) => ({ ...f, sessionId: e.target.value, academicYear: s?.name || f.academicYear }));
                     }}
-                    className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                    className="erp-input"
                   >
                     <option value="">Select Session</option>
                     {sessions.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Due Date</label>
+                  <label className="erp-label" htmlFor="assign-due-date">Due Date</label>
                   <input
                     type="date"
+                    id="assign-due-date"
                     value={assignForm.dueDate}
                     onChange={(e) => setAssignForm((f) => ({ ...f, dueDate: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                    className="erp-input"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">Discount (₹)</label>
+                  <label className="erp-label" htmlFor="assign-discount">Discount (&minus;)</label>
                   <input
                     type="number"
+                    id="assign-discount"
                     min="0"
                     value={assignForm.discountAmount}
                     onChange={(e) => setAssignForm((f) => ({ ...f, discountAmount: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                    className="erp-input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Scholarship (₹)</label>
+                  <label className="erp-label" htmlFor="assign-scholarship">Scholarship (&minus;)</label>
                   <input
                     type="number"
+                    id="assign-scholarship"
                     min="0"
                     value={assignForm.scholarshipAmount}
                     onChange={(e) => setAssignForm((f) => ({ ...f, scholarshipAmount: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
+                    className="erp-input"
                   />
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowAssign(false)} className="px-4 py-2 text-xs border rounded-lg">Cancel</button>
-                <button type="submit" disabled={savingAssign} className="px-4 py-2 text-xs bg-teal-600 text-white rounded-lg disabled:opacity-50">
+              <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--e-rule)' }}>
+                <button type="button" onClick={() => setShowAssign(false)} className="erp-btn erp-btn-ghost">Cancel</button>
+                <button type="submit" disabled={savingAssign} className="erp-btn erp-btn-primary">
                   {savingAssign ? 'Assigning...' : 'Assign Fee'}
                 </button>
               </div>
@@ -596,44 +639,28 @@ export default function StudentFees() {
 
       {/* Adjust Discount Modal */}
       {adjustTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h2 className="text-sm font-bold">Adjust Fee Concession — {adjustTarget.studentName}</h2>
-              <button onClick={() => setAdjustTarget(null)} aria-label="Close adjustment modal"><X className="w-4 h-4" /></button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(10, 20, 16, 0.55)', backdropFilter: 'blur(3px)' }}>
+          <div className="erp relative w-full max-w-md overflow-hidden rounded-xl border shadow-xl" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }} role="dialog" aria-modal="true" aria-label={`Adjust Fee Concession - ${adjustTarget.studentName}`}>
+            <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--e-rule)' }}>
+              <h2 className="text-sm font-bold" style={{ color: 'var(--e-ink)' }}>Adjust Fee Concession - {adjustTarget.studentName}</h2>
+              <button onClick={() => setAdjustTarget(null)} className="erp-icon-btn" aria-label="Close adjustment modal"><X className="w-4 h-4" /></button>
             </div>
-            <form onSubmit={handleAdjustSubmit} className="space-y-3">
+            <form onSubmit={handleAdjustSubmit} className="p-4 space-y-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Discount Amount (₹)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={adjustForm.discountAmount}
-                  onChange={(e) => setAdjustForm((f) => ({ ...f, discountAmount: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
-                />
+                <label className="erp-label" htmlFor="adj-discount">Discount Amount (&minus;)</label>
+                <input type="number" id="adj-discount" min="0" value={adjustForm.discountAmount} onChange={(e) => setAdjustForm((f) => ({ ...f, discountAmount: e.target.value }))} className="erp-input" />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Scholarship Amount (₹)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={adjustForm.scholarshipAmount}
-                  onChange={(e) => setAdjustForm((f) => ({ ...f, scholarshipAmount: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
-                />
+                <label className="erp-label" htmlFor="adj-scholarship">Scholarship Amount (&minus;)</label>
+                <input type="number" id="adj-scholarship" min="0" value={adjustForm.scholarshipAmount} onChange={(e) => setAdjustForm((f) => ({ ...f, scholarshipAmount: e.target.value }))} className="erp-input" />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Notes</label>
-                <textarea
-                  value={adjustForm.notes}
-                  onChange={(e) => setAdjustForm((f) => ({ ...f, notes: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-800"
-                />
+                <label className="erp-label" htmlFor="adj-notes">Notes</label>
+                <textarea id="adj-notes" value={adjustForm.notes} onChange={(e) => setAdjustForm((f) => ({ ...f, notes: e.target.value }))} className="erp-input resize-y" />
               </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setAdjustTarget(null)} className="px-4 py-2 text-xs border rounded-lg">Cancel</button>
-                <button type="submit" disabled={savingAdjust} className="px-4 py-2 text-xs bg-teal-600 text-white rounded-lg disabled:opacity-50">
+              <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--e-rule)' }}>
+                <button type="button" onClick={() => setAdjustTarget(null)} className="erp-btn erp-btn-ghost">Cancel</button>
+                <button type="submit" disabled={savingAdjust} className="erp-btn erp-btn-primary">
                   {savingAdjust ? 'Saving...' : 'Save Adjustment'}
                 </button>
               </div>
@@ -644,13 +671,14 @@ export default function StudentFees() {
 
       {/* Detail Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="bg-teal-600 px-5 py-4">
-              <h2 className="text-sm font-bold text-white">Fee Details</h2>
-              <p className="text-xs text-teal-100 mt-0.5">{selected.studentName} — {selected.studentEnrollment}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(10, 20, 16, 0.55)', backdropFilter: 'blur(3px)' }}>
+          <div className="erp relative w-full max-w-md overflow-hidden rounded-xl border shadow-xl" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }} role="dialog" aria-modal="true" aria-label={`Fee Details - ${selected.studentName}`}>
+            <div className="flex items-center justify-between px-4 py-3 border-b" style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)', borderColor: 'var(--e-rule)' }}>
+              <h2 className="text-sm font-bold">Fee Details</h2>
+              <p className="text-xs">{selected.studentName} - {selected.studentEnrollment}</p>
+              <button onClick={() => setSelected(null)} className="erp-icon-btn" aria-label="Close details"><X className="w-4 h-4" /></button>
             </div>
-            <div className="p-5 space-y-3">
+            <div className="p-4 space-y-2">
               {[
                 ['Academic Year', selected.academicYear],
                 ['Fee Structure', selected.feeStructureId],
@@ -667,21 +695,16 @@ export default function StudentFees() {
                 ['Amount Paid', formatCurrency(selected.paidAmount)],
                 ['Pending Balance', formatCurrency(selected.pendingBalance)],
                 ['Status', selected.status],
-                ['Due Date', selected.dueDate || '—'],
+                ['Due Date', selected.dueDate || '&mdash;'],
               ].map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{label}</span>
-                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">{value}</span>
+                <div key={label} className="flex items-center justify-between py-1 border-b" style={{ borderColor: 'var(--e-rule)' }}>
+                  <span className="text-xs" style={{ color: 'var(--e-ink-muted)' }}>{label}</span>
+                  <span className="text-xs font-medium" style={{ color: 'var(--e-ink)' }}>{value}</span>
                 </div>
               ))}
             </div>
-            <div className="px-5 pb-5">
-              <button
-                onClick={() => setSelected(null)}
-                className="w-full py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Close
-              </button>
+            <div className="px-4 pb-4">
+              <button onClick={() => setSelected(null)} className="erp-btn erp-btn-ghost w-full">Close</button>
             </div>
           </div>
         </div>

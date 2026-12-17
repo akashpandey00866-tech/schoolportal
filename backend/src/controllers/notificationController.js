@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const Notification = require('../models/Notification');
 
@@ -27,7 +28,7 @@ async function getMyNotifications(req, res) {
     const unreadCount = all.filter((n) => !n.isRead).length;
     return res.json({ success: true, count: all.length, unreadCount, data: all.slice(0, 50) });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -68,7 +69,7 @@ async function markNotificationRead(req, res) {
     await ref.update({ isRead: true, readAt: now });
     return res.json({ success: true, message: 'Notification marked as read.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

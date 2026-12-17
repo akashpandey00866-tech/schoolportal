@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const FeeStructure = require('../models/FeeStructure');
 const StudentFee = require('../models/StudentFee');
@@ -39,6 +40,7 @@ async function createFeeStructure(req, res) {
       tuitionFee, admissionFee, examinationFee, transportFee, libraryFee, miscellaneousFee
     });
     const grossTotal = breakdown.grossTotal;
+    const normalizedFees = breakdown.components;
 
     if (isMongoConnected()) {
       const doc = await FeeStructure.create({
@@ -46,12 +48,12 @@ async function createFeeStructure(req, res) {
         classId,
         sessionId,
         academicYear,
-        tuitionFee: Number(tuitionFee),
-        admissionFee: Number(admissionFee),
-        examinationFee: Number(examinationFee),
-        transportFee: Number(transportFee),
-        libraryFee: Number(libraryFee),
-        miscellaneousFee: Number(miscellaneousFee),
+        tuitionFee: normalizedFees.tuitionFee,
+        admissionFee: normalizedFees.admissionFee,
+        examinationFee: normalizedFees.examinationFee,
+        transportFee: normalizedFees.transportFee,
+        libraryFee: normalizedFees.libraryFee,
+        miscellaneousFee: normalizedFees.miscellaneousFee,
         grossTotal,
         frequency,
         effectiveFrom,
@@ -80,12 +82,12 @@ async function createFeeStructure(req, res) {
       classId,
       sessionId,
       academicYear,
-      tuitionFee: Number(tuitionFee),
-      admissionFee: Number(admissionFee),
-      examinationFee: Number(examinationFee),
-      transportFee: Number(transportFee),
-      libraryFee: Number(libraryFee),
-      miscellaneousFee: Number(miscellaneousFee),
+      tuitionFee: normalizedFees.tuitionFee,
+      admissionFee: normalizedFees.admissionFee,
+      examinationFee: normalizedFees.examinationFee,
+      transportFee: normalizedFees.transportFee,
+      libraryFee: normalizedFees.libraryFee,
+      miscellaneousFee: normalizedFees.miscellaneousFee,
       grossTotal,
       frequency,
       effectiveFrom,
@@ -110,8 +112,12 @@ async function createFeeStructure(req, res) {
 
     return res.status(201).json({ success: true, message: 'Fee structure created.', data: { id: docRef.id, ...data } });
   } catch (error) {
-    console.error('[FeeStructure] Create error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    console.error('[FeeStructure] Create error:', error.message);
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -136,7 +142,7 @@ async function getAllFeeStructures(req, res) {
     const data = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => !d.isDeleted);
     return res.json({ success: true, data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -151,7 +157,7 @@ async function getFeeStructureById(req, res) {
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Fee structure not found.' });
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -175,33 +181,38 @@ async function updateFeeStructure(req, res) {
       isActive,
     } = req.body;
 
+    if (frequency !== undefined && !VALID_FREQUENCIES.includes(frequency)) {
+      return res.status(400).json({ success: false, message: `frequency must be one of: ${VALID_FREQUENCIES.join(', ')}` });
+    }
+
     if (isMongoConnected()) {
       const doc = await FeeStructure.findById(req.params.id);
       if (!doc) return res.status(404).json({ success: false, message: 'Fee structure not found.' });
       const prev = doc.toJSON();
 
+      const breakdown = calculateFeeBreakdown({
+        tuitionFee: tuitionFee !== undefined ? tuitionFee : doc.tuitionFee,
+        admissionFee: admissionFee !== undefined ? admissionFee : doc.admissionFee,
+        examinationFee: examinationFee !== undefined ? examinationFee : doc.examinationFee,
+        transportFee: transportFee !== undefined ? transportFee : doc.transportFee,
+        libraryFee: libraryFee !== undefined ? libraryFee : doc.libraryFee,
+        miscellaneousFee: miscellaneousFee !== undefined ? miscellaneousFee : doc.miscellaneousFee,
+      });
+
       if (name !== undefined) doc.name = name;
       if (classId !== undefined) doc.classId = classId;
       if (sessionId !== undefined) doc.sessionId = sessionId;
       if (academicYear !== undefined) doc.academicYear = academicYear;
-      if (tuitionFee !== undefined) doc.tuitionFee = Number(tuitionFee);
-      if (admissionFee !== undefined) doc.admissionFee = Number(admissionFee);
-      if (examinationFee !== undefined) doc.examinationFee = Number(examinationFee);
-      if (transportFee !== undefined) doc.transportFee = Number(transportFee);
-      if (libraryFee !== undefined) doc.libraryFee = Number(libraryFee);
-      if (miscellaneousFee !== undefined) doc.miscellaneousFee = Number(miscellaneousFee);
+      doc.tuitionFee = breakdown.components.tuitionFee;
+      doc.admissionFee = breakdown.components.admissionFee;
+      doc.examinationFee = breakdown.components.examinationFee;
+      doc.transportFee = breakdown.components.transportFee;
+      doc.libraryFee = breakdown.components.libraryFee;
+      doc.miscellaneousFee = breakdown.components.miscellaneousFee;
       if (frequency !== undefined) doc.frequency = frequency;
       if (dueDate !== undefined) doc.dueDate = dueDate;
       if (description !== undefined) doc.description = description;
       if (isActive !== undefined) doc.isActive = Boolean(isActive);
-      const breakdown = calculateFeeBreakdown({
-        tuitionFee: doc.tuitionFee,
-        admissionFee: doc.admissionFee,
-        examinationFee: doc.examinationFee,
-        transportFee: doc.transportFee,
-        libraryFee: doc.libraryFee,
-        miscellaneousFee: doc.miscellaneousFee
-      });
       doc.grossTotal = breakdown.grossTotal;
       await doc.save();
 
@@ -222,18 +233,27 @@ async function updateFeeStructure(req, res) {
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Fee structure not found.' });
 
     const existing = snap.data();
+    const breakdown = calculateFeeBreakdown({
+      tuitionFee: tuitionFee !== undefined ? tuitionFee : existing.tuitionFee,
+      admissionFee: admissionFee !== undefined ? admissionFee : existing.admissionFee,
+      examinationFee: examinationFee !== undefined ? examinationFee : existing.examinationFee,
+      transportFee: transportFee !== undefined ? transportFee : existing.transportFee,
+      libraryFee: libraryFee !== undefined ? libraryFee : existing.libraryFee,
+      miscellaneousFee: miscellaneousFee !== undefined ? miscellaneousFee : existing.miscellaneousFee,
+    });
     const updated = {
       ...existing,
       name: name ?? existing.name,
       classId: classId ?? existing.classId,
       sessionId: sessionId ?? existing.sessionId,
       academicYear: academicYear ?? existing.academicYear,
-      tuitionFee: Number(tuitionFee ?? existing.tuitionFee),
-      admissionFee: Number(admissionFee ?? existing.admissionFee),
-      examinationFee: Number(examinationFee ?? existing.examinationFee),
-      transportFee: Number(transportFee ?? existing.transportFee),
-      libraryFee: Number(libraryFee ?? existing.libraryFee),
-      miscellaneousFee: Number(miscellaneousFee ?? existing.miscellaneousFee),
+      tuitionFee: breakdown.components.tuitionFee,
+      admissionFee: breakdown.components.admissionFee,
+      examinationFee: breakdown.components.examinationFee,
+      transportFee: breakdown.components.transportFee,
+      libraryFee: breakdown.components.libraryFee,
+      miscellaneousFee: breakdown.components.miscellaneousFee,
+      grossTotal: breakdown.grossTotal,
       frequency: frequency ?? existing.frequency,
       dueDate: dueDate ?? existing.dueDate,
       description: description ?? existing.description,
@@ -241,15 +261,6 @@ async function updateFeeStructure(req, res) {
       updatedAt: new Date().toISOString(),
       updatedBy: user.uid,
     };
-    const breakdown = calculateFeeBreakdown({
-      tuitionFee: updated.tuitionFee,
-      admissionFee: updated.admissionFee,
-      examinationFee: updated.examinationFee,
-      transportFee: updated.transportFee,
-      libraryFee: updated.libraryFee,
-      miscellaneousFee: updated.miscellaneousFee
-    });
-    updated.grossTotal = breakdown.grossTotal;
 
     await db.collection(COLLECTIONS.FEE_STRUCTURES).doc(req.params.id).set(updated);
     await recordAudit(req, {
@@ -264,7 +275,11 @@ async function updateFeeStructure(req, res) {
 
     return res.json({ success: true, message: 'Fee structure updated.', data: { id: req.params.id, ...updated } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -323,7 +338,7 @@ async function deleteFeeStructure(req, res) {
     });
     return res.json({ success: true, message: 'Fee structure deactivated.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

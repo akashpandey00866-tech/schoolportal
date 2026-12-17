@@ -25,5 +25,7 @@ const notificationSchema = new mongoose.Schema(
 
 notificationSchema.index({ recipientUserId: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ targetRole: 1, createdAt: -1 });
+notificationSchema.index({ recipientUserId: 1, createdAt: -1 });
+notificationSchema.index({ module: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', notificationSchema);

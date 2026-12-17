@@ -1,4 +1,5 @@
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const AcademicSession = require('../models/AcademicSession');
 const { recordAudit } = require('../services/auditService');
 
@@ -16,7 +17,7 @@ async function getSessions(req, res) {
     const sessions = docs.map((d) => d.toJSON());
     return res.json({ success: true, count: sessions.length, data: sessions });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -80,7 +81,7 @@ async function createSession(req, res) {
       data: created,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -133,7 +134,7 @@ async function updateSession(req, res) {
 
     return res.json({ success: true, message: 'Session updated successfully.', data: existing.toJSON() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -173,7 +174,7 @@ async function setActiveSession(req, res) {
     });
     return res.json({ success: true, message: 'Active session set successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

@@ -90,6 +90,9 @@ const userSchema = new mongoose.Schema(
     gender: { type: String, default: 'Not Specified' },
     photoUrl: { type: String, default: '' },
     photoPublicId: { type: String, default: '' },
+    // Full Firebase Storage object path. Optional for backward compatibility
+    // with records that only have the legacy filename in photoPublicId.
+    photoPath: { type: String, default: '' },
     passwordHash: { type: String, select: false },
   },
   {

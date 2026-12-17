@@ -45,5 +45,9 @@ staffSalarySchema.index(
   { teacherId: 1, month: 1, year: 1 },
   { unique: true, partialFilterExpression: { teacherId: { $type: 'objectId' } } }
 );
+staffSalarySchema.index({ financialYear: 1, paymentDate: -1, status: 1 });
+staffSalarySchema.index({ status: 1, paymentDate: -1 });
+staffSalarySchema.index({ teacherId: 1, status: 1, paymentDate: -1 });
+staffSalarySchema.index({ month: 1, year: 1, status: 1 });
 
 module.exports = mongoose.model('StaffSalary', staffSalarySchema);

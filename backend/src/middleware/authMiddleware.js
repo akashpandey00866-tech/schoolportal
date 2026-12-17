@@ -4,6 +4,7 @@ const { User } = require('../models/User');
 const config = require('../config/env');
 const jwt = require('jsonwebtoken');
 const { recordSecurityEvent } = require('../services/auditService');
+const { isTokenRevoked } = require('../services/tokenRevocationService');
 
 function derivePortalAccess(role, isOwner, existing = []) {
   if (isOwner || role === 'super_admin') {
@@ -79,6 +80,13 @@ async function authenticate(req, res, next) {
           errorCode: 'AUTH_TOKEN_INVALID',
         });
       }
+      if (isTokenRevoked(decodedToken, token)) {
+        return res.status(401).json({
+          success: false,
+          message: 'This session has been revoked. Please sign in again.',
+          errorCode: 'AUTH_TOKEN_REVOKED',
+        });
+      }
     }
 
     const uid = decodedToken.uid || decodedToken.sub;
@@ -94,6 +102,24 @@ async function authenticate(req, res, next) {
     if (isMongoConnected()) {
       let mongoUser = await User.findOne({ firebaseUid: uid });
       if (!mongoUser && email) {
+        // A verified Firebase identity may be linked by UID without changing
+        // existing behavior. Email-based first-time linking is different:
+        // never inherit an ERP role from an unverified email claim.
+        if (isUsingLiveFirebase() && decodedToken.email_verified !== true) {
+          await recordSecurityEvent(req, {
+            action: 'UNVERIFIED_EMAIL_LINK_DENIED',
+            status: 'DENIED',
+            module: 'auth',
+            userId: uid,
+            reason: 'Blocked Firebase account linking with an unverified email.',
+            details: { email },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Verify your email address before signing in to this school account.',
+            errorCode: 'EMAIL_NOT_VERIFIED',
+          });
+        }
         mongoUser = await User.findOne({ email });
       }
 
@@ -144,12 +170,40 @@ async function authenticate(req, res, next) {
 
       userData = mongoUser.toJSON();
       userData._id = mongoUser._id;
-    } else if (config.nodeEnv === 'test') {
-      // Deterministic offline test fallback ONLY in NODE_ENV=test when MongoDB is not connected
+    } else if (config.nodeEnv === 'test' || config.nodeEnv === 'development') {
+      // Local fallback for test and development when MongoDB is not connected
+      // Uses the localDb (file-backed JSON store) which mirrors Firestore API
       let userSnap = await db.collection(COLLECTIONS.USERS).doc(uid).get();
+      if (!userSnap.exists && uid) {
+        const byUid = await db.collection(COLLECTIONS.USERS).where('uid', '==', uid).get();
+        if (!byUid.empty) userSnap = byUid.docs[0];
+      }
       if (!userSnap.exists && email) {
+        if (isUsingLiveFirebase() && decodedToken.email_verified !== true) {
+          await recordSecurityEvent(req, {
+            action: 'UNVERIFIED_EMAIL_LINK_DENIED',
+            status: 'DENIED',
+            module: 'auth',
+            userId: uid,
+            reason: 'Blocked local-profile email linking with an unverified email.',
+            details: { email },
+          });
+          return res.status(403).json({
+            success: false,
+            message: 'Verify your email address before signing in to this school account.',
+            errorCode: 'EMAIL_NOT_VERIFIED',
+          });
+        }
         const byEmail = await db.collection(COLLECTIONS.USERS).where('email', '==', email).get();
-        if (!byEmail.empty) userSnap = byEmail.docs[0];
+        if (!byEmail.empty) {
+          userSnap = byEmail.docs[0];
+        } else {
+          const allUsers = await db.collection(COLLECTIONS.USERS).get();
+          const matchedDoc = allUsers.docs.find(
+            (d) => String(d.data()?.email || '').toLowerCase().trim() === email
+          );
+          if (matchedDoc) userSnap = matchedDoc;
+        }
       }
       if (!userSnap.exists) {
         return res.status(403).json({

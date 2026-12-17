@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const Examination = require('../models/Examination');
 const { recordAudit } = require('../services/auditService');
@@ -22,7 +23,7 @@ async function getExaminations(req, res) {
 
     return res.json({ success: true, count: exams.length, data: exams });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -95,7 +96,7 @@ async function createExamination(req, res) {
       data: { id: docRef.id, ...examData },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

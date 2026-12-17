@@ -1,4 +1,5 @@
 const { auth, isUsingLiveFirebase } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
@@ -12,6 +13,7 @@ const Result = require('../models/Result');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { sendInvitation } = require('../services/invitationService');
+const { invalidateCache } = require('../middleware/responseCacheMiddleware');
 
 async function getTeacherAllowedClassIds(user) {
   if (!user.teacherId) return [];
@@ -80,26 +82,47 @@ async function getStudents(req, res) {
 
     return res.json({ success: true, count: students.length, data: students });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
 async function getStudentById(req, res) {
   try {
-    if (!isMongoConnected()) {
-      return res.status(503).json({
-        success: false,
-        message: 'Database service unavailable. MongoDB connection is required.',
-        errorCode: 'MONGODB_UNAVAILABLE',
-      });
+    const { id } = req.params;
+    let studentData = null;
+
+    if (isMongoConnected()) {
+      const doc = await Student.findById(id).populate('classId sectionId sessionId');
+      if (!doc) {
+        return res.status(404).json({ success: false, message: 'Student not found.' });
+      }
+      studentData = doc.toJSON();
+    } else {
+      // Firestore / localDb fallback
+      const { db, COLLECTIONS } = require('../config/firebase');
+      const snap = await db.collection(COLLECTIONS.STUDENTS).doc(id).get();
+      if (!snap.exists) {
+        return res.status(404).json({ success: false, message: 'Student not found.' });
+      }
+      studentData = { id: snap.id, ...snap.data() };
+      // Populate class/section/session names if needed (similar to populate)
+      if (studentData.classId) {
+        const classSnap = await db.collection(COLLECTIONS.CLASSES).doc(studentData.classId).get();
+        if (classSnap.exists) studentData.classIdObj = { id: classSnap.id, ...classSnap.data() };
+      }
+      if (studentData.sectionId) {
+        const sectionSnap = await db.collection(COLLECTIONS.SECTIONS).doc(studentData.sectionId).get();
+        if (sectionSnap.exists) studentData.sectionIdObj = { id: sectionSnap.id, ...sectionSnap.data() };
+      }
+      if (studentData.sessionId) {
+        const sessionSnap = await db.collection(COLLECTIONS.ACADEMIC_SESSIONS).doc(studentData.sessionId).get();
+        if (sessionSnap.exists) studentData.sessionIdObj = { id: sessionSnap.id, ...sessionSnap.data() };
+      }
     }
 
-    const { id } = req.params;
-    const doc = await Student.findById(id).populate('classId sectionId sessionId');
-    if (!doc) {
+    if (!studentData) {
       return res.status(404).json({ success: false, message: 'Student not found.' });
     }
-    let studentData = doc.toJSON();
 
     if (req.user.role === 'student' && !req.user.isOwner) {
       if (String(req.user.studentId) !== String(id) && req.user.email !== studentData.email) {
@@ -125,7 +148,7 @@ async function getStudentById(req, res) {
 
     return res.json({ success: true, data: studentData });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -317,9 +340,21 @@ async function createStudent(req, res) {
       return studentDoc.toJSON();
     });
 
+    // Invalidate cache after successful creation
+    invalidateCache('students');
+    invalidateCache('fees');
+    invalidateCache('results');
+    invalidateCache('attendance');
+    invalidateCache('dashboard');
+
     if (createdFbUid && isUsingLiveFirebase()) {
       try {
-        await sendInvitation({ email: cleanEmail, name: fullName.trim(), role: 'student' });
+        await sendInvitation({
+          email: cleanEmail,
+          name: fullName.trim(),
+          role: 'student',
+          requestContext: { requestId: req.requestId, actorId: req.user?.id }
+        });
       } catch (inviteErr) {
         // Invitation delivery is best-effort; admission succeeded.
       }
@@ -336,7 +371,7 @@ async function createStudent(req, res) {
     }
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message,
+      message: publicErrorMessage(error),
       ...(error.errorCode ? { errorCode: error.errorCode } : {}),
     });
   }
@@ -344,14 +379,6 @@ async function createStudent(req, res) {
 
 async function updateStudent(req, res) {
   try {
-    if (!isMongoConnected()) {
-      return res.status(503).json({
-        success: false,
-        message: 'Database service unavailable. MongoDB connection is required.',
-        errorCode: 'MONGODB_UNAVAILABLE',
-      });
-    }
-
     const { id } = req.params;
     const {
       fullName,
@@ -382,87 +409,180 @@ async function updateStudent(req, res) {
     const nextSectionId = sectionId !== undefined ? sectionId : currentSectionId;
     const nextSessionId = sessionId !== undefined ? sessionId : currentSessionId;
 
-    const updated = await withMongoTransaction(async (session) => {
-      const opts = session ? { session } : {};
-      const doc = await Student.findById(id, null, opts);
-      if (!doc) {
-        const err = new Error('Student not found.');
-        err.statusCode = 404;
-        throw err;
-      }
-      const prev = doc.toJSON();
+    if (isMongoConnected()) {
+      const updated = await withMongoTransaction(async (session) => {
+        const opts = session ? { session } : {};
+        const doc = await Student.findById(id, null, opts);
+        if (!doc) {
+          const err = new Error('Student not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+        const prev = doc.toJSON();
 
-      if (fullName !== undefined) doc.fullName = fullName.trim();
-      if (rollNumber !== undefined) doc.rollNumber = String(rollNumber).trim();
-      if (dob !== undefined) doc.dob = dob;
-      if (gender !== undefined) doc.gender = gender;
-      if (guardianName !== undefined) doc.guardianName = guardianName;
-      if (guardianPhone !== undefined) doc.guardianPhone = guardianPhone;
-      if (address !== undefined) doc.address = address;
-      if (nextClassId !== undefined) doc.classId = nextClassId;
-      if (nextSectionId !== undefined) doc.sectionId = nextSectionId;
-      if (nextSessionId !== undefined) doc.sessionId = nextSessionId;
-      if (status !== undefined) doc.status = status;
-      // New profile fields
-      if (admissionDate !== undefined) doc.admissionDate = admissionDate;
-      if (parentOccupation !== undefined) doc.parentOccupation = parentOccupation;
-      if (parentEmail !== undefined) doc.parentEmail = parentEmail;
-      if (emergencyContact !== undefined) doc.emergencyContact = emergencyContact;
-      if (bloodGroup !== undefined) doc.bloodGroup = bloodGroup;
-      if (photoUrl !== undefined) doc.photoUrl = photoUrl;
-      if (photoPublicId !== undefined) doc.photoPublicId = photoPublicId;
+        if (fullName !== undefined) doc.fullName = fullName.trim();
+        if (rollNumber !== undefined) doc.rollNumber = String(rollNumber).trim();
+        if (dob !== undefined) doc.dob = dob;
+        if (gender !== undefined) doc.gender = gender;
+        if (guardianName !== undefined) doc.guardianName = guardianName;
+        if (guardianPhone !== undefined) doc.guardianPhone = guardianPhone;
+        if (address !== undefined) doc.address = address;
+        if (nextClassId !== undefined) doc.classId = nextClassId;
+        if (nextSectionId !== undefined) doc.sectionId = nextSectionId;
+        if (nextSessionId !== undefined) doc.sessionId = nextSessionId;
+        if (status !== undefined) doc.status = status;
+        // New profile fields
+        if (admissionDate !== undefined) doc.admissionDate = admissionDate;
+        if (parentOccupation !== undefined) doc.parentOccupation = parentOccupation;
+        if (parentEmail !== undefined) doc.parentEmail = parentEmail;
+        if (emergencyContact !== undefined) doc.emergencyContact = emergencyContact;
+        if (bloodGroup !== undefined) doc.bloodGroup = bloodGroup;
+        if (photoUrl !== undefined) doc.photoUrl = photoUrl;
+        if (photoPublicId !== undefined) doc.photoPublicId = photoPublicId;
 
-      await doc.save(opts);
+        await doc.save(opts);
 
-      // Single-source-of-truth propagation to linked user, fee, payment, and result records
-      const feeUpdate = {};
-      const paymentUpdate = {};
-      const resultUpdate = {};
-      const userUpdate = {};
-      if (fullName !== undefined) {
-        userUpdate.fullName = doc.fullName;
-        feeUpdate.studentName = doc.fullName;
-        paymentUpdate.studentName = doc.fullName;
-        resultUpdate.studentName = doc.fullName;
-      }
-      if (rollNumber !== undefined) resultUpdate.rollNumber = doc.rollNumber;
-      if (nextClassId !== undefined) feeUpdate.classId = doc.classId;
-      if (nextSectionId !== undefined) feeUpdate.sectionId = doc.sectionId;
-      if (status !== undefined) userUpdate.isActive = doc.status === 'active';
+        // Single-source-of-truth propagation to linked user, fee, payment, and result records
+        const feeUpdate = {};
+        const paymentUpdate = {};
+        const resultUpdate = {};
+        const userUpdate = {};
+        if (fullName !== undefined) {
+          userUpdate.fullName = doc.fullName;
+          feeUpdate.studentName = doc.fullName;
+          paymentUpdate.studentName = doc.fullName;
+          resultUpdate.studentName = doc.fullName;
+        }
+        if (rollNumber !== undefined) resultUpdate.rollNumber = doc.rollNumber;
+        if (nextClassId !== undefined) feeUpdate.classId = doc.classId;
+        if (nextSectionId !== undefined) feeUpdate.sectionId = doc.sectionId;
+        if (status !== undefined) userUpdate.isActive = doc.status === 'active';
 
-      if (doc.userId && Object.keys(userUpdate).length > 0) {
-        await User.updateOne({ _id: doc.userId }, { $set: userUpdate }, opts);
-      }
-      if (Object.keys(feeUpdate).length > 0) {
-        await StudentFee.updateMany({ studentId: doc._id }, { $set: feeUpdate }, opts);
-      }
-      if (Object.keys(paymentUpdate).length > 0) {
-        await FeePayment.updateMany({ studentId: doc._id }, { $set: paymentUpdate }, opts);
-      }
-      if (Object.keys(resultUpdate).length > 0) {
-        await Result.updateMany({ studentId: doc._id }, { $set: resultUpdate }, opts);
-      }
+        if (doc.userId && Object.keys(userUpdate).length > 0) {
+          await User.updateOne({ _id: doc.userId }, { $set: userUpdate }, opts);
+        }
+        if (Object.keys(feeUpdate).length > 0) {
+          await StudentFee.updateMany({ studentId: doc._id }, { $set: feeUpdate }, opts);
+        }
+        if (Object.keys(paymentUpdate).length > 0) {
+          await FeePayment.updateMany({ studentId: doc._id }, { $set: paymentUpdate }, opts);
+        }
+        if (Object.keys(resultUpdate).length > 0) {
+          await Result.updateMany({ studentId: doc._id }, { $set: resultUpdate }, opts);
+        }
 
-      await recordAudit(
-        req,
-        {
-          action: 'UPDATE_STUDENT',
-          module: 'students',
-          entityType: 'student',
-          entityId: doc._id.toString(),
-          recordReference: `${doc.fullName} (${doc.enrollmentNumber})`,
-          previousValues: prev,
-          newValues: doc.toJSON(),
-        },
-        { session, strict: true }
-      );
+        await recordAudit(
+          req,
+          {
+            action: 'UPDATE_STUDENT',
+            module: 'students',
+            entityType: 'student',
+            entityId: doc._id.toString(),
+            recordReference: `${doc.fullName} (${doc.enrollmentNumber})`,
+            previousValues: prev,
+            newValues: doc.toJSON(),
+          },
+          { session, strict: true }
+        );
 
-      return doc.toJSON();
-    });
+        return doc.toJSON();
+      });
+
+    // Invalidate cache after successful update
+    invalidateCache('students');
+    invalidateCache('fees');
+    invalidateCache('results');
+    invalidateCache('attendance');
+    invalidateCache('dashboard');
 
     return res.json({ success: true, message: 'Student profile updated successfully.', data: updated });
+    } else {
+      // Firestore/localDb fallback
+      const { db, COLLECTIONS } = require('../config/firebase');
+
+      const studentRef = db.collection(COLLECTIONS.STUDENTS).doc(id);
+      const studentSnap = await studentRef.get();
+      if (!studentSnap.exists) {
+        return res.status(404).json({ success: false, message: 'Student not found.' });
+      }
+      const studentData = studentSnap.data();
+      const prev = { ...studentData, id };
+
+      const updateData = { updatedAt: new Date().toISOString() };
+      if (fullName !== undefined) updateData.fullName = fullName.trim();
+      if (rollNumber !== undefined) updateData.rollNumber = String(rollNumber).trim();
+      if (dob !== undefined) updateData.dob = dob;
+      if (gender !== undefined) updateData.gender = gender;
+      if (guardianName !== undefined) updateData.guardianName = guardianName;
+      if (guardianPhone !== undefined) updateData.guardianPhone = guardianPhone;
+      if (address !== undefined) updateData.address = address;
+      if (nextClassId !== undefined) updateData.classId = nextClassId;
+      if (nextSectionId !== undefined) updateData.sectionId = nextSectionId;
+      if (nextSessionId !== undefined) updateData.sessionId = nextSessionId;
+      if (status !== undefined) updateData.status = status;
+      if (admissionDate !== undefined) updateData.admissionDate = admissionDate;
+      if (parentOccupation !== undefined) updateData.parentOccupation = parentOccupation;
+      if (parentEmail !== undefined) updateData.parentEmail = parentEmail;
+      if (emergencyContact !== undefined) updateData.emergencyContact = emergencyContact;
+      if (bloodGroup !== undefined) updateData.bloodGroup = bloodGroup;
+      if (photoUrl !== undefined) updateData.photoUrl = photoUrl;
+      if (photoPublicId !== undefined) updateData.photoPublicId = photoPublicId;
+
+      await studentRef.set(updateData, { merge: true });
+
+      // Propagate fullName change to linked records (simplified for localDb)
+      if (fullName !== undefined) {
+        const newFullName = fullName.trim();
+
+        // Update user record
+        if (studentData.userId) {
+          await db.collection(COLLECTIONS.USERS).doc(studentData.userId).set({ fullName: newFullName }, { merge: true });
+        }
+
+        // Update student fees
+        const feesSnap = await db.collection(COLLECTIONS.STUDENT_FEES).where('studentId', '==', id).get();
+        for (const feeDoc of feesSnap.docs) {
+          await db.collection(COLLECTIONS.STUDENT_FEES).doc(feeDoc.id).set({ studentName: newFullName }, { merge: true });
+        }
+
+        // Update fee payments
+        const paymentsSnap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('studentId', '==', id).get();
+        for (const paymentDoc of paymentsSnap.docs) {
+          await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(paymentDoc.id).set({ studentName: newFullName }, { merge: true });
+        }
+
+        // Update results
+        const resultsSnap = await db.collection(COLLECTIONS.RESULTS).where('studentId', '==', id).get();
+        for (const resultDoc of resultsSnap.docs) {
+          await db.collection(COLLECTIONS.RESULTS).doc(resultDoc.id).set({ studentName: newFullName }, { merge: true });
+        }
+      }
+
+      // Record audit log (simplified)
+      const auditData = {
+        action: 'UPDATE_STUDENT',
+        module: 'students',
+        entityType: 'student',
+        entityId: id,
+        recordReference: `${updateData.fullName || studentData.fullName} (${studentData.enrollmentNumber})`,
+        previousValues: prev,
+        newValues: { ...studentData, ...updateData, id },
+        timestamp: new Date().toISOString(),
+      };
+      await db.collection(COLLECTIONS.AUDIT_LOGS).add(auditData);
+
+      // Invalidate cache after successful update
+      invalidateCache('students');
+      invalidateCache('fees');
+      invalidateCache('results');
+      invalidateCache('attendance');
+      invalidateCache('dashboard');
+
+      const updatedStudent = { ...studentData, ...updateData, id };
+      return res.json({ success: true, message: 'Student profile updated successfully.', data: updatedStudent });
+    }
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -494,9 +614,17 @@ async function deleteStudent(req, res) {
       previousValues: prev,
       newValues: { status: 'inactive' },
     });
+
+    // Invalidate cache after successful deactivation
+    invalidateCache('students');
+    invalidateCache('fees');
+    invalidateCache('results');
+    invalidateCache('attendance');
+    invalidateCache('dashboard');
+
     return res.json({ success: true, message: 'Student deactivated successfully.' });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

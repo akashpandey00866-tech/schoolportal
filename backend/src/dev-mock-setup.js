@@ -5,7 +5,8 @@ if (process.env.NODE_ENV !== 'production') {
   const crypto = require('crypto');
   let orderSeq = 1;
 
-  // Mock Razorpay client for development
+  // Mock Razorpay client for development (minimal - used when no real credentials)
+  // The test suite provides a more complete mock with fetch methods
   global.__MOCK_RAZORPAY_CLIENT = {
     orders: {
       create: async (opts) => ({
@@ -15,6 +16,14 @@ if (process.env.NODE_ENV !== 'production') {
         receipt: opts.receipt,
         status: 'created',
       }),
+      fetch: async (orderId) => ({
+        id: orderId,
+        amount: 100000,
+        currency: 'INR',
+        receipt: `REC-2026-000001`,
+        status: 'created',
+        payments: [],
+      }),
     },
     payments: {
       refund: async (paymentId, opts) => ({
@@ -22,6 +31,16 @@ if (process.env.NODE_ENV !== 'production') {
         payment_id: paymentId,
         amount: opts.amount,
         status: 'processed',
+      }),
+      fetch: async (paymentId) => ({
+        id: paymentId,
+        order_id: `order_dev_${paymentId.replace('pay_', '')}`,
+        amount: 100000,
+        currency: 'INR',
+        status: 'captured',
+        method: 'card',
+        captured: true,
+        created_at: Math.floor(Date.now() / 1000),
       }),
     },
   };

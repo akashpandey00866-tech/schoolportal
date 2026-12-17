@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const StudentFee = require('../models/StudentFee');
 const FeePayment = require('../models/FeePayment');
@@ -276,7 +277,7 @@ async function getAccountsDashboardStats(req, res) {
     });
   } catch (error) {
     console.error('[AccountsDashboard] Error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

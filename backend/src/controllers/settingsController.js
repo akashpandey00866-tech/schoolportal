@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const SchoolSetting = require('../models/SchoolSetting');
 const { recordAudit } = require('../services/auditService');
@@ -16,6 +17,7 @@ const DEFAULT_SETTINGS = {
   enableRankDisplay: true,
   principalName: 'Dr. S. K. Sharma, M.Sc., Ph.D.',
   principalSignatureText: 'Authorized Signatory / Principal',
+  tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
 };
 
 const ALLOWED_FIELDS = new Set(Object.keys(DEFAULT_SETTINGS));
@@ -37,7 +39,7 @@ async function getSettings(req, res) {
     }
     return res.json({ success: true, data: snap.data() });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -100,7 +102,7 @@ async function updateSettings(req, res) {
       message: 'School settings updated successfully.',
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

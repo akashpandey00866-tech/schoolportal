@@ -1,12 +1,13 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Teacher = require('../models/Teacher');
 const StaffSalary = require('../models/StaffSalary');
 const FinancialTransaction = require('../models/FinancialTransaction');
 const {
   calculateSalaryNet,
-  generateSalarySlipNumber,
-  generateTransactionId,
+  generateSalarySlipNumberAsync,
+  generateTransactionIdAsync,
 } = require('../services/accountsCalculationService');
 const { recordAudit } = require('../services/auditService');
 
@@ -52,13 +53,26 @@ async function createSalaryRecord(req, res) {
       return res.status(400).json({ success: false, message: 'Invalid paymentMethod.' });
     }
 
-    const net = calculateSalaryNet({
-      basicSalary: Number(basicSalary),
-      allowances: Number(allowances),
-      deductions: Number(deductions),
-    });
-    const slipNumber = generateSalarySlipNumber();
-    const transactionId = generateTransactionId();
+    const monthNumber = Number(month);
+    const yearNumber = Number(year);
+    if (!Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
+      return res.status(400).json({
+        success: false,
+        message: 'month must be an integer between 1 and 12.',
+        errorCode: 'INVALID_SALARY_PERIOD',
+      });
+    }
+    if (!Number.isInteger(yearNumber) || yearNumber < 2000 || yearNumber > 9999) {
+      return res.status(400).json({
+        success: false,
+        message: 'year must be a valid four-digit year.',
+        errorCode: 'INVALID_SALARY_PERIOD',
+      });
+    }
+
+    const net = calculateSalaryNet({ basicSalary, allowances, deductions });
+    const slipNumber = await generateSalarySlipNumberAsync();
+    const transactionId = await generateTransactionIdAsync();
 
     if (isMongoConnected()) {
       const created = await withMongoTransaction(async (session) => {
@@ -70,7 +84,7 @@ async function createSalaryRecord(req, res) {
           throw err;
         }
 
-        const dup = await StaffSalary.findOne({ teacherId, month: Number(month), year: Number(year) }, null, opts);
+        const dup = await StaffSalary.findOne({ teacherId, month: monthNumber, year: yearNumber }, null, opts);
         if (dup) {
           const err = new Error(`Salary for ${employeeName} for ${month}/${year} already exists.`);
           err.statusCode = 409;
@@ -85,8 +99,8 @@ async function createSalaryRecord(req, res) {
               employeeName: teacher.fullName || employeeName,
               designation: designation || teacher.designation || '',
               department: department || teacher.department || '',
-              month: Number(month),
-              year: Number(year),
+              month: monthNumber,
+              year: yearNumber,
               financialYear,
               basicSalary: net.basicSalary,
               allowances: net.allowances,
@@ -149,8 +163,8 @@ async function createSalaryRecord(req, res) {
     const dupSnap = await db
       .collection(COLLECTIONS.STAFF_SALARIES)
       .where('teacherId', '==', teacherId)
-      .where('month', '==', Number(month))
-      .where('year', '==', Number(year))
+      .where('month', '==', monthNumber)
+      .where('year', '==', yearNumber)
       .get();
     if (!dupSnap.empty) {
       return res.status(409).json({
@@ -165,8 +179,8 @@ async function createSalaryRecord(req, res) {
       employeeName,
       designation: designation || '',
       department: department || '',
-      month: Number(month),
-      year: Number(year),
+      month: monthNumber,
+      year: yearNumber,
       financialYear,
       basicSalary: net.basicSalary,
       allowances: net.allowances,
@@ -211,8 +225,13 @@ async function createSalaryRecord(req, res) {
 
     return res.status(201).json({ success: true, message: 'Salary record created.', data: { id: docRef.id, ...data } });
   } catch (error) {
-    console.error('[Salary] Create error:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    if (error.errorCode) console.error('[Salary] Create rejected:', error.errorCode, error.message);
+    else console.error('[Salary] Create error:', error);
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -245,7 +264,7 @@ async function getAllSalaryRecords(req, res) {
     });
     return res.json({ success: true, data: records });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -260,7 +279,7 @@ async function getSalaryById(req, res) {
     if (!snap.exists) return res.status(404).json({ success: false, message: 'Salary record not found.' });
     return res.json({ success: true, data: { id: snap.id, ...snap.data() } });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -299,7 +318,7 @@ async function getTeachersForSalary(req, res) {
     });
     return res.json({ success: true, data: teachers });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

@@ -1,8 +1,60 @@
 const dotenv = require('dotenv');
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+const envPath = path.resolve(__dirname, '../../.env');
+const initiallyPresentEnvKeys = new Set(Object.keys(process.env));
+dotenv.config({ path: envPath });
+
+/**
+ * backend/.env has historically accumulated repeated configuration blocks.
+ * dotenv keeps the last assignment, so later blank SMTP placeholders can erase
+ * an earlier working configuration. Recover only email-related values from the
+ * first non-empty assignment when the effective value is blank. Real process
+ * environment variables always win, and tests never inherit real local SMTP
+ * credentials through this compatibility recovery.
+ */
+function recoverEmptyEmailEnvValues() {
+  if ((process.env.NODE_ENV || '').toLowerCase() === 'test') return;
+
+  const emailKeys = [
+    'EMAIL_PROVIDER',
+    'RESEND_API_KEY',
+    'EMAIL_FROM',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM',
+  ];
+
+  let lines;
+  try {
+    lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  } catch (_) {
+    return;
+  }
+
+  for (const key of emailKeys) {
+    if (initiallyPresentEnvKeys.has(key)) continue;
+    if (String(process.env[key] || '').trim()) continue;
+
+    const assignmentPattern = new RegExp(`^\\s*${key}\\s*=`);
+    for (const line of lines) {
+      if (!assignmentPattern.test(line)) continue;
+      const parsed = dotenv.parse(line);
+      const value = String(parsed[key] ?? '');
+      if (value.trim()) {
+        process.env[key] = value;
+        break;
+      }
+    }
+  }
+}
+
+recoverEmptyEmailEnvValues();
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
@@ -54,6 +106,8 @@ const config = {
   // Set TRUST_PROXY=1 for single proxy (e.g., Render, Heroku), or exact IP CIDR.
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   ownerEmail: (process.env.OWNER_EMAIL || 'akashpandey00866@gmail.com').toLowerCase().trim(),
+  // Optional out-of-band one-time bootstrap secret. Required in production.
+  ownerSetupToken: (process.env.OWNER_SETUP_TOKEN || '').trim(),
   jwtSecret: getJwtSecret(),
 
   // MongoDB Atlas / MongoDB Connection

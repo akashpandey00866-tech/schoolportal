@@ -1,4 +1,5 @@
 const config = require('../config/env');
+const { publicErrorMessage, isProductionRuntime } = require('../utils/errorResponse');
 const { db, COLLECTIONS } = require('../config/firebase');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const StudentFee = require('../models/StudentFee');
@@ -15,10 +16,13 @@ const {
   fetchRazorpayOrder,
 } = require('../services/razorpayService');
 const {
-  generateReceiptNumber,
-  generateTransactionId,
+  generateReceiptNumberAsync,
+  generateTransactionIdAsync,
 } = require('../services/accountsCalculationService');
+const { getNextReceiptNumber } = require('../models/ReceiptCounter');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { invalidateCache } = require('../middleware/responseCacheMiddleware');
+const { rupeesToPaise, paiseToRupees, pendingBalancePaise, monetaryError } = require('../services/moneyService');
 
 async function getRazorpayConfigStatus(req, res) {
   return res.json({
@@ -70,30 +74,98 @@ async function createOrder(req, res) {
       }
     }
 
-    const pendingBalance = Math.max(0, Number(sf.netPayable || 0) - Number(sf.paidAmount || 0));
-    if (pendingBalance <= 0) {
-      return res.status(400).json({ success: false, message: 'Fee balance is already settled.' });
-    }
-
-    const requestedAmount = amount !== undefined ? Number(amount) : pendingBalance;
-    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > pendingBalance) {
-      return res.status(400).json({
+    let pendingBalancePaiseValue;
+    let requestedPaise;
+    try {
+      pendingBalancePaiseValue = pendingBalancePaise(sf);
+      if (pendingBalancePaiseValue <= 0) {
+        return res.status(400).json({ success: false, message: 'Fee balance is already settled.' });
+      }
+      requestedPaise = amount !== undefined
+        ? rupeesToPaise(amount, 'amount', { allowZero: false })
+        : pendingBalancePaiseValue;
+      if (requestedPaise <= 0 || requestedPaise > pendingBalancePaiseValue) {
+        return res.status(400).json({
+          success: false,
+          message: `Amount must be > 0 and <= pending balance (${paiseToRupees(pendingBalancePaiseValue)}).`,
+          errorCode: 'INVALID_MONETARY_VALUE',
+        });
+      }
+    } catch (moneyErr) {
+      return res.status(moneyErr.statusCode || 400).json({
         success: false,
-        message: `Amount must be > 0 and <= pending balance (${pendingBalance}).`,
+        message: publicErrorMessage(moneyErr, 'Invalid monetary value.'),
+        errorCode: moneyErr.errorCode || 'INVALID_MONETARY_VALUE',
+      });
+    }
+    const requestedAmount = paiseToRupees(requestedPaise);
+    const pendingBalance = paiseToRupees(pendingBalancePaiseValue);
+
+    // Generate receipt number with proper error handling
+    let receiptNumber;
+    try {
+      // Validate student fee document has required fields
+      if (!sf.studentEnrollment && !sf.studentName) {
+        throw new Error('Student fee record missing enrollment number and name');
+      }
+
+      // Pass the student fee document to generate receipt number with student-specific format
+      receiptNumber = await generateReceiptNumberAsync(sf);
+    } catch (receiptError) {
+      console.error('[Razorpay] Failed to generate receipt number:', {
+        message: receiptError.message,
+        stack: receiptError.stack,
+        studentFeeId: sf._id || sf.id,
+        studentName: sf.studentName,
+        studentEnrollment: sf.studentEnrollment,
+        isMongoConnected: isMongoConnected()
+      });
+      return res.status(500).json({
+        success: false,
+        message: isProductionRuntime()
+          ? 'Failed to generate receipt number.'
+          : `Failed to generate receipt number: ${receiptError.message}`,
+        errorCode: 'RECEIPT_GENERATION_FAILED',
+        details: process.env.NODE_ENV === 'development' ? receiptError.message : undefined
       });
     }
 
-    const receiptNumber = generateReceiptNumber();
-    const transactionId = generateTransactionId();
-    const order = await createRazorpayOrder({
-      amountInRupees: requestedAmount,
-      receipt: receiptNumber,
-      notes: {
-        studentFeeId: String(sf.id || sf._id),
-        studentId: String(sf.studentId || sf.legacyStudentId || ''),
-        initiatedBy: user.uid,
-      },
-    });
+    const transactionId = await generateTransactionIdAsync();
+
+    // Create Razorpay order with error handling
+    let order;
+    try {
+      order = await createRazorpayOrder({
+        amountInRupees: requestedAmount,
+        amountInPaise: requestedPaise,
+        receipt: receiptNumber,
+        notes: {
+          studentFeeId: String(sf.id || sf._id),
+          studentId: String(sf.studentId || sf.legacyStudentId || ''),
+          initiatedBy: user.uid,
+        },
+      });
+    } catch (razorpayError) {
+      console.error('[Razorpay] Failed to create order:', razorpayError);
+      return res.status(razorpayError.statusCode || 500).json({
+        success: false,
+        message: 'Failed to create Razorpay order. Please try again.',
+        errorCode: razorpayError.errorCode || 'RAZORPAY_ORDER_CREATION_FAILED',
+      });
+    }
+    if (
+      !order ||
+      !order.id ||
+      !Number.isSafeInteger(order.amount) ||
+      order.amount !== requestedPaise ||
+      (order.currency && order.currency !== 'INR')
+    ) {
+      return res.status(502).json({
+        success: false,
+        message: 'Razorpay returned an order that does not match the requested amount or currency.',
+        errorCode: 'RAZORPAY_ORDER_MISMATCH',
+      });
+    }
 
     const today = new Date().toISOString().split('T')[0];
     const intentPayload = {
@@ -108,6 +180,8 @@ async function createOrder(req, res) {
       sectionId: sf.sectionId || null,
       sessionId: sf.sessionId || null,
       amount: requestedAmount,
+      amountPaise: requestedPaise,
+      currency: 'INR',
       paymentMethod: 'razorpay',
       paymentDate: today,
       gatewayProvider: 'razorpay',
@@ -122,12 +196,21 @@ async function createOrder(req, res) {
       collectedByName: user.name || user.email,
     };
 
-    if (isMongoConnected()) {
-      await FeePayment.create(intentPayload);
-    } else {
-      await db.collection(COLLECTIONS.FEE_PAYMENTS).add({
-        ...intentPayload,
-        createdAt: new Date().toISOString(),
+    try {
+      if (isMongoConnected()) {
+        await FeePayment.create(intentPayload);
+      } else {
+        await db.collection(COLLECTIONS.FEE_PAYMENTS).add({
+          ...intentPayload,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch (dbError) {
+      console.error('[Razorpay] Failed to save payment intent:', dbError);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to save payment intent. Please try again.',
+        errorCode: 'PAYMENT_INTENT_SAVE_FAILED',
       });
     }
 
@@ -155,19 +238,160 @@ async function createOrder(req, res) {
       },
     });
   } catch (error) {
+    console.error('[Razorpay] Unexpected error in createOrder:', error);
     const status = error.statusCode || 500;
     return res.status(status).json({
       success: false,
-      message: error.message,
+      message: publicErrorMessage(error, 'Internal server error'),
       errorCode: error.errorCode || 'RAZORPAY_ORDER_ERROR',
     });
   }
 }
 
+function settlementError(message, errorCode = 'RAZORPAY_SETTLEMENT_REJECTED', statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.errorCode = errorCode;
+  return err;
+}
+
+function expectedIntentPaise(intent) {
+  const currency = intent.currency || 'INR';
+  if (currency !== 'INR') {
+    throw settlementError('Payment intent currency must be INR.', 'RAZORPAY_CURRENCY_MISMATCH');
+  }
+  const amountFromRupees = rupeesToPaise(intent.amount, 'amount', { allowZero: false });
+  if (intent.amountPaise !== undefined && intent.amountPaise !== null) {
+    if (!Number.isSafeInteger(intent.amountPaise) || intent.amountPaise !== amountFromRupees) {
+      throw settlementError('Payment intent minor-unit amount is inconsistent.', 'RAZORPAY_AMOUNT_MISMATCH');
+    }
+    return intent.amountPaise;
+  }
+  return amountFromRupees;
+}
+
+async function findPaymentIntentByOrder(orderId) {
+  if (isMongoConnected()) {
+    return FeePayment.findOne({ razorpayOrderId: orderId });
+  }
+  const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
+  if (snap.empty) return null;
+  return { id: snap.docs[0].id, ...snap.docs[0].data() };
+}
+
+async function findReceiptForIntent(intent) {
+  if (!intent) return null;
+  if (isMongoConnected()) {
+    const receipt = await FeeReceipt.findOne({ paymentId: intent._id || intent.id });
+    return receipt ? receipt.toJSON() : null;
+  }
+  const snap = await db
+    .collection(COLLECTIONS.FEE_RECEIPTS)
+    .where('paymentId', '==', intent.id || intent._id)
+    .get();
+  return snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+}
+
 /**
- * Idempotent settlement shared by /verify and /webhooks/razorpay
+ * Always fetch the authoritative payment and order from Razorpay before settling.
+ * The webhook/verify payload is never trusted for status or amount.
+ */
+async function validateAuthoritativeSettlement({ orderId, paymentId, expectedPaise }) {
+  let payment;
+  try {
+    payment = await fetchRazorpayPayment(paymentId);
+  } catch (err) {
+    const wrapped = settlementError(
+      `Failed to fetch authoritative Razorpay payment: ${err.message}`,
+      'RAZORPAY_PROVIDER_FETCH_FAILED',
+      err.statusCode || 502
+    );
+    throw wrapped;
+  }
+  if (!payment) {
+    throw settlementError(
+      'Razorpay payment could not be fetched from the provider.',
+      'RAZORPAY_PROVIDER_FETCH_FAILED',
+      502
+    );
+  }
+  if (payment.id !== paymentId) {
+    throw settlementError('Razorpay payment ID does not match the requested payment.', 'RAZORPAY_PAYMENT_ID_MISMATCH');
+  }
+  if (payment.order_id !== orderId) {
+    throw settlementError('Razorpay payment does not belong to the intended order.', 'RAZORPAY_ORDER_MISMATCH');
+  }
+  if (payment.status !== 'captured' || payment.captured !== true) {
+    throw settlementError(
+      `Razorpay payment is not captured (status: ${payment.status || 'unknown'}).`,
+      'RAZORPAY_PAYMENT_NOT_CAPTURED'
+    );
+  }
+  if (!Number.isSafeInteger(payment.amount) || payment.amount !== expectedPaise) {
+    throw settlementError('Captured Razorpay payment amount does not match the payment intent.', 'RAZORPAY_AMOUNT_MISMATCH');
+  }
+  if (payment.currency !== 'INR') {
+    throw settlementError('Captured Razorpay payment currency must be INR.', 'RAZORPAY_CURRENCY_MISMATCH');
+  }
+
+  let order;
+  try {
+    order = await fetchRazorpayOrder(orderId);
+  } catch (err) {
+    const wrapped = settlementError(
+      `Failed to fetch authoritative Razorpay order: ${err.message}`,
+      'RAZORPAY_PROVIDER_FETCH_FAILED',
+      err.statusCode || 502
+    );
+    throw wrapped;
+  }
+  if (!order) {
+    throw settlementError(
+      'Razorpay order could not be fetched from the provider.',
+      'RAZORPAY_PROVIDER_FETCH_FAILED',
+      502
+    );
+  }
+  if (order.id !== orderId) {
+    throw settlementError('Razorpay order does not match the payment intent.', 'RAZORPAY_ORDER_MISMATCH');
+  }
+  if (!Number.isSafeInteger(order.amount) || order.amount !== expectedPaise) {
+    throw settlementError('Razorpay order amount does not match the payment intent.', 'RAZORPAY_AMOUNT_MISMATCH');
+  }
+  if (order.currency !== 'INR') {
+    throw settlementError('Razorpay order currency must be INR.', 'RAZORPAY_CURRENCY_MISMATCH');
+  }
+  return { payment, order };
+}
+
+/**
+ * Idempotent settlement shared by /verify, /webhooks/razorpay, and /reconcile.
+ * Settlement requires Razorpay-authoritative captured payment and matching order
+ * for the exact intended paise amount and INR currency.
  */
 async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
+  if (!orderId || !paymentId) {
+    throw settlementError('orderId and paymentId are required for settlement.', 'INVALID_SETTLEMENT_PARAMS', 400);
+  }
+
+  const intent = await findPaymentIntentByOrder(orderId);
+  if (!intent) {
+    const err = new Error(`Payment intent not found for Razorpay order ${orderId}`);
+    err.statusCode = 404;
+    throw err;
+  }
+  if (intent.status === 'COMPLETED') {
+    return {
+      duplicate: true,
+      payment: isMongoConnected() ? intent.toJSON() : intent,
+      receipt: await findReceiptForIntent(intent),
+    };
+  }
+
+  const expectedPaise = expectedIntentPaise(intent);
+  await validateAuthoritativeSettlement({ orderId, paymentId, expectedPaise });
+  const capturedAmountRupees = paiseToRupees(expectedPaise);
+
   if (isMongoConnected()) {
     return withMongoTransaction(async (session) => {
       const opts = session ? { session } : {};
@@ -178,9 +402,26 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
         throw err;
       }
 
+      // Check for existing FinancialTransaction with same transactionId (duplicate prevention)
+      const existingTxn = await FinancialTransaction.findOne({ transactionId: paymentDoc.transactionId }, null, opts);
+      if (existingTxn) {
+        console.log(`[settleRazorpayOrder] Duplicate transactionId detected: ${paymentDoc.transactionId}, returning existing`);
+        const existingReceipt = await FeeReceipt.findOne({ paymentId: paymentDoc._id }, null, opts);
+        return {
+          duplicate: true,
+          payment: paymentDoc.toJSON(),
+          receipt: existingReceipt?.toJSON() || null,
+          financialTransaction: existingTxn.toJSON()
+        };
+      }
+
       if (paymentDoc.status === 'COMPLETED') {
         const existingReceipt = await FeeReceipt.findOne({ paymentId: paymentDoc._id }, null, opts);
         return { duplicate: true, payment: paymentDoc.toJSON(), receipt: existingReceipt?.toJSON() || null };
+      }
+
+      if (expectedIntentPaise(paymentDoc) !== expectedPaise) {
+        throw settlementError('Payment intent amount changed during settlement.', 'RAZORPAY_AMOUNT_MISMATCH', 409);
       }
 
       const sf = await StudentFee.findById(paymentDoc.studentFeeId, null, opts);
@@ -191,13 +432,20 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       }
 
       const prevSnapshot = { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status };
-      const newPaidAmount = Number(sf.paidAmount || 0) + Number(paymentDoc.amount);
-      const newPendingBalance = Math.max(0, Number(sf.netPayable || 0) - newPaidAmount);
-      const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : 'PARTIAL';
+      const sfPaidPaise = rupeesToPaise(sf.paidAmount || 0, 'paidAmount');
+      const sfNetPaise = rupeesToPaise(sf.netPayable || 0, 'netPayable');
+      const newPaidPaise = sfPaidPaise + expectedPaise;
+      const newPendingPaise = Math.max(0, sfNetPaise - newPaidPaise);
+      const newPaidAmount = paiseToRupees(newPaidPaise);
+      const newPendingBalance = paiseToRupees(newPendingPaise);
+      const newStatus = newPaidPaise >= sfNetPaise ? 'PAID' : 'PARTIAL';
 
       paymentDoc.razorpayPaymentId = paymentId;
       paymentDoc.razorpaySignatureVerified = true;
       paymentDoc.transactionRef = paymentId;
+      paymentDoc.amount = capturedAmountRupees;
+      paymentDoc.amountPaise = expectedPaise;
+      paymentDoc.currency = 'INR';
       paymentDoc.previousPaidAmount = sf.paidAmount;
       paymentDoc.newPaidAmount = newPaidAmount;
       paymentDoc.newPendingBalance = newPendingBalance;
@@ -212,6 +460,9 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       sf.lastPaymentId = paymentDoc._id;
       await sf.save(opts);
 
+      // Invalidate response cache for student fee endpoints
+      invalidateCache('^/api/accounts/student-fees');
+
       const [receiptDoc] = await FeeReceipt.create(
         [
           {
@@ -224,7 +475,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
               name: sf.studentName || '',
               enrollmentNumber: sf.studentEnrollment || '',
             },
-            amount: paymentDoc.amount,
+            amount: capturedAmountRupees,
             paymentMethod: 'razorpay',
             paymentDate: paymentDoc.paymentDate,
             transactionId: paymentDoc.transactionId,
@@ -248,7 +499,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
             studentId: sf.studentId || null,
             legacyStudentId: sf.legacyStudentId || null,
             studentFeeId: sf._id,
-            amount: paymentDoc.amount,
+            amount: capturedAmountRupees,
             paymentMethod: 'razorpay',
             paymentDate: paymentDoc.paymentDate,
             transactionRef: paymentId,
@@ -271,7 +522,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
           recordReference: paymentDoc.receiptNumber,
           previousValues: prevSnapshot,
           newValues: { paidAmount: newPaidAmount, pendingBalance: newPendingBalance, status: newStatus, razorpayPaymentId: paymentId },
-          details: { source, orderId, paymentId, amount: paymentDoc.amount },
+          details: { source, orderId, paymentId, amount: capturedAmountRupees, amountPaise: expectedPaise, currency: 'INR' },
         },
         { session, strict: true }
       );
@@ -294,6 +545,22 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       return { duplicate: true, payment: { id: pDoc.id, ...pData }, receipt: null };
     }
 
+    // Check for existing FinancialTransaction with same transactionId (duplicate prevention)
+    const existingTxnSnap = await tx.get(db.collection(COLLECTIONS.FINANCIAL_TRANSACTIONS).where('transactionId', '==', pData.transactionId).limit(1));
+    if (!existingTxnSnap.empty) {
+      console.log(`[settleRazorpayOrder] Duplicate transactionId detected (localDb): ${pData.transactionId}, returning existing`);
+      return {
+        duplicate: true,
+        payment: { id: pDoc.id, ...pData },
+        receipt: null,
+        financialTransaction: { id: existingTxnSnap.docs[0].id, ...existingTxnSnap.docs[0].data() }
+      };
+    }
+
+    if (expectedIntentPaise(pData) !== expectedPaise) {
+      throw settlementError('Payment intent amount changed during settlement.', 'RAZORPAY_AMOUNT_MISMATCH', 409);
+    }
+
     const sfRef = db.collection(COLLECTIONS.STUDENT_FEES).doc(pData.studentFeeId);
     const sfSnap = await tx.get(sfRef);
     if (!sfSnap.exists) {
@@ -302,12 +569,19 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       throw err;
     }
     const sf = sfSnap.data();
-    const newPaidAmount = Number(sf.paidAmount || 0) + Number(pData.amount);
-    const newPendingBalance = Math.max(0, Number(sf.netPayable || 0) - newPaidAmount);
-    const newStatus = newPaidAmount >= sf.netPayable ? 'PAID' : 'PARTIAL';
+    const sfPaidPaise = rupeesToPaise(sf.paidAmount || 0, 'paidAmount');
+    const sfNetPaise = rupeesToPaise(sf.netPayable || 0, 'netPayable');
+    const newPaidPaise = sfPaidPaise + expectedPaise;
+    const newPendingPaise = Math.max(0, sfNetPaise - newPaidPaise);
+    const newPaidAmount = paiseToRupees(newPaidPaise);
+    const newPendingBalance = paiseToRupees(newPendingPaise);
+    const newStatus = newPaidPaise >= sfNetPaise ? 'PAID' : 'PARTIAL';
 
     const updatedPayment = {
       ...pData,
+      amount: capturedAmountRupees,
+      amountPaise: expectedPaise,
+      currency: 'INR',
       razorpayPaymentId: paymentId,
       razorpaySignatureVerified: true,
       transactionRef: paymentId,
@@ -328,6 +602,8 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       lastPaymentId: pDoc.id,
       updatedAt: new Date().toISOString(),
     });
+    // Invalidate response cache for student fee endpoints
+    invalidateCache('^/api/accounts/student-fees');
     await tx.set(db.collection(COLLECTIONS.TRANSACTIONS).doc(), {
       transactionId: pData.transactionId,
       receiptNumber: pData.receiptNumber,
@@ -335,7 +611,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       direction: 'CREDIT',
       studentId: pData.studentId,
       studentFeeId: pData.studentFeeId,
-      amount: pData.amount,
+      amount: capturedAmountRupees,
       paymentMethod: 'razorpay',
       paymentDate: pData.paymentDate,
       transactionRef: paymentId,
@@ -353,7 +629,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       recordReference: pData.receiptNumber,
       previousValues: { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status },
       newValues: { paidAmount: newPaidAmount, pendingBalance: newPendingBalance, status: newStatus, razorpayPaymentId: paymentId },
-      details: { source, orderId, paymentId },
+      details: { source, orderId, paymentId, amount: capturedAmountRupees, amountPaise: expectedPaise, currency: 'INR' },
     });
 
     const receiptObj = {
@@ -363,7 +639,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       studentId: pData.studentId,
       studentName: pData.studentName,
       studentEnrollment: pData.studentEnrollment,
-      amount: pData.amount,
+      amount: capturedAmountRupees,
       paymentMethod: 'razorpay',
       paymentDate: pData.paymentDate,
       transactionId: pData.transactionId,
@@ -462,8 +738,9 @@ async function verifyCheckoutPayment(req, res) {
       duplicate: result.duplicate,
     });
   } catch (error) {
+    console.error('[Razorpay Verify] Error:', error.message, error.stack);
     const status = error.statusCode || 500;
-    return res.status(status).json({ success: false, message: error.message });
+    return res.status(status).json({ success: false, message: publicErrorMessage(error), errorCode: error.errorCode });
   }
 }
 
@@ -471,6 +748,7 @@ async function verifyCheckoutPayment(req, res) {
  * Step 3: Webhook endpoint (raw body HMAC signature check + replay protection)
  */
 async function handleWebhook(req, res) {
+  let eventId = null;
   try {
     const signature = req.headers['x-razorpay-signature'];
     const rawBody = req.rawBody || (Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body));
@@ -505,14 +783,14 @@ async function handleWebhook(req, res) {
 
     const event = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
     const eventName = event?.event;
-    const eventId = event?.id; // Razorpay event ID for idempotency
+    eventId = event?.id; // Razorpay event ID for idempotency
     const paymentEntity = event?.payload?.payment?.entity;
 
-    // Replay protection: check if we've already processed this event
+    // Replay protection: record the event and only skip retries after successful
+    // processing. Events that failed processing remain retryable.
     if (eventId && isMongoConnected()) {
       const { WebhookEvent } = require('../models');
       try {
-        // Try to create a record - will fail if duplicate (unique index)
         await WebhookEvent.create({
           provider: 'razorpay',
           eventId,
@@ -522,20 +800,32 @@ async function handleWebhook(req, res) {
         });
       } catch (err) {
         if (err.code === 11000) {
-          // Duplicate event - already processed
-          console.log(`[Webhook] Duplicate event received: ${eventId}, skipping`);
-          return res.json({ success: true, received: true, duplicate: true });
+          const existingEvent = await WebhookEvent.findOne({ provider: 'razorpay', eventId });
+          if (existingEvent?.processed) {
+            console.log(`[Webhook] Duplicate event received: ${eventId}, skipping`);
+            return res.json({ success: true, received: true, duplicate: true });
+          }
+          // Prior attempt failed before completing; allow retry processing.
+        } else {
+          throw err;
         }
-        throw err;
       }
     }
 
-    if ((eventName === 'payment.captured' || eventName === 'order.paid') && paymentEntity) {
-      const orderId = paymentEntity.order_id;
-      const paymentId = paymentEntity.id;
-      if (orderId && paymentId) {
-        await settleRazorpayOrder({ orderId, paymentId, source: `webhook:${eventName}`, req });
+    if (eventName === 'payment.captured' || eventName === 'order.paid') {
+      const orderId = paymentEntity?.order_id;
+      const paymentId = paymentEntity?.id;
+      if (!orderId || !paymentId) {
+        throw settlementError('Malformed Razorpay webhook payload: missing order or payment ID.', 'INVALID_WEBHOOK_PAYLOAD', 400);
       }
+      // Never trust payload amounts/status; settleRazorpayOrder fetches
+      // authoritative payment and order entities from Razorpay.
+      await settleRazorpayOrder({
+        orderId,
+        paymentId,
+        source: `webhook:${eventName}`,
+        req,
+      });
     } else if (eventName === 'payment.failed' && paymentEntity) {
       const orderId = paymentEntity.order_id;
       const paymentId = paymentEntity.id;
@@ -638,22 +928,23 @@ async function handleWebhook(req, res) {
       const { WebhookEvent } = require('../models');
       await WebhookEvent.updateOne(
         { provider: 'razorpay', eventId },
-        { $set: { processed: true, processedAt: new Date() } }
+        { $set: { processed: true, processedAt: new Date(), processingError: null } }
       ).catch(() => {}); // Best effort
     }
 
     return res.json({ success: true, received: true });
   } catch (error) {
-    // Mark webhook event as failed
+    // Keep failed events retryable; never mark them processed on error.
     if (eventId && isMongoConnected()) {
       const { WebhookEvent } = require('../models');
       await WebhookEvent.updateOne(
         { provider: 'razorpay', eventId },
-        { $set: { processed: true, processedAt: new Date(), processingError: error.message } }
+        { $set: { processed: false, processingError: error.message } }
       ).catch(() => {});
     }
-    console.error('[Razorpay Webhook Error]:', error);
-    return res.status(500).json({ success: false, message: 'Webhook processing error.' });
+    console.error('[Razorpay Webhook Error]:', error.message);
+    const status = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+    return res.status(status).json({ success: false, message: 'Webhook processing error.' });
   }
 }
 
@@ -706,7 +997,7 @@ async function processRefund(req, res) {
       await FinancialTransaction.create(
         [
           {
-            transactionId: generateTransactionId(),
+            transactionId: await generateTransactionIdAsync(),
             type: 'REFUND',
             direction: 'DEBIT',
             referenceModel: 'FeePayment',
@@ -745,7 +1036,7 @@ async function processRefund(req, res) {
 
     return res.json({ success: true, message: 'Refund processed successfully.', data: refund });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -788,7 +1079,11 @@ async function reconcilePayment(req, res) {
           reason: 'Student attempted to reconcile another student\'s payment.',
           details: { razorpayOrderId: orderId },
         });
-        return res.status(403).json({ success: false, message: 'Forbidden: You can only reconcile your own payments.' });
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You can only reconcile your own payments.',
+          errorCode: 'FORBIDDEN_STUDENT_PAYMENT'
+        });
       }
     }
 
@@ -972,7 +1267,7 @@ async function reconcilePayment(req, res) {
     });
   } catch (error) {
     console.error('[Reconcile Payment Error]:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

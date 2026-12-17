@@ -1,11 +1,25 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const Marks = require('../models/Marks');
 const Subject = require('../models/Subject');
 const Teacher = require('../models/Teacher');
+const Student = require('../models/Student');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { validateStudentsInScope, normalizeId } = require('../services/studentMembershipService');
 
-async function verifyTeacherAssignment(user, classId, subjectId) {
+function normalizeAssignmentId(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object') {
+    if (typeof value.toHexString === 'function') return value.toHexString();
+    if (value._id !== undefined && value._id !== value) return normalizeAssignmentId(value._id);
+    if (value.id !== undefined && value.id !== value) return normalizeAssignmentId(value.id);
+    return '';
+  }
+  return String(value).trim();
+}
+
+async function verifyTeacherAssignment(user, classId, subjectId, sectionId = null) {
   if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') {
     return true;
   }
@@ -13,23 +27,66 @@ async function verifyTeacherAssignment(user, classId, subjectId) {
     return false;
   }
 
+  const normalizedClassId = normalizeAssignmentId(classId);
+  const normalizedSubjectId = normalizeAssignmentId(subjectId);
+  const normalizedSectionId = normalizeAssignmentId(sectionId);
+  if (!normalizedClassId) return false;
+
   if (isMongoConnected()) {
     const t = await Teacher.findById(user.teacherId);
     if (!t) return false;
-    return (t.assignedClasses || []).some(
-      (ac) =>
-        String(ac.classId) === String(classId) &&
-        (!subjectId || !ac.subjectId || String(ac.subjectId) === String(subjectId))
-    );
+    return (t.assignedClasses || []).some((ac) => {
+      const classMatch = normalizeAssignmentId(ac.classId) === normalizedClassId;
+      const subjectMatch =
+        !normalizedSubjectId ||
+        !ac.subjectId ||
+        normalizeAssignmentId(ac.subjectId) === normalizedSubjectId;
+      const sectionMatch =
+        !normalizedSectionId ||
+        !ac.sectionId ||
+        normalizeAssignmentId(ac.sectionId) === normalizedSectionId;
+      return classMatch && subjectMatch && sectionMatch;
+    });
   }
 
   const teacherSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
   if (!teacherSnap.exists) return false;
 
   const tData = teacherSnap.data();
-  return (tData.assignedClasses || []).some(
-    (ac) => ac.classId === classId && (!subjectId || !ac.subjectId || ac.subjectId === subjectId)
-  );
+  return (tData.assignedClasses || []).some((ac) => {
+    const classMatch = normalizeAssignmentId(ac.classId) === normalizedClassId;
+    const subjectMatch =
+      !normalizedSubjectId ||
+      !ac.subjectId ||
+      normalizeAssignmentId(ac.subjectId) === normalizedSubjectId;
+    const sectionMatch =
+      !normalizedSectionId ||
+      !ac.sectionId ||
+      normalizeAssignmentId(ac.sectionId) === normalizedSectionId;
+    return classMatch && subjectMatch && sectionMatch;
+  });
+}
+
+async function verifyStudentMarksAccess(user, classId, sectionId) {
+  if (!user.studentId) return false;
+  const normalizedClassId = normalizeAssignmentId(classId);
+  const normalizedSectionId = normalizeAssignmentId(sectionId);
+  if (!normalizedClassId) return false;
+
+  let student = null;
+  if (isMongoConnected()) {
+    student = await Student.findById(user.studentId).select('classId sectionId');
+  } else {
+    const snap = await db.collection(COLLECTIONS.STUDENTS).doc(user.studentId).get();
+    if (snap.exists) student = snap.data();
+  }
+  if (!student) return false;
+
+  const classMatch = normalizeAssignmentId(student.classId) === normalizedClassId;
+  const sectionMatch =
+    !normalizedSectionId ||
+    (student.sectionId && normalizeAssignmentId(student.sectionId) === normalizedSectionId);
+  return Boolean(classMatch && sectionMatch);
 }
 
 async function getMarks(req, res) {
@@ -43,14 +100,17 @@ async function getMarks(req, res) {
       });
     }
 
-    const isAllowed = await verifyTeacherAssignment(req.user, classId, subjectId);
+    const isStudentRead = req.user.role === 'student' && !req.user.isOwner;
+    const isAllowed = isStudentRead
+      ? await verifyStudentMarksAccess(req.user, classId, sectionId)
+      : await verifyTeacherAssignment(req.user, classId, subjectId, sectionId);
     if (!isAllowed) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_MARKS_VIEW',
         status: 'DENIED',
         module: 'marks',
-        reason: 'Teacher attempted to read marks for an unassigned class/subject.',
-        details: { classId, subjectId },
+        reason: 'User attempted to read marks for an unassigned class/section/subject.',
+        details: { classId, sectionId: sectionId || null, subjectId },
       });
       return res.status(403).json({
         success: false,
@@ -59,8 +119,12 @@ async function getMarks(req, res) {
     }
 
     if (isMongoConnected()) {
-      const filter = { classId, subjectId };
-      if (sectionId) filter.sectionId = sectionId;
+      const filter = {
+        classId: normalizeAssignmentId(classId),
+        subjectId: normalizeAssignmentId(subjectId),
+      };
+      if (isStudentRead) filter.studentId = req.user.studentId;
+      if (sectionId) filter.sectionId = normalizeAssignmentId(sectionId);
       if (sessionId) filter.sessionId = sessionId;
       if (examType) filter.examType = examType;
       const docs = await Marks.find(filter);
@@ -73,10 +137,11 @@ async function getMarks(req, res) {
 
     let query = db
       .collection(COLLECTIONS.MARKS)
-      .where('classId', '==', classId)
-      .where('subjectId', '==', subjectId);
+      .where('classId', '==', normalizeAssignmentId(classId))
+      .where('subjectId', '==', normalizeAssignmentId(subjectId));
 
-    if (sectionId) query = query.where('sectionId', '==', sectionId);
+    if (isStudentRead) query = query.where('studentId', '==', req.user.studentId);
+    if (sectionId) query = query.where('sectionId', '==', normalizeAssignmentId(sectionId));
     if (sessionId) query = query.where('sessionId', '==', sessionId);
     if (examType) query = query.where('examType', '==', examType);
 
@@ -89,7 +154,7 @@ async function getMarks(req, res) {
       data: marksRecords,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -168,6 +233,46 @@ async function bulkSaveMarks(req, res) {
         practical,
         isAbsent,
       });
+    }
+
+    // Every submitted student must belong to the submitted class/section/session
+    // before any mark record is written.
+    const submittedStudentIds = [...new Set(validatedEntries.map((entry) => normalizeId(entry.studentId)).filter(Boolean))];
+    if (submittedStudentIds.length > 0) {
+      const membership = await validateStudentsInScope(submittedStudentIds, {
+        classId,
+        sectionId,
+        sessionId,
+      });
+      if (!membership.ok) {
+        await recordSecurityEvent(req, {
+          action: 'CROSS_CLASS_MARKS_REJECTED',
+          status: 'DENIED',
+          module: 'marks',
+          reason: 'Marks submission referenced students outside the submitted class/section/session scope.',
+          details: {
+            classId,
+            sectionId: sectionId || null,
+            sessionId: sessionId || null,
+            subjectId,
+            examType,
+            missingCount: membership.missing.length,
+            mismatchedCount: membership.mismatched.length,
+          },
+        });
+        if (membership.missing.length > 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'One or more submitted student records could not be found.',
+            errorCode: 'INVALID_STUDENT_REFERENCE',
+          });
+        }
+        return res.status(403).json({
+          success: false,
+          message: 'Submitted students do not belong to the selected class, section, or session.',
+          errorCode: 'STUDENT_OUTSIDE_CLASS_SCOPE',
+        });
+      }
     }
 
     if (isMongoConnected()) {
@@ -283,7 +388,7 @@ async function bulkSaveMarks(req, res) {
     });
   } catch (error) {
     console.error('[Bulk Save Marks Error]:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

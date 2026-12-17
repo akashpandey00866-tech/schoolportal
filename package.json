@@ -1,0 +1,15 @@
+{
+  "name": "schoolportal-workspace",
+  "private": true,
+  "description": "Convenience scripts for the School Portal backend and frontend. Each app keeps its own package.json.",
+  "scripts": {
+    "admin:set-password": "npm --prefix backend run admin:set-password",
+    "admin:verify-password": "npm --prefix backend run admin:verify-password",
+    "admin:check-password": "npm --prefix backend run admin:check-password",
+    "admin:set-password:windows": "npm --prefix backend run admin:set-password:windows",
+    "backend:dev": "npm --prefix backend run dev",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "backend:test": "npm --prefix backend test",
+    "frontend:build": "npm --prefix frontend run build"
+  }
+}

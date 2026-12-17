@@ -1,4 +1,4 @@
-import jsPDF from 'jspdf';
+import { jsPDF } from 'jspdf';
 
 export function generateSalarySlipPDF(salary, schoolSettings = {}) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });

@@ -1,9 +1,43 @@
 const { isMongoConnected } = require('../config/database');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
 const { recordAudit } = require('../services/auditService');
 const { deleteFromStorage } = require('../services/photoService');
+
+const SAFE_PHOTO_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
+
+// Return an owned canonical object path, or null. Legacy records containing
+// only a filename are resolved under the authenticated user's own prefix.
+function resolveOwnedPhoto(user, storedPath, publicId) {
+  const userId = String(user?._id || user?.id || '').trim();
+  const role = String(user?.role || '').trim();
+  if (!userId || !role) return null;
+
+  const prefix = `profile-photos/${role}/${userId}/`;
+  const rawPath = String(storedPath || '').trim();
+  const rawPublicId = String(publicId || '').trim();
+  const candidate = rawPath || (rawPublicId.includes('/') ? rawPublicId : `${prefix}${rawPublicId}`);
+
+  if (
+    !candidate ||
+    candidate.length > 512 ||
+    candidate.includes('\\') ||
+    candidate.includes('%') ||
+    candidate.includes('\0') ||
+    candidate.split('/').includes('..') ||
+    !candidate.startsWith(prefix)
+  ) {
+    return null;
+  }
+
+  const fileName = candidate.slice(prefix.length);
+  if (!SAFE_PHOTO_FILENAME.test(fileName) || fileName.includes('..')) return null;
+  if (rawPublicId && !rawPublicId.includes('/') && rawPublicId !== fileName) return null;
+
+  return { path: candidate, fileName };
+}
 
 /**
  * Update user's profile photo URL
@@ -19,12 +53,21 @@ async function updateProfilePhoto(req, res) {
     if (!photoPublicId) {
       return res.status(400).json({ success: false, message: 'photoPublicId is required' });
     }
+    const ownedPhoto = resolveOwnedPhoto(user, photoPath, photoPublicId);
+    if (!ownedPhoto) {
+      return res.status(403).json({
+        success: false,
+        message: 'Photo path must belong to the authenticated user.',
+        errorCode: 'INVALID_PHOTO_PATH',
+      });
+    }
 
     let updatedUser = null;
 
     if (isMongoConnected()) {
       const updateData = {
-        photoPublicId: photoPublicId || '',
+        photoPublicId: ownedPhoto.fileName,
+        photoPath: ownedPhoto.path,
         updatedAt: new Date()
       };
       // Only update photoUrl if provided (non-empty)
@@ -59,7 +102,7 @@ async function updateProfilePhoto(req, res) {
     });
   } catch (error) {
     console.error('[PhotoController] Update photo error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -71,38 +114,34 @@ async function updateProfilePhoto(req, res) {
 async function deleteProfilePhoto(req, res) {
   try {
     const user = req.user;
-    const { photoPath } = req.body;
+    if (!isMongoConnected()) {
+      return res.status(503).json({ success: false, message: 'Photo delete not supported in local mode' });
+    }
 
-    if (!photoPath && !user.photoPublicId) {
+    // Never accept a storage path from the request body. Read the current
+    // authoritative user record and delete only its validated owned path.
+    const doc = await User.findById(user._id);
+    if (!doc) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!doc.photoPath && !doc.photoPublicId) {
       return res.status(400).json({ success: false, message: 'No photo to delete' });
     }
 
-    // Delete from Firebase Storage
-    if (photoPath) {
-      await deleteFromStorage(photoPath);
-    } else if (user.photoPublicId) {
-      await deleteFromStorage(user.photoPublicId);
+    const ownedPhoto = resolveOwnedPhoto(doc, doc.photoPath, doc.photoPublicId);
+    if (!ownedPhoto) {
+      return res.status(403).json({
+        success: false,
+        message: 'Stored photo path is outside the authenticated user\'s allowed area.',
+        errorCode: 'INVALID_PHOTO_PATH',
+      });
     }
 
-    // Update MongoDB
-    let updatedUser = null;
-    if (isMongoConnected()) {
-      const doc = await User.findByIdAndUpdate(
-        user._id,
-        {
-          $set: {
-            photoUrl: '',
-            photoPublicId: '',
-            updatedAt: new Date()
-          }
-        },
-        { new: true }
-      );
-      if (!doc) return res.status(404).json({ success: false, message: 'User not found' });
-      updatedUser = doc.toJSON();
-    } else {
-      return res.status(503).json({ success: false, message: 'Photo delete not supported in local mode' });
-    }
+    await deleteFromStorage(ownedPhoto.path);
+    doc.photoUrl = '';
+    doc.photoPublicId = '';
+    doc.photoPath = '';
+    doc.updatedAt = new Date();
+    await doc.save();
+    const updatedUser = doc.toJSON();
 
     await recordAudit(req, {
       action: 'DELETE_PROFILE_PHOTO',
@@ -110,7 +149,7 @@ async function deleteProfilePhoto(req, res) {
       entityType: 'user',
       entityId: user.id,
       recordReference: user.email,
-      newValues: { photoUrl: '', photoPublicId: '' },
+      newValues: { photoUrl: '', photoPublicId: '', photoPath: '' },
     });
 
     return res.json({
@@ -120,7 +159,7 @@ async function deleteProfilePhoto(req, res) {
     });
   } catch (error) {
     console.error('[PhotoController] Delete photo error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -142,7 +181,7 @@ async function getProfilePhoto(req, res) {
     });
   } catch (error) {
     console.error('[PhotoController] Get photo error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

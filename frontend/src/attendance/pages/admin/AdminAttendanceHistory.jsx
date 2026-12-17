@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   Calendar, Search, Download, Filter, X, ChevronDown, ChevronUp, 
-  FileText, Users, Clock, AlertCircle, CheckCircle2 
+  FileText, Users, Clock, AlertCircle, CheckCircle2, BarChart3
 } from 'lucide-react';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';

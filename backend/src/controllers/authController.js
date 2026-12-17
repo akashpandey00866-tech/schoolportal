@@ -1,24 +1,33 @@
 const { db, auth, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
+const { getDbFilePath } = require('../config/localDb');
 const { isMongoConnected } = require('../config/database');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
 const config = require('../config/env');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { revokeToken, revokeAllTokensForUser } = require('../services/tokenRevocationService');
 const { Otp, hashOtp, verifyOtp, generateOtp, generateResetToken, hashResetToken } = require('../models/Otp');
 const {
   sendOtpEmail,
   sendResetLinkEmail,
   verifyEmailConnection,
+  isValidRecipientEmail,
 } = require('../services/emailService');
 
 function generateToken(payload, expiresIn = '24h') {
   if (!config.jwtSecret) {
     throw new Error('JWT_SECRET is not configured for local fallback session mode.');
   }
-  return jwt.sign(payload, config.jwtSecret, { expiresIn });
+  return jwt.sign(
+    { ...payload, jti: crypto.randomUUID(), issuedAtMs: Date.now() },
+    config.jwtSecret,
+    { expiresIn }
+  );
 }
 
 function getPortalAccess(role, isOwner, savedAccess) {
@@ -35,10 +44,18 @@ function getPortalAccess(role, isOwner, savedAccess) {
 /**
  * Super Admin Bootstrap (Initial Owner Setup)
  */
+function ownerSetupTokenMatches(providedToken, expectedToken) {
+  if (!providedToken || !expectedToken) return false;
+  const provided = Buffer.from(String(providedToken), 'utf8');
+  const expected = Buffer.from(String(expectedToken), 'utf8');
+  if (provided.length !== expected.length) return false;
+  return crypto.timingSafeEqual(provided, expected);
+}
+
 async function setupOwner(req, res) {
   try {
-    const { email, password, name } = req.body;
-    const cleanEmail = (email || '').toLowerCase().trim();
+    const { email, password, name } = req.body || {};
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
 
     if (!cleanEmail || cleanEmail !== config.ownerEmail) {
       await recordSecurityEvent(req, {
@@ -55,7 +72,7 @@ async function setupOwner(req, res) {
       });
     }
 
-    if (!password || password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
       return res.status(400).json({
         success: false,
         message: 'Password must be at least 8 characters long.',
@@ -63,7 +80,7 @@ async function setupOwner(req, res) {
       });
     }
 
-    const fullName = (name || 'Akash Pandey').trim();
+    const fullName = (typeof name === 'string' && name.trim() ? name : 'Akash Pandey').trim();
     const portalAccess = getPortalAccess('super_admin', true);
 
     // ---------------------------------------------------------------------
@@ -84,14 +101,14 @@ async function setupOwner(req, res) {
 
     let mongoOwnerExists = false;
     if (isMongoConnected()) {
+      // Any existing ERP profile with the designated owner email blocks
+      // bootstrap; otherwise a lower-privileged account could be escalated.
       const existingOwner = await User.findOne({ email: cleanEmail });
-      mongoOwnerExists = Boolean(
-        existingOwner &&
-          (existingOwner.isOwner || existingOwner.role === 'super_admin' || existingOwner.firebaseUid)
-      );
+      mongoOwnerExists = Boolean(existingOwner);
     } else {
       const ownerSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', cleanEmail).get();
-      mongoOwnerExists = !ownerSnap.empty;
+      const ownerLockSnap = await db.collection(COLLECTIONS.USERS).doc('owner_super_admin').get();
+      mongoOwnerExists = !ownerSnap.empty || ownerLockSnap.exists;
     }
 
     if (fbOwnerExists || mongoOwnerExists) {
@@ -108,6 +125,40 @@ async function setupOwner(req, res) {
           'Owner account is already initialized. Use the normal sign-in or password-reset flow instead of owner setup.',
         errorCode: 'OWNER_ALREADY_INITIALIZED',
       });
+    }
+
+    const expectedSetupToken = config.ownerSetupToken;
+    if (config.isProduction && !expectedSetupToken) {
+      await recordSecurityEvent(req, {
+        action: 'OWNER_SETUP_NOT_CONFIGURED',
+        status: 'DENIED',
+        module: 'auth',
+        reason: 'Production owner bootstrap attempted without OWNER_SETUP_TOKEN configured.',
+        details: { email: cleanEmail },
+      });
+      return res.status(503).json({
+        success: false,
+        message: 'Owner setup is disabled until an out-of-band owner setup token is configured.',
+        errorCode: 'OWNER_SETUP_NOT_CONFIGURED',
+      });
+    }
+
+    if (expectedSetupToken) {
+      const providedSetupToken = req.headers['x-owner-setup-token'] || req.body?.setupToken;
+      if (!ownerSetupTokenMatches(providedSetupToken, expectedSetupToken)) {
+        await recordSecurityEvent(req, {
+          action: 'OWNER_SETUP_TOKEN_DENIED',
+          status: 'DENIED',
+          module: 'auth',
+          reason: 'Owner bootstrap attempted without a valid out-of-band setup token.',
+          details: { email: cleanEmail },
+        });
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: A valid owner setup token is required.',
+          errorCode: 'OWNER_SETUP_TOKEN_INVALID',
+        });
+      }
     }
 
     let uid = null;
@@ -128,23 +179,19 @@ async function setupOwner(req, res) {
 
     try {
       if (isMongoConnected()) {
-        mongoUser = await User.findOneAndUpdate(
-          { email: cleanEmail },
-          {
-            firebaseUid: uid || undefined,
-            email: cleanEmail,
-            fullName,
-            role: 'super_admin',
-            isOwner: true,
-            isActive: true,
-            portalAccess,
-            inviteStatus: 'ACTIVE',
-          },
-          { upsert: true, new: true }
-        );
+        mongoUser = await User.create({
+          firebaseUid: uid || undefined,
+          email: cleanEmail,
+          fullName,
+          role: 'super_admin',
+          isOwner: true,
+          isActive: true,
+          portalAccess,
+          inviteStatus: 'ACTIVE',
+        });
         uid = mongoUser.firebaseUid || mongoUser._id.toString();
       } else {
-        uid = uid || `owner_${Date.now()}`;
+        uid = 'owner_super_admin';
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(password, salt);
         await db.collection(COLLECTIONS.USERS).doc(uid).set(
@@ -152,6 +199,7 @@ async function setupOwner(req, res) {
             uid,
             email: cleanEmail,
             name: fullName,
+            fullName,
             role: 'super_admin',
             isOwner: true,
             isActive: true,
@@ -165,6 +213,14 @@ async function setupOwner(req, res) {
     } catch (dbErr) {
       // Do not leave a half-provisioned Firebase owner behind.
       if (createdFbUid) await auth.deleteUser(createdFbUid).catch(() => {});
+      if (dbErr && dbErr.code === 11000) {
+        const duplicateErr = new Error(
+          'Owner account is already initialized. Use the normal sign-in or password-reset flow instead of owner setup.'
+        );
+        duplicateErr.statusCode = 409;
+        duplicateErr.errorCode = 'OWNER_ALREADY_INITIALIZED';
+        throw duplicateErr;
+      }
       throw dbErr;
     }
 
@@ -201,7 +257,14 @@ async function setupOwner(req, res) {
       },
     });
   } catch (error) {
-    console.error('[Setup Owner Error]:', error);
+    console.error('[Setup Owner Error]:', error.message);
+    if (error.statusCode && error.errorCode) {
+      return res.status(error.statusCode).json({
+        success: false,
+        message: publicErrorMessage(error),
+        errorCode: error.errorCode,
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'Failed to complete Super Admin setup.',
@@ -260,7 +323,15 @@ async function resolveIdentifier(req, res) {
     }
 
     if (identifier.includes('@')) {
-      return res.json({ success: true, data: { email: identifier.toLowerCase() } });
+      const email = identifier.toLowerCase();
+      if (!isValidRecipientEmail(email)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid email format.',
+          errorCode: 'VALIDATION_ERROR',
+        });
+      }
+      return res.json({ success: true, data: { email } });
     }
 
     const enr = identifier.toUpperCase();
@@ -304,12 +375,131 @@ async function resolveIdentifier(req, res) {
   }
 }
 
+async function resolveUserFromAcademicProfile({
+  collectionName,
+  codeField,
+  normalizedCode,
+  linkField,
+  allUsersDocs,
+  strategyPrefix,
+}) {
+  let snap = await db.collection(collectionName).where(codeField, '==', normalizedCode).get();
+  let matchedDoc = !snap.empty ? snap.docs[0] : null;
+  if (!matchedDoc) {
+    const allDocsSnap = await db.collection(collectionName).get();
+    matchedDoc =
+      allDocsSnap.docs.find(
+        (d) => String(d.data()?.[codeField] || '').toUpperCase().trim() === normalizedCode
+      ) || null;
+  }
+  if (!matchedDoc) return null;
+
+  const profileData = matchedDoc.data();
+  const profileDocId = matchedDoc.id;
+
+  if (profileData.userId) {
+    const uDoc = await db.collection(COLLECTIONS.USERS).doc(profileData.userId).get();
+    if (uDoc.exists) {
+      return { uid: uDoc.id, userRecord: uDoc.data(), lookupStrategy: `${strategyPrefix}_userId` };
+    }
+  }
+  if (profileData.email) {
+    const targetEmail = String(profileData.email).toLowerCase().trim();
+    const matched = allUsersDocs.find(
+      (d) => String(d.data()?.email || '').toLowerCase().trim() === targetEmail
+    );
+    if (matched) {
+      return { uid: matched.id, userRecord: matched.data(), lookupStrategy: `${strategyPrefix}_email` };
+    }
+  }
+  const byLinkId = await db.collection(COLLECTIONS.USERS).where(linkField, '==', profileDocId).get();
+  if (!byLinkId.empty) {
+    return {
+      uid: byLinkId.docs[0].id,
+      userRecord: byLinkId.docs[0].data(),
+      lookupStrategy: `${strategyPrefix}_linkId`,
+    };
+  }
+  return null;
+}
+
+async function findLocalUserByIdentifier(lookup) {
+  const cleanLookup = String(lookup || '').trim();
+  const normalizedEmail = cleanLookup.toLowerCase();
+  const normalizedCode = cleanLookup.toUpperCase();
+
+  if (!cleanLookup) return { uid: null, userRecord: null, lookupStrategy: 'empty' };
+
+  // 1. Direct exact email match in localDb
+  const emailSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', normalizedEmail).get();
+  if (!emailSnap.empty) {
+    return {
+      uid: emailSnap.docs[0].id,
+      userRecord: emailSnap.docs[0].data(),
+      lookupStrategy: 'localdb_exact_email',
+    };
+  }
+
+  // 2. Normalized (case/whitespace-insensitive) email scan in localDb
+  const allUsersSnap = await db.collection(COLLECTIONS.USERS).get();
+  for (const doc of allUsersSnap.docs) {
+    const data = doc.data();
+    if (String(data?.email || '').toLowerCase().trim() === normalizedEmail) {
+      return {
+        uid: doc.id,
+        userRecord: data,
+        lookupStrategy: 'localdb_normalized_email',
+      };
+    }
+  }
+
+  // 3. Student by enrollmentNumber, then Teacher by employeeCode
+  const profileConfigs = [
+    {
+      collectionName: COLLECTIONS.STUDENTS,
+      codeField: 'enrollmentNumber',
+      linkField: 'studentId',
+      strategyPrefix: 'localdb_student',
+    },
+    {
+      collectionName: COLLECTIONS.TEACHERS,
+      codeField: 'employeeCode',
+      linkField: 'teacherId',
+      strategyPrefix: 'localdb_teacher',
+    },
+  ];
+  for (const cfg of profileConfigs) {
+    const resolved = await resolveUserFromAcademicProfile({
+      ...cfg,
+      normalizedCode,
+      allUsersDocs: allUsersSnap.docs,
+    });
+    if (resolved) return resolved;
+  }
+
+  return { uid: null, userRecord: null, lookupStrategy: 'not_found' };
+}
+
 /**
  * Legacy / Local-Mode Login (ONLY active when Firebase Admin is NOT configured).
  * Hardened: removes plaintext fallback ('password123'/'admin123') and logs failed logins.
  */
 async function login(req, res) {
+  const isDevDiag = config.nodeEnv === 'development' && !config.isProduction;
   try {
+    const authMode = isUsingLiveFirebase()
+      ? 'firebase_admin'
+      : isMongoConnected()
+        ? 'local_jwt_mongodb'
+        : 'local_jwt_localdb';
+
+    if (isDevDiag) {
+      console.log('[AuthLoginDebug] Request received:', {
+        authMode,
+        localDbPath: isMongoConnected() ? null : getDbFilePath(),
+      });
+    }
+
     if (isUsingLiveFirebase()) {
       return res.status(400).json({
         success: false,
@@ -318,10 +508,13 @@ async function login(req, res) {
       });
     }
 
-    const { identifier, email, enrollmentNumber, password } = req.body;
+    const { identifier, email, enrollmentNumber, password } = req.body || {};
     const lookup = (identifier || email || enrollmentNumber || '').trim();
 
     if (!lookup || !password) {
+      if (isDevDiag) {
+        console.log('[AuthLoginDebug] Rejected: missing identifier or password', { authMode });
+      }
       return res.status(400).json({
         success: false,
         message: 'Please provide Email or Enrollment Number, and Password.',
@@ -331,42 +524,42 @@ async function login(req, res) {
 
     let userRecord = null;
     let uid = null;
+    let lookupStrategy = 'none';
 
     if (isMongoConnected()) {
-      let mUser = await User.findOne({ email: lookup.toLowerCase() });
+      let mUser = await User.findOne({ email: lookup.toLowerCase() }).select('+passwordHash');
+      if (mUser) lookupStrategy = 'mongodb_email';
       if (!mUser) {
         const s = await Student.findOne({ enrollmentNumber: lookup.toUpperCase() });
-        if (s?.userId) mUser = await User.findById(s.userId);
-        else if (s?.email) mUser = await User.findOne({ email: s.email });
+        if (s?.userId) {
+          mUser = await User.findById(s.userId).select('+passwordHash');
+          if (mUser) lookupStrategy = 'mongodb_student_userId';
+        } else if (s?.email) {
+          mUser = await User.findOne({ email: s.email }).select('+passwordHash');
+          if (mUser) lookupStrategy = 'mongodb_student_email';
+        }
       }
       if (mUser) {
         uid = mUser._id.toString();
         userRecord = mUser.toObject();
       }
     } else {
-      const emailSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', lookup.toLowerCase()).get();
-      if (!emailSnap.empty) {
-        uid = emailSnap.docs[0].id;
-        userRecord = emailSnap.docs[0].data();
-      } else {
-        const studentSnap = await db.collection(COLLECTIONS.STUDENTS).where('enrollmentNumber', '==', lookup.toUpperCase()).get();
-        if (!studentSnap.empty) {
-          const studentData = studentSnap.docs[0].data();
-          const studentDocId = studentSnap.docs[0].id;
-          if (studentData.userId) {
-            const uDoc = await db.collection(COLLECTIONS.USERS).doc(studentData.userId).get();
-            if (uDoc.exists) { uid = uDoc.id; userRecord = uDoc.data(); }
-          }
-          if (!userRecord && studentData.email) {
-            const uSnap = await db.collection(COLLECTIONS.USERS).where('email', '==', studentData.email.toLowerCase()).get();
-            if (!uSnap.empty) { uid = uSnap.docs[0].id; userRecord = uSnap.docs[0].data(); }
-          }
-          if (!userRecord) {
-            const uSnap = await db.collection(COLLECTIONS.USERS).where('studentId', '==', studentDocId).get();
-            if (!uSnap.empty) { uid = uSnap.docs[0].id; userRecord = uSnap.docs[0].data(); }
-          }
-        }
-      }
+      const localMatch = await findLocalUserByIdentifier(lookup);
+      uid = localMatch.uid;
+      userRecord = localMatch.userRecord;
+      lookupStrategy = localMatch.lookupStrategy;
+    }
+
+    if (isDevDiag) {
+      console.log('[AuthLoginDebug] User lookup result:', {
+        authMode,
+        lookupStrategy,
+        userFound: Boolean(userRecord),
+        uid: uid || null,
+        role: userRecord?.role || null,
+        isActive: userRecord ? userRecord.isActive !== false : null,
+        hasPasswordHash: Boolean(userRecord?.passwordHash),
+      });
     }
 
     if (!userRecord) {
@@ -423,6 +616,14 @@ async function login(req, res) {
     }
 
     const isMatch = await bcrypt.compare(password, userRecord.passwordHash);
+    if (isDevDiag) {
+      console.log('[AuthLoginDebug] Password verification result:', {
+        authMode,
+        uid,
+        passwordMatch: isMatch,
+      });
+    }
+
     if (!isMatch) {
       await recordSecurityEvent(req, {
         action: 'LOGIN_FAILED',
@@ -439,20 +640,29 @@ async function login(req, res) {
       });
     }
 
-    const isOwner = Boolean(userRecord.email === config.ownerEmail || userRecord.isOwner);
+    const isOwner = Boolean(String(userRecord.email || '').toLowerCase().trim() === config.ownerEmail || userRecord.isOwner);
     const role = isOwner ? 'super_admin' : (userRecord.role || 'student');
     const portalAccess = getPortalAccess(role, isOwner, userRecord.portalAccess);
     const displayName = userRecord.fullName || userRecord.name || '';
 
     const token = generateToken({
       uid,
-      email: userRecord.email,
+      email: String(userRecord.email || '').toLowerCase().trim(),
       name: displayName,
       role,
       isOwner,
       teacherId: userRecord.teacherId || null,
       studentId: userRecord.studentId || null,
     });
+
+    if (isDevDiag) {
+      console.log('[AuthLoginDebug] JWT generation result:', {
+        authMode,
+        uid,
+        role,
+        jwtGenerated: Boolean(token),
+      });
+    }
 
     await recordAudit(req, {
       action: 'USER_LOGIN',
@@ -497,12 +707,30 @@ async function login(req, res) {
  */
 async function forgotPassword(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    if (!email) {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!email || !isValidRecipientEmail(email)) {
       return res.status(400).json({
         success: false,
-        message: 'Email address is required.',
+        message: 'A valid email address is required.',
         errorCode: 'VALIDATION_ERROR',
+      });
+    }
+
+    if (!(await ensureDatabaseReady(res))) return;
+
+    // Verify account exists (but don't reveal if it doesn't)
+    const accountCheck = await verifyTargetAccountExists(email);
+    if (!accountCheck.exists) {
+      await recordAudit(req, {
+        action: 'PASSWORD_RESET_REQUESTED',
+        module: 'auth',
+        entityType: 'user',
+        details: { email, reason: accountCheck.reason },
+      });
+      // Generic response to prevent account enumeration
+      return res.json({
+        success: true,
+        message: 'If an active account matches that email, password reset instructions have been issued.',
       });
     }
 
@@ -530,12 +758,40 @@ async function ensureDatabaseReady(res) {
   if (!isMongoConnected()) {
     res.status(503).json({
       success: false,
-      message: 'Authentication database is temporarily unavailable. Please try again later.',
+      message:
+        'Password reset requires a database connection. MongoDB is not connected right now, so no reset token can be stored or verified. Check MONGODB_URI and the database network access, then try again.',
       errorCode: 'MONGODB_UNAVAILABLE',
+      databaseUnavailable: true,
     });
     return false;
   }
   return true;
+}
+
+function isEmailUnconfigured(emailCheck) {
+  return Boolean(
+    !emailCheck?.ready &&
+      (emailCheck.reason === 'EMAIL_NOT_CONFIGURED' || emailCheck.reason === 'SMTP_NOT_CONFIGURED')
+  );
+}
+
+function isProductionEnvironment() {
+  return Boolean(config.isProduction || process.env.NODE_ENV === 'production');
+}
+
+function isEmailUnconfiguredOutsideProduction(emailCheck) {
+  return Boolean(!isProductionEnvironment() && isEmailUnconfigured(emailCheck));
+}
+
+function respondEmailNotConfigured(res) {
+  return res.status(200).json({
+    success: true,
+    emailDelivered: false,
+    emailConfigured: false,
+    devPreview: false,
+    message:
+      'Email delivery is not configured, so no password reset email was sent. Configure RESEND_API_KEY and EMAIL_FROM, or SMTP_HOST, SMTP_USER, and SMTP_PASS, to enable password reset emails.',
+  });
 }
 
 async function ensureSmtpReady(res) {
@@ -555,7 +811,7 @@ async function ensureSmtpReady(res) {
     res.status(503).json({
       success: false,
       message: isUnconfigured
-        ? 'Email service is not configured. Please contact your administrator.'
+        ? 'Email delivery is not configured, so a reset email cannot be sent. Set RESEND_API_KEY + EMAIL_FROM (or SMTP_HOST, SMTP_USER and SMTP_PASS) to enable password reset emails.'
         : 'Email delivery service is temporarily unavailable. Please try again later.',
       errorCode,
     });
@@ -575,7 +831,10 @@ async function verifyTargetAccountExists(email) {
       return { exists: true, mongoUser, firebaseUid: fbUser.uid };
     } catch (fbErr) {
       if (fbErr.code === 'auth/user-not-found') {
-        return { exists: false, reason: 'FIREBASE_USER_NOT_FOUND' };
+        // The active MongoDB profile is the source of truth. An OTP/reset-link
+        // proves ownership of the registered email, so allow the reset to
+        // create the missing Firebase Auth identity with the new password.
+        return { exists: true, mongoUser, firebaseUid: null, firebaseUserMissing: true };
       }
       throw fbErr;
     }
@@ -584,13 +843,47 @@ async function verifyTargetAccountExists(email) {
 }
 
 async function updateAccountPassword(email, newPassword, firebaseUid = null) {
-  let resolvedFbUid = firebaseUid;
+  let resolvedFbUid = firebaseUid || null;
+  let firebasePasswordSynced = false;
+
   if (isUsingLiveFirebase()) {
     if (!resolvedFbUid) {
-      const fbUser = await auth.getUserByEmail(email);
-      resolvedFbUid = fbUser.uid;
+      try {
+        const fbUser = await auth.getUserByEmail(email);
+        resolvedFbUid = fbUser.uid;
+      } catch (fbErr) {
+        if (fbErr.code !== 'auth/user-not-found') throw fbErr;
+      }
     }
-    await auth.updateUser(resolvedFbUid, { password: newPassword });
+
+    if (resolvedFbUid) {
+      try {
+        await auth.updateUser(resolvedFbUid, { password: newPassword });
+        firebasePasswordSynced = true;
+      } catch (fbErr) {
+        if (fbErr.code !== 'auth/user-not-found') throw fbErr;
+        resolvedFbUid = null;
+      }
+    }
+
+    if (!resolvedFbUid) {
+      try {
+        const created = await auth.createUser({
+          email,
+          password: newPassword,
+          emailVerified: true,
+        });
+        resolvedFbUid = created.uid;
+        firebasePasswordSynced = true;
+      } catch (fbErr) {
+        if (fbErr.code !== 'auth/email-already-exists') throw fbErr;
+        const existing = await auth.getUserByEmail(email);
+        resolvedFbUid = existing.uid;
+        await auth.updateUser(resolvedFbUid, { password: newPassword });
+        firebasePasswordSynced = true;
+      }
+    }
+
     await auth.revokeRefreshTokens(resolvedFbUid);
   }
 
@@ -604,7 +897,16 @@ async function updateAccountPassword(email, newPassword, firebaseUid = null) {
     await user.save();
   }
 
-  return resolvedFbUid;
+  // Local fallback JWTs cannot be revoked through Firebase Admin. Invalidate
+  // every previously issued local session for this identity after a password
+  // change while preserving the account's identity, role, and status fields.
+  revokeAllTokensForUser({
+    uid: user && user._id ? user._id.toString() : null,
+    firebaseUid: resolvedFbUid || (user && user.firebaseUid) || null,
+    email,
+  });
+
+  return { firebaseUid: resolvedFbUid, firebasePasswordSynced };
 }
 
 /**
@@ -614,8 +916,8 @@ async function updateAccountPassword(email, newPassword, firebaseUid = null) {
  */
 async function sendResetLink(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!email || !isValidRecipientEmail(email)) {
       return res.status(400).json({
         success: false,
         message: 'A valid email address is required.',
@@ -624,7 +926,15 @@ async function sendResetLink(req, res) {
     }
 
     if (!(await ensureDatabaseReady(res))) return;
-    if (!(await ensureSmtpReady(res))) return;
+
+    // Check email readiness up front. If no email provider is configured we
+    // must never claim delivery or return a direct reset link. Non-production
+    // returns a clear status message; production requires a real provider.
+    const emailCheck = await verifyEmailConnection();
+    if (isEmailUnconfiguredOutsideProduction(emailCheck)) {
+      return respondEmailNotConfigured(res);
+    }
+    if (!emailCheck.ready && !(await ensureSmtpReady(res))) return;
 
     // Rate limit: check for recent reset link sent to this email (correct purpose: password_reset_token)
     const recentLink = await Otp.findOne({
@@ -647,24 +957,25 @@ async function sendResetLink(req, res) {
       });
     }
 
-    // Preserve account-enumeration protection: do not reveal if email is absent/inactive
-    const existingUser = await User.findOne({ email }).select('_id isActive');
-    if (!existingUser || existingUser.isActive === false) {
+    // Verify account exists in MongoDB and/or Firebase Auth
+    const accountCheck = await verifyTargetAccountExists(email);
+    if (!accountCheck.exists) {
       await recordAudit(req, {
         action: 'PASSWORD_RESET_LINK_IGNORED',
         module: 'auth',
         entityType: 'user',
-        details: { email, reason: existingUser ? 'INACTIVE' : 'NOT_FOUND' },
+        details: { email, reason: accountCheck.reason },
       });
+      // Generic response to prevent account enumeration
       return res.json({
         success: true,
-        message: 'If an account with that email exists, a password reset link has been sent. Please check your inbox.',
+        message: 'If an account with that email exists, a password reset link has been sent for delivery. Please check your inbox (and spam folder).',
       });
     }
 
     const rawToken = generateResetToken();
     const tokenHash = hashResetToken(rawToken);
-    const resetLink = `${config.appBaseUrl}/reset-password?token=${rawToken}`;
+    const resetLink = `${config.appBaseUrl}/reset-password?token=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
     const lastSentAt = new Date();
 
@@ -719,7 +1030,9 @@ async function sendResetLink(req, res) {
 
     return res.json({
       success: true,
-      message: 'If an account with that email exists, a password reset link has been sent. Please check your inbox.',
+      emailDelivered: true,
+      devPreview: false,
+      message: 'If an account with that email exists, a password reset link has been sent for delivery. Please check your inbox (and spam folder).',
     });
   } catch (error) {
     console.error('[Send Reset Link Error]:', error.message);
@@ -737,10 +1050,10 @@ async function sendResetLink(req, res) {
  */
 async function resetPasswordWithLink(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    const newPassword = String(req.body.newPassword || '');
-    const confirmPassword = String(req.body.confirmPassword || '');
-    const resetToken = String(req.body.token || '').trim();
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    const resetToken = String(req.body?.token || '').trim();
 
     if (!email || !newPassword || !confirmPassword || !resetToken) {
       return res.status(400).json({
@@ -815,7 +1128,7 @@ async function resetPasswordWithLink(req, res) {
       });
     }
 
-    const firebaseUid = await updateAccountPassword(email, newPassword, accountCheck.firebaseUid);
+    const passwordUpdate = await updateAccountPassword(email, newPassword, accountCheck.firebaseUid);
 
     await Otp.updateMany(
       { email, purpose: 'password_reset_token', consumed: false },
@@ -826,7 +1139,11 @@ async function resetPasswordWithLink(req, res) {
       action: 'PASSWORD_RESET_LINK_COMPLETED',
       module: 'auth',
       entityType: 'user',
-      details: { email, firebaseUid },
+      details: {
+        email,
+        firebaseUid: passwordUpdate.firebaseUid,
+        firebasePasswordSynced: passwordUpdate.firebasePasswordSynced,
+      },
     });
 
     return res.json({
@@ -884,6 +1201,11 @@ async function getCurrentUser(req, res) {
 
 async function logout(req, res) {
   try {
+    if (!isUsingLiveFirebase()) {
+      const authHeader = req.headers.authorization || '';
+      const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (rawToken) revokeToken(rawToken);
+    }
     if (req.user) {
       await recordAudit(req, {
         action: 'USER_LOGOUT',
@@ -912,8 +1234,8 @@ async function logout(req, res) {
  */
 async function sendOtp(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    if (!email || !isValidRecipientEmail(email)) {
       return res.status(400).json({
         success: false,
         message: 'A valid email address is required.',
@@ -922,7 +1244,12 @@ async function sendOtp(req, res) {
     }
 
     if (!(await ensureDatabaseReady(res))) return;
-    if (!(await ensureSmtpReady(res))) return;
+
+    const emailCheck = await verifyEmailConnection();
+    if (isEmailUnconfiguredOutsideProduction(emailCheck)) {
+      return respondEmailNotConfigured(res);
+    }
+    if (!emailCheck.ready && !(await ensureSmtpReady(res))) return;
 
     // Rate limit: check for recent OTP sent to this email
     const recentOtp = await Otp.findOne({
@@ -945,18 +1272,19 @@ async function sendOtp(req, res) {
       });
     }
 
-    // Preserve account-enumeration protection: do not send real email to unknown/inactive accounts
-    const user = await User.findOne({ email }).select('_id isActive');
-    if (!user || user.isActive === false) {
+    // Verify account exists in MongoDB and/or Firebase Auth
+    const accountCheck = await verifyTargetAccountExists(email);
+    if (!accountCheck.exists) {
       await recordAudit(req, {
         action: 'PASSWORD_RESET_OTP_IGNORED',
         module: 'auth',
         entityType: 'user',
-        details: { email, reason: user ? 'INACTIVE' : 'NOT_FOUND' },
+        details: { email, reason: accountCheck.reason },
       });
+      // Generic response to prevent account enumeration
       return res.json({
         success: true,
-        message: 'If an account with that email exists, a 6-digit OTP has been sent. Please check your inbox.',
+        message: 'If an account with that email exists, a 6-digit OTP has been sent for delivery. Please check your inbox (and spam folder).',
       });
     }
 
@@ -1016,7 +1344,9 @@ async function sendOtp(req, res) {
 
     return res.json({
       success: true,
-      message: 'If an account with that email exists, a 6-digit OTP has been sent. Please check your inbox.',
+      emailDelivered: true,
+      devPreview: false,
+      message: 'If an account with that email exists, a 6-digit OTP has been sent for delivery. Please check your inbox (and spam folder).',
     });
   } catch (error) {
     console.error('[Send OTP Error]:', error.message);
@@ -1034,8 +1364,8 @@ async function sendOtp(req, res) {
  */
 async function verifyOtpHandler(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    const otp = String(req.body.otp || '').trim();
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    const otp = String(req.body?.otp || '').trim();
 
     if (!email || !otp) {
       return res.status(400).json({
@@ -1216,10 +1546,10 @@ async function verifyOtpHandler(req, res) {
  */
 async function resetPassword(req, res) {
   try {
-    const email = String(req.body.email || '').toLowerCase().trim();
-    const newPassword = String(req.body.newPassword || '');
-    const confirmPassword = String(req.body.confirmPassword || '');
-    const resetToken = String(req.body.resetToken || '');
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    const resetToken = String(req.body?.resetToken || '');
 
     if (!email || !newPassword || !confirmPassword || !resetToken) {
       return res.status(400).json({
@@ -1302,13 +1632,17 @@ async function resetPassword(req, res) {
       });
     }
 
-    const firebaseUid = await updateAccountPassword(email, newPassword, accountCheck.firebaseUid);
+    const passwordUpdate = await updateAccountPassword(email, newPassword, accountCheck.firebaseUid);
 
     await recordAudit(req, {
       action: 'PASSWORD_RESET_COMPLETED',
       module: 'auth',
       entityType: 'user',
-      details: { email, firebaseUid },
+      details: {
+        email,
+        firebaseUid: passwordUpdate.firebaseUid,
+        firebasePasswordSynced: passwordUpdate.firebasePasswordSynced,
+      },
     });
 
     return res.json({

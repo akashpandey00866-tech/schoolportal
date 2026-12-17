@@ -39,5 +39,8 @@ const promotionRequestSchema = new mongoose.Schema(
 );
 
 promotionRequestSchema.index({ status: 1, createdAt: -1 });
+promotionRequestSchema.index({ teacherId: 1, status: 1, createdAt: -1 });
+promotionRequestSchema.index({ currentSessionId: 1, targetSessionId: 1, status: 1 });
+promotionRequestSchema.index({ currentClassId: 1, targetClassId: 1, status: 1 });
 
 module.exports = mongoose.model('PromotionRequest', promotionRequestSchema);

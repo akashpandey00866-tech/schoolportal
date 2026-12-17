@@ -1,4 +1,5 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
 const AuditLog = require('../models/AuditLog');
 const { recordSecurityEvent } = require('../services/auditService');
@@ -128,7 +129,7 @@ async function getAuditLogs(req, res) {
       data: paged,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -180,7 +181,7 @@ async function exportAuditLogs(req, res) {
     res.setHeader('Content-Disposition', `attachment; filename="audit_logs_${Date.now()}.csv"`);
     return res.send(csv);
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

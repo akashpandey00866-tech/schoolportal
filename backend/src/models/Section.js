@@ -39,5 +39,7 @@ const sectionSchema = new mongoose.Schema(
 );
 
 sectionSchema.index({ classId: 1, name: 1 }, { unique: true });
+sectionSchema.index({ classId: 1, isActive: 1 });
+sectionSchema.index({ classTeacherId: 1, isActive: 1 });
 
 module.exports = mongoose.model('Section', sectionSchema);

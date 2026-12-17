@@ -9,15 +9,12 @@ import {
 } from 'firebase/auth';
 import api from '../services/api';
 import { firebaseAuth, isFirebaseConfigured } from '../config/firebase';
+import { getAllowedPortals, getDefaultPortalForUser } from '../components/erp/portalRoutes';
 
 const AuthContext = createContext();
 
 function resolveDefaultPortal(user) {
-  if (!user) return 'student';
-  if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return 'admin';
-  if (user.role === 'accounts_admin' || user.role === 'accounts_staff') return 'accounts';
-  if (user.role === 'teacher') return 'teacher';
-  return 'student';
+  return getDefaultPortalForUser(user) || 'student';
 }
 
 function friendlyFirebaseAuthError(err) {
@@ -42,6 +39,18 @@ function friendlyFirebaseAuthError(err) {
       return 'This sign-in method is not enabled for the project. Contact the administrator.';
     default:
       return err?.response?.data?.message || err?.message || 'Authentication failed. Please try again.';
+  }
+}
+
+async function resolveBackendFirebaseMode() {
+  try {
+    const res = await api.get('/health', { validateStatus: () => true });
+    const mode = res.data?.services?.firebase?.mode;
+    if (mode === 'firebase_admin') return 'firebase_admin';
+    if (mode === 'jwt_fallback') return 'jwt_fallback';
+    return 'unknown';
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -87,18 +96,33 @@ export function AuthProvider({ children }) {
             localStorage.setItem('user', JSON.stringify(res.data.user));
             const defaultPortal = resolveDefaultPortal(res.data.user);
             const savedPortal = localStorage.getItem('active_portal');
-            const allowed = res.data.user.portalAccess || [defaultPortal];
+            const allowed = getAllowedPortals(res.data.user);
             const nextPortal =
-              savedPortal && (res.data.user.isOwner || res.data.user.role === 'super_admin' || allowed.includes(savedPortal))
+              savedPortal && allowed.includes(savedPortal)
                 ? savedPortal
                 : defaultPortal;
             setActivePortal(nextPortal);
             localStorage.setItem('active_portal', nextPortal);
           }
         } catch (err) {
-          console.warn('[AuthContext] Session expired or invalid:', err.message);
-          if (!cancelled) {
-            await clearSessionState();
+          const status = err?.response?.status;
+          const errorCode = err?.response?.data?.errorCode;
+          const sessionRejected =
+            status === 401 ||
+            status === 403 ||
+            errorCode === 'AUTH_TOKEN_INVALID' ||
+            errorCode === 'AUTH_TOKEN_MISSING' ||
+            errorCode === 'USER_NOT_PROVISIONED';
+
+          if (sessionRejected) {
+            console.warn('[AuthContext] Session expired or invalid:', err.message);
+            if (!cancelled) {
+              await clearSessionState();
+            }
+          } else {
+            // A transient network/server failure must not sign the user out.
+            // Keep the cached session and let the next request retry.
+            console.warn('[AuthContext] Could not verify session right now; keeping cached session:', err.message);
           }
         }
       }
@@ -124,13 +148,61 @@ export function AuthProvider({ children }) {
   const login = async (identifier, password) => {
     const cleanIdentifier = String(identifier || '').trim();
 
-    if (isFirebaseConfigured && firebaseAuth) {
+    const loginWithBackend = async () => {
+      // Local JWT backend login. Also used when the browser has Firebase Web
+      // config but the backend is running in local JWT mode.
+      try {
+        const res = await api.post('/auth/login', { identifier: cleanIdentifier, password });
+        if (res.data.success) {
+          // Never keep a previous session's identity around after a fresh sign-in.
+          localStorage.removeItem('user');
+          const { token: receivedToken, user: receivedUser } = res.data;
+          setToken(receivedToken);
+          setUser(receivedUser);
+          localStorage.setItem('token', receivedToken);
+          localStorage.setItem('user', JSON.stringify(receivedUser));
+
+          const initialPortal = resolveDefaultPortal(receivedUser);
+          setActivePortal(initialPortal);
+          localStorage.setItem('active_portal', initialPortal);
+          return { success: true, user: receivedUser, initialPortal };
+        }
+        await clearSessionState();
+        return {
+          success: false,
+          message: res.data?.message || 'Login failed.',
+          errorCode: res.data?.errorCode,
+          needsSetup: Boolean(res.data?.needsSetup),
+        };
+      } catch (err) {
+        // Clear any stale token so the next attempt starts clean.
+        await clearSessionState();
+        const status = err?.response?.status;
+        const message =
+          err?.response?.data?.message ||
+          (status ? 'Login failed. Please check your credentials.' : 'Unable to reach the server. Please try again.');
+        return {
+          success: false,
+          message,
+          errorCode: err?.response?.data?.errorCode,
+          needsSetup: Boolean(err?.response?.data?.needsSetup),
+        };
+      }
+    };
+
+    const backendFirebaseMode = await resolveBackendFirebaseMode();
+    const useFirebaseClient =
+      isFirebaseConfigured && firebaseAuth && backendFirebaseMode !== 'jwt_fallback';
+
+    let firebaseFailure = null;
+    if (useFirebaseClient) {
       try {
         // Resolve email from enrollment number if needed
         let emailToSignIn = cleanIdentifier;
         if (!cleanIdentifier.includes('@')) {
           const resolveRes = await api.post('/auth/resolve-identifier', { identifier: cleanIdentifier });
           if (!resolveRes.data?.success || !resolveRes.data?.data?.email) {
+            await clearSessionState();
             return { success: false, message: 'Enrollment number not found.' };
           }
           emailToSignIn = resolveRes.data.data.email;
@@ -155,30 +227,37 @@ export function AuthProvider({ children }) {
           localStorage.setItem('active_portal', initialPortal);
           return { success: true, user: receivedUser, initialPortal };
         }
+
+        firebaseFailure = {
+          success: false,
+          message: sessionRes.data?.message || 'Session exchange failed.',
+          errorCode: sessionRes.data?.errorCode,
+        };
         await clearSessionState();
-        return { success: false, message: sessionRes.data?.message || 'Session exchange failed.' };
+        if (backendFirebaseMode === 'firebase_admin') {
+          return firebaseFailure;
+        }
       } catch (err) {
         // Never leave a Firebase session alive after a failed portal exchange.
         await clearSessionState();
-        return { success: false, message: friendlyFirebaseAuthError(err), errorCode: err?.response?.data?.errorCode };
+        firebaseFailure = {
+          success: false,
+          message: friendlyFirebaseAuthError(err),
+          errorCode: err?.response?.data?.errorCode,
+        };
+        if (backendFirebaseMode === 'firebase_admin') {
+          return firebaseFailure;
+        }
       }
     }
 
-    // Local JWT fallback when Firebase client credentials are not configured
-    const res = await api.post('/auth/login', { identifier: cleanIdentifier, password });
-    if (res.data.success) {
-      const { token: receivedToken, user: receivedUser } = res.data;
-      setToken(receivedToken);
-      setUser(receivedUser);
-      localStorage.setItem('token', receivedToken);
-      localStorage.setItem('user', JSON.stringify(receivedUser));
-
-      const initialPortal = resolveDefaultPortal(receivedUser);
-      setActivePortal(initialPortal);
-      localStorage.setItem('active_portal', initialPortal);
-      return { success: true, user: receivedUser, initialPortal };
+    // Backend JWT fallback when Firebase client auth is unavailable or when the
+    // backend runs in local JWT mode despite frontend Firebase Web config.
+    const backendResult = await loginWithBackend();
+    if (firebaseFailure && backendResult.errorCode === 'FIREBASE_AUTH_REQUIRED') {
+      return firebaseFailure;
     }
-    return { success: false, message: res.data.message };
+    return backendResult;
   };
 
   const loginWithGoogle = async () => {
@@ -316,15 +395,10 @@ export function AuthProvider({ children }) {
   };
 
   const switchPortal = (portalName) => {
-    if (user?.isOwner || user?.role === 'super_admin') {
-      setActivePortal(portalName);
-      localStorage.setItem('active_portal', portalName);
-      return;
-    }
-    if (user?.portalAccess?.includes(portalName)) {
-      setActivePortal(portalName);
-      localStorage.setItem('active_portal', portalName);
-    }
+    if (!getAllowedPortals(user).includes(portalName)) return false;
+    setActivePortal(portalName);
+    localStorage.setItem('active_portal', portalName);
+    return true;
   };
 
   const isSuperAdmin = Boolean(user?.isOwner || user?.role === 'super_admin');

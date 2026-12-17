@@ -1,8 +1,81 @@
 const { db, COLLECTIONS } = require('../config/firebase');
+const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const PromotionRequest = require('../models/PromotionRequest');
 const Student = require('../models/Student');
-const { recordAudit } = require('../services/auditService');
+const Teacher = require('../models/Teacher');
+const mongoose = require('mongoose');
+const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { validateStudentsInScope, normalizeId, studentMatchesScope } = require('../services/studentMembershipService');
+
+async function verifyTeacherPromotionScope(user, classId, sectionId = null) {
+  if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return true;
+  if (user.role !== 'teacher' || !user.teacherId) return false;
+
+  const teacherId = normalizeId(user.teacherId);
+  let teacherData = null;
+  if (isMongoConnected()) {
+    let teacher = null;
+    if (mongoose.isValidObjectId(teacherId)) {
+      teacher = await Teacher.findById(teacherId);
+    }
+    if (!teacher) teacher = await Teacher.findOne({ legacyId: teacherId });
+    teacherData = teacher ? teacher.toObject() : null;
+  } else {
+    const teacherSnap = await db.collection(COLLECTIONS.TEACHERS).doc(teacherId).get();
+    teacherData = teacherSnap.exists ? teacherSnap.data() : null;
+  }
+  if (!teacherData) return false;
+
+  return (teacherData.assignedClasses || []).some((ac) => {
+    const classMatch = normalizeId(ac.classId) === normalizeId(classId);
+    const sectionMatch = sectionId ? normalizeId(ac.sectionId) === normalizeId(sectionId) : true;
+    return classMatch && sectionMatch;
+  });
+}
+
+async function validatePromotionStudents(req, studentIds, scope, stage) {
+  const membership = await validateStudentsInScope(studentIds, {
+    classId: scope.classId,
+    sectionId: scope.sectionId,
+    sessionId: scope.sessionId,
+  });
+  if (membership.ok) return null;
+
+  await recordSecurityEvent(req, {
+    action: 'CROSS_CLASS_PROMOTION_REJECTED',
+    status: 'DENIED',
+    module: 'promotions',
+    stage,
+    reason: 'Promotion request referenced students outside the submitted class/section/session scope.',
+    details: {
+      classId: scope.classId || null,
+      sectionId: scope.sectionId || null,
+      sessionId: scope.sessionId || null,
+      missingCount: membership.missing.length,
+      mismatchedCount: membership.mismatched.length,
+    },
+  });
+
+  if (membership.missing.length > 0) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        message: 'One or more students in the promotion request could not be found.',
+        errorCode: 'INVALID_STUDENT_REFERENCE',
+      },
+    };
+  }
+  return {
+    status: 403,
+    body: {
+      success: false,
+      message: 'Promotion students must belong to the request class, section, and session.',
+      errorCode: 'STUDENT_OUTSIDE_CLASS_SCOPE',
+    },
+  };
+}
 
 async function getPromotions(req, res) {
   try {
@@ -27,7 +100,7 @@ async function getPromotions(req, res) {
 
     return res.json({ success: true, count: requests.length, data: requests });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -51,6 +124,44 @@ async function createPromotionRequest(req, res) {
       });
     }
 
+    const normalizedStudentIds = [];
+    for (const rawId of studentIds) {
+      const normalized = normalizeId(rawId).trim();
+      if (!normalized) {
+        return res.status(400).json({
+          success: false,
+          message: 'studentIds must contain valid student identifiers.',
+          errorCode: 'INVALID_STUDENT_REFERENCE',
+        });
+      }
+      if (!normalizedStudentIds.includes(normalized)) normalizedStudentIds.push(normalized);
+    }
+
+    const teacherAllowed = await verifyTeacherPromotionScope(req.user, currentClassId, currentSectionId || null);
+    if (!teacherAllowed) {
+      await recordSecurityEvent(req, {
+        action: 'UNAUTHORIZED_PROMOTION_REQUEST',
+        status: 'DENIED',
+        module: 'promotions',
+        reason: 'Teacher attempted to create a promotion request for an unassigned class/section.',
+        details: { currentClassId, currentSectionId: currentSectionId || null },
+      });
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You are not assigned to this class or section.',
+        errorCode: 'TEACHER_NOT_ASSIGNED',
+      });
+    }
+
+    const rejected = await validatePromotionStudents(req, normalizedStudentIds, {
+      classId: currentClassId,
+      sectionId: currentSectionId || null,
+      sessionId: currentSessionId || null,
+    }, 'create');
+    if (rejected) {
+      return res.status(rejected.status).json(rejected.body);
+    }
+
     if (isMongoConnected()) {
       const created = await PromotionRequest.create({
         teacherId: req.user.teacherId || null,
@@ -62,7 +173,7 @@ async function createPromotionRequest(req, res) {
         currentSectionId: currentSectionId || null,
         targetClassId,
         targetSectionId: targetSectionId || null,
-        studentIds,
+        studentIds: normalizedStudentIds,
         reason: reason || 'Annual Academic Promotion',
         status: 'PENDING',
       });
@@ -72,12 +183,12 @@ async function createPromotionRequest(req, res) {
         module: 'promotions',
         entityType: 'promotionRequest',
         entityId: created._id.toString(),
-        newValues: { studentCount: studentIds.length, targetClassId },
+        newValues: { studentCount: normalizedStudentIds.length, targetClassId },
       });
 
       return res.status(201).json({
         success: true,
-        message: `Promotion request for ${studentIds.length} student(s) submitted to Admin.`,
+        message: `Promotion request for ${normalizedStudentIds.length} student(s) submitted to Admin.`,
         data: created.toJSON(),
       });
     }
@@ -92,7 +203,7 @@ async function createPromotionRequest(req, res) {
       currentSectionId: currentSectionId || null,
       targetClassId,
       targetSectionId: targetSectionId || null,
-      studentIds,
+      studentIds: normalizedStudentIds,
       reason: reason || 'Annual Academic Promotion',
       status: 'PENDING',
       createdAt: new Date().toISOString(),
@@ -105,16 +216,16 @@ async function createPromotionRequest(req, res) {
       module: 'promotions',
       entityType: 'promotionRequest',
       entityId: docRef.id,
-      newValues: { requestId: docRef.id, studentCount: studentIds.length, targetClassId },
+      newValues: { requestId: docRef.id, studentCount: normalizedStudentIds.length, targetClassId },
     });
 
     return res.status(201).json({
       success: true,
-      message: `Promotion request for ${studentIds.length} student(s) submitted to Admin.`,
-      data: { id: docRef.id, ...requestData },
+      message: `Promotion request for ${normalizedStudentIds.length} student(s) submitted to Admin.`,
+      data: { requestId: docRef.id, id: docRef.id, ...requestData },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
@@ -132,10 +243,36 @@ async function approvePromotion(req, res) {
         return res.status(400).json({ success: false, message: `Request is already ${promo.status}.` });
       }
 
+      const promoStudentIds = Array.isArray(promo.studentIds) ? promo.studentIds : [];
+      const rejected = await validatePromotionStudents(req, promoStudentIds, {
+        classId: promo.currentClassId,
+        sectionId: promo.currentSectionId || null,
+        sessionId: promo.currentSessionId || null,
+      }, 'approve');
+      if (rejected) {
+        return res.status(rejected.status).json(rejected.body);
+      }
+
       await withMongoTransaction(async (session) => {
-        for (const studentId of promo.studentIds) {
-          const stu = await Student.findById(studentId, null, session ? { session } : {});
-          if (!stu) continue;
+        const opts = session ? { session } : {};
+        for (const studentId of promoStudentIds) {
+          const stu = await Student.findById(studentId, null, opts);
+          if (!stu) {
+            const err = new Error('A student in this promotion request no longer exists.');
+            err.statusCode = 400;
+            err.errorCode = 'INVALID_STUDENT_REFERENCE';
+            throw err;
+          }
+          if (!studentMatchesScope(stu, {
+            classId: promo.currentClassId,
+            sectionId: promo.currentSectionId || null,
+            sessionId: promo.currentSessionId || null,
+          })) {
+            const err = new Error('A student no longer belongs to the request class, section, or session.');
+            err.statusCode = 403;
+            err.errorCode = 'STUDENT_OUTSIDE_CLASS_SCOPE';
+            throw err;
+          }
           stu.classId = promo.targetClassId;
           stu.sectionId = promo.targetSectionId || null;
           stu.sessionId = promo.targetSessionId;
@@ -186,9 +323,19 @@ async function approvePromotion(req, res) {
       return res.status(400).json({ success: false, message: `Request is already ${promo.status}.` });
     }
 
+    const promoStudentIds = Array.isArray(promo.studentIds) ? promo.studentIds : [];
+    const rejected = await validatePromotionStudents(req, promoStudentIds, {
+      classId: promo.currentClassId,
+      sectionId: promo.currentSectionId || null,
+      sessionId: promo.currentSessionId || null,
+    }, 'approve');
+    if (rejected) {
+      return res.status(rejected.status).json(rejected.body);
+    }
+
     const batch = db.batch();
 
-    for (const studentId of promo.studentIds) {
+    for (const studentId of promoStudentIds) {
       const studentRef = db.collection(COLLECTIONS.STUDENTS).doc(studentId);
       const sSnap = await studentRef.get();
       if (!sSnap.exists) continue;
@@ -206,9 +353,9 @@ async function approvePromotion(req, res) {
       };
 
       batch.update(studentRef, {
-        currentClassId: promo.targetClassId,
-        currentSectionId: promo.targetSectionId || null,
-        currentSessionId: promo.targetSessionId,
+        classId: promo.targetClassId,
+        sectionId: promo.targetSectionId || null,
+        sessionId: promo.targetSessionId,
         history: [...currentHistory, newHistoryEntry],
         updatedAt: now,
       });
@@ -233,10 +380,14 @@ async function approvePromotion(req, res) {
 
     return res.json({
       success: true,
-      message: `Promotion approved. ${promo.studentIds.length} student(s) successfully promoted to the target class.`,
+      message: `Promotion approved. ${promoStudentIds.length} student(s) successfully promoted to the target class.`,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: publicErrorMessage(error),
+      ...(error.errorCode ? { errorCode: error.errorCode } : {}),
+    });
   }
 }
 
@@ -311,7 +462,7 @@ async function rejectPromotion(req, res) {
       message: 'Promotion request has been rejected.',
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 
