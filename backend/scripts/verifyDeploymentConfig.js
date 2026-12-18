@@ -79,6 +79,7 @@ async function main() {
       },
       email: {
         EMAIL_PROVIDER: isSet('EMAIL_PROVIDER'),
+        BREVO_API_KEY: isSet('BREVO_API_KEY'),
         RESEND_API_KEY: isSet('RESEND_API_KEY'),
         EMAIL_FROM: isSet('EMAIL_FROM'),
         EMAIL_TIMEOUT_MS: isSet('EMAIL_TIMEOUT_MS'),
@@ -112,20 +113,24 @@ async function main() {
       Number.isFinite(config.smtp.port) &&
       config.smtp.port > 0
   );
+  const brevoConfigured = Boolean(isSet('BREVO_API_KEY') && config.email.from);
   const resendConfigured = Boolean(config.email.resendApiKey && config.email.from);
   let effectiveProvider;
-  if (config.isProduction) effectiveProvider = 'resend';
+  if (config.isProduction) effectiveProvider = explicitProvider === 'brevo' && isSet('BREVO_API_KEY') ? 'brevo' : 'resend';
+  else if (explicitProvider === 'brevo') effectiveProvider = 'brevo';
   else if (explicitProvider === 'resend') effectiveProvider = 'resend';
   else if (explicitProvider === 'smtp') effectiveProvider = 'smtp';
   else if (smtpComplete) effectiveProvider = 'smtp';
+  else if (brevoConfigured) effectiveProvider = 'brevo';
   else effectiveProvider = resendConfigured ? 'resend' : 'smtp';
 
   report.email = {
     explicitProvider: explicitProvider || 'unset',
+    brevoConfigured,
     resendConfigured,
     smtpComplete,
     effectiveDeliveryProvider: effectiveProvider,
-    // Production now always uses Resend HTTPS; SMTP_* values are ignored there.
+    // Production uses Brevo or Resend HTTPS; SMTP_* values are ignored there.
     renderFreeSmtpBlockedRisk: null,
   };
   if (config.isProduction && smtpComplete) {

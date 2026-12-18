@@ -218,11 +218,17 @@ function resolveDeliveryEmailProvider() {
     return 'resend';
   }
 
+  const explicit = String(config.email?.provider || '').trim().toLowerCase();
+  const brevoApiKey = String(config.email?.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
+
   if (isProductionRuntime()) {
+    if (explicit === 'brevo' && brevoApiKey) {
+      return 'brevo';
+    }
     return 'resend';
   }
 
-  const explicit = String(config.email?.provider || '').trim().toLowerCase();
+  if (explicit === 'brevo') return 'brevo';
   if (explicit === 'resend') return 'resend';
   if (explicit === 'smtp') return 'smtp';
 
@@ -231,6 +237,9 @@ function resolveDeliveryEmailProvider() {
     return 'smtp';
   }
 
+  if (brevoApiKey && config.email?.from) {
+    return 'brevo';
+  }
   if (config.email?.resendApiKey && config.email?.from) {
     return 'resend';
   }
@@ -324,10 +333,49 @@ function getSmtpConfigStatus() {
   };
 }
 
+function getBrevoConfigStatus() {
+  const emailCfg = config.email || {};
+  const brevoApiKey = String(emailCfg.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
+  const missing = [];
+  if (!brevoApiKey) missing.push('BREVO_API_KEY');
+  if (!emailCfg.from) missing.push('EMAIL_FROM');
+
+  if (missing.length > 0) {
+    return {
+      provider: 'brevo',
+      configured: false,
+      mock: false,
+      missing,
+      reason: 'EMAIL_NOT_CONFIGURED',
+    };
+  }
+
+  const senderEmail = extractSenderAddress(emailCfg.from);
+  if (!isValidEmailAddress(senderEmail)) {
+    return {
+      provider: 'brevo',
+      configured: false,
+      mock: false,
+      missing: ['EMAIL_FROM'],
+      reason: 'INVALID_EMAIL_FROM',
+    };
+  }
+
+  return {
+    provider: 'brevo',
+    configured: true,
+    mock: false,
+    missing: [],
+  };
+}
+
 function getEmailConfigStatus() {
   const provider = resolveDeliveryEmailProvider();
   if (provider === 'mock') {
     return { provider: 'mock', configured: true, mock: true, missing: [] };
+  }
+  if (provider === 'brevo') {
+    return getBrevoConfigStatus();
   }
   if (provider === 'resend') {
     return getResendConfigStatus();
@@ -337,7 +385,7 @@ function getEmailConfigStatus() {
 
 function getConfiguredFromAddress() {
   const provider = resolveDeliveryEmailProvider();
-  if (provider === 'resend') {
+  if (provider === 'brevo' || provider === 'resend') {
     return (config.email && config.email.from) || '';
   }
   return (config.smtp && config.smtp.from) || (config.email && config.email.from) || 'no-reply@schoolportal.local';
@@ -887,6 +935,152 @@ function getTransporter() {
  * Verify active email transport configuration and live connectivity.
  * In production, uses Resend HTTPS API only; locally falls back to SMTP only if Resend is not configured.
  */
+function parseSenderIdentity(fromValue) {
+  const raw = String(fromValue || '').trim();
+  const match = raw.match(/^\s*"?([^"<>]+?)"?\s*<([^<>]+)>\s*$/);
+  if (match) {
+    return {
+      name: sanitizeHeaderValue(match[1]) || 'School Portal',
+      email: String(match[2]).trim().toLowerCase(),
+    };
+  }
+  const email = extractSenderAddress(raw);
+  return {
+    name: 'School Portal',
+    email,
+  };
+}
+
+function getBrevoErrorReason(statusCode, errorCode) {
+  const code = String(errorCode || '').toLowerCase();
+  if (statusCode === 401 || statusCode === 403 || code === 'unauthorized' || code === 'invalid_api_key') {
+    return 'BREVO_AUTH_FAILED';
+  }
+  if (statusCode === 400 || statusCode === 404 || statusCode === 422 || code === 'invalid_parameter' || code === 'missing_parameter') {
+    return 'BREVO_VALIDATION_ERROR';
+  }
+  if (statusCode === 429 || code === 'too_many_requests') {
+    return 'BREVO_RATE_LIMITED';
+  }
+  if (statusCode >= 500) {
+    return 'BREVO_SERVER_ERROR';
+  }
+  return 'BREVO_SEND_FAILED';
+}
+
+async function verifyBrevoConnection() {
+  const status = getBrevoConfigStatus();
+  if (!status.configured) {
+    return {
+      success: false,
+      ready: false,
+      provider: 'brevo',
+      reason: status.reason || 'EMAIL_NOT_CONFIGURED',
+      missing: status.missing,
+    };
+  }
+  return {
+    success: true,
+    ready: true,
+    provider: 'brevo',
+    mock: false,
+  };
+}
+
+async function sendViaBrevo(mailOptions) {
+  const status = getBrevoConfigStatus();
+  if (!status.configured) {
+    return {
+      sent: false,
+      provider: 'brevo',
+      reason: status.reason || 'EMAIL_NOT_CONFIGURED',
+      missing: status.missing,
+      error: status.missing?.length
+        ? `Missing Brevo configuration: ${status.missing.join(', ')}`
+        : 'Brevo email delivery is not configured.',
+    };
+  }
+
+  const fromAddress = mailOptions.from || getConfiguredFromAddress();
+  const recipient = String(mailOptions.to || '').trim();
+  if (!fromAddress || !recipient) {
+    return { sent: false, provider: 'brevo', reason: 'MISSING_PARAMETERS' };
+  }
+
+  const sender = parseSenderIdentity(fromAddress);
+  const apiKey = String(config.email?.brevoApiKey || process.env.BREVO_API_KEY || '').trim();
+  const baseUrl = String(process.env.BREVO_BASE_URL || 'https://api.brevo.com').replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/v3/smtp/email`;
+  const timeoutMs = Number(config.email?.timeoutMs || 15000);
+
+  const payload = {
+    sender: {
+      name: sender.name,
+      email: sender.email,
+    },
+    to: [{ email: recipient }],
+    subject: String(mailOptions.subject || ''),
+    htmlContent: mailOptions.html ? String(mailOptions.html) : undefined,
+    textContent: mailOptions.text ? String(mailOptions.text) : undefined,
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const reason = getBrevoErrorReason(response.status, data?.code);
+      const errMessage = String(data?.message || `Brevo API error (HTTP ${response.status})`);
+      console.error('[EmailService] Brevo rejected email delivery:', {
+        reason,
+        statusCode: response.status,
+        code: data?.code || null,
+        message: errMessage,
+      });
+      return {
+        sent: false,
+        provider: 'brevo',
+        reason,
+        statusCode: response.status,
+        error: errMessage,
+      };
+    }
+
+    return {
+      sent: true,
+      provider: 'brevo',
+      messageId: data?.messageId || null,
+    };
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+    const reason = isAbort ? 'BREVO_TIMEOUT' : 'BREVO_NETWORK_ERROR';
+    console.error('[EmailService] Brevo request failed:', {
+      reason,
+      message: err?.message || 'Unknown error',
+    });
+    return {
+      sent: false,
+      provider: 'brevo',
+      reason,
+      error: isAbort ? `Brevo request timed out after ${timeoutMs}ms` : (err?.message || 'Brevo network error'),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function verifyEmailConnection() {
   const provider = resolveEmailProvider();
 
@@ -899,6 +1093,10 @@ async function verifyEmailConnection() {
       }
     }
     return { success: true, ready: true, provider: 'mock', mock: true };
+  }
+
+  if (provider === 'brevo') {
+    return verifyBrevoConnection();
   }
 
   if (provider === 'resend') {
@@ -976,6 +1174,9 @@ function verifySendMailResult(info, recipient, isMock = false) {
 
 async function sendVerifiedMail(mailOptions) {
   const provider = resolveDeliveryEmailProvider();
+  if (provider === 'brevo') {
+    return sendViaBrevo(mailOptions);
+  }
   if (provider === 'resend') {
     return sendViaResend(mailOptions);
   }
