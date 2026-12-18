@@ -30,8 +30,8 @@ router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
 router.get('/students', requireTeacher, getStudentsForAttendance);
 router.get('/by-subject', requireTeacher, getAttendanceBySubject);
 
-// Teacher-only write
-router.post('/', requireTeacher, markAttendance);
+// Teacher & Admin write (Teacher restricted to assigned classes/sections in controller)
+router.post('/', requireTeacherOrAdmin, markAttendance);
 
 // Export endpoints
 router.get('/export/excel', requireRoles('super_admin', 'admin', 'teacher', 'student'), exportAttendance);

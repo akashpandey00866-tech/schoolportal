@@ -14,9 +14,11 @@ const attendanceSchema = new mongoose.Schema(
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
     sectionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Section', default: null },
     sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicSession', default: null },
+    subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', default: null },
     date: { type: String, required: true }, // YYYY-MM-DD
     records: { type: [attendanceRecordSchema], default: [] },
     markedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   {
     timestamps: true,
@@ -31,6 +33,7 @@ const attendanceSchema = new mongoose.Schema(
 );
 
 attendanceSchema.index({ classId: 1, sectionId: 1, date: 1 }, { unique: true });
+attendanceSchema.index({ classId: 1, sectionId: 1, date: -1, 'records.status': 1 });
 attendanceSchema.index({ 'records.studentId': 1, date: -1 });
 attendanceSchema.index({ classId: 1, sessionId: 1, date: -1 });
 attendanceSchema.index({ sessionId: 1, date: -1 });

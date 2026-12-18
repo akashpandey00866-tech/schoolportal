@@ -49,6 +49,8 @@ export default function TeacherAttendanceMark() {
   const [remarks, setRemarks] = useState({});
   const [showExisting, setShowExisting] = useState(false);
   const [existingRecord, setExistingRecord] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
     loadReferenceData();
@@ -495,20 +497,40 @@ export default function TeacherAttendanceMark() {
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name or roll..."
+                  className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => markAll('PRESENT')}
-                className="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium"
+                onClick={() => {
+                  markAll('PRESENT');
+                  setHasUnsavedChanges(true);
+                }}
+                className="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium inline-flex items-center"
               >
                 <UserCheck className="w-3.5 h-3.5 mr-1" /> All Present
               </button>
               <button
                 type="button"
-                onClick={() => markAll('ABSENT')}
-                className="px-3 py-1.5 text-xs bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium"
+                onClick={() => {
+                  const next = { ...attendance };
+                  students.forEach((s) => {
+                    if (!next[s.id]) next[s.id] = 'ABSENT';
+                  });
+                  setAttendance(next);
+                  setHasUnsavedChanges(true);
+                }}
+                className="px-3 py-1.5 text-xs bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium inline-flex items-center"
               >
-                <UserX className="w-3.5 h-3.5 mr-1" /> All Absent
+                <UserX className="w-3.5 h-3.5 mr-1" /> Remaining Absent
               </button>
               <button
                 type="button"
@@ -588,8 +610,13 @@ export default function TeacherAttendanceMark() {
 
       </form>
 
-      {/* Submit Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+      {/* Submit Actions (sticky on mobile) */}
+      <div className="sticky bottom-0 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur flex flex-col sm:flex-row sm:items-center justify-end gap-3 py-3 px-4 -mx-4 sm:mx-0 sm:px-0 border-t border-slate-200 dark:border-slate-800">
+        {hasUnsavedChanges && (
+          <span className="text-xs font-medium text-amber-600 dark:text-amber-400 sm:mr-auto">
+            Unsaved attendance changes
+          </span>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -609,7 +636,7 @@ export default function TeacherAttendanceMark() {
           type="submit"
           disabled={saving || !filters.classId || !filters.sectionId || !filters.date || students.length === 0}
           form="attendance-form"
-          className="px-5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          className="min-h-[44px] sm:min-h-0 px-5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           <Save className="w-3.5 h-3.5" />
           <span>{saving ? 'Saving...' : (showExisting ? 'Update Attendance' : 'Save Attendance')}</span>

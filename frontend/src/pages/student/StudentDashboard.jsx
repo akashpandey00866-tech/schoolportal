@@ -28,7 +28,12 @@ export default function StudentDashboard() {
   const [readOverrides, setReadOverrides] = useState({});
 
   // Fetch data using React Query hooks
-  const { data: dashboardData, isLoading: dashboardLoading } = useStudentDashboardStats();
+  const {
+    data: dashboardData,
+    isLoading: dashboardLoading,
+    isError: dashboardError,
+    refetch: refetchDashboard,
+  } = useStudentDashboardStats();
 
   // Get profile from dashboard data or user context
   const profile = dashboardData?.studentProfile || null;
@@ -40,10 +45,8 @@ export default function StudentDashboard() {
   const { data: notifications, isLoading: notificationsLoading } = useNotifications();
   const { data: schoolSettings } = useSettings();
 
-  // Wait for the independent queries before rendering; a missing student
-  // profile is handled separately so the owner or an unlinked account is not
-  // left on an endless spinner.
-  const isLoading = dashboardLoading || feesLoading || attendanceLoading || notificationsLoading || resultsLoading;
+  // Only block initial render on dashboardLoading so profile & available cards render promptly
+  const isLoading = dashboardLoading;
 
   const handleMarkNotificationRead = async (id) => {
     try {
@@ -89,6 +92,26 @@ export default function StudentDashboard() {
           role="status"
           aria-label="Loading student dashboard"
         />
+      </div>
+    );
+  }
+
+  if (dashboardError) {
+    return (
+      <div className="max-w-5xl">
+        <Card>
+          <EmptyState icon={GraduationCap} title="Unable to load student dashboard">
+            <p className="mb-3">We could not load your student profile right now. Please try again.</p>
+            <button
+              type="button"
+              onClick={() => refetchDashboard()}
+              className="px-4 py-2 text-xs font-semibold rounded-lg text-white"
+              style={{ background: 'var(--e-pine)' }}
+            >
+              Retry
+            </button>
+          </EmptyState>
+        </Card>
       </div>
     );
   }
