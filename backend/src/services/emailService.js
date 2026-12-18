@@ -188,31 +188,6 @@ function isProductionRuntime() {
   return Boolean(config.isProduction || process.env.NODE_ENV === 'production');
 }
 
-function resolveEmailProvider() {
-  if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
-    return 'mock';
-  }
-  if (process.env.NODE_ENV === 'test' && global.__MOCK_RESEND_CLIENT) {
-    return 'resend';
-  }
-  // Legacy connectivity verification (used by the OTP flow) intentionally keeps
-  // its existing production behavior. Actual email delivery uses
-  // resolveDeliveryEmailProvider below so explicit SMTP configuration is honored.
-  if (isProductionRuntime()) {
-    return 'resend';
-  }
-  const explicit = String(config.email?.provider || '').trim().toLowerCase();
-  if (explicit === 'resend') return 'resend';
-  if (explicit === 'smtp') return 'smtp';
-  // EMAIL_FROM is only a sender identity; it must not force Resend when the
-  // complete configured transport is SMTP. Select Resend only when both of its
-  // required values exist, unless EMAIL_PROVIDER explicitly overrides this.
-  if (config.email?.resendApiKey && config.email?.from) {
-    return 'resend';
-  }
-  return 'smtp';
-}
-
 function hasCompleteSmtpConfig() {
   const smtp = config.smtp || {};
   return Boolean(
@@ -225,10 +200,15 @@ function hasCompleteSmtpConfig() {
 }
 
 /**
- * Selects the provider used for actual email delivery. Unlike the legacy
- * verification path above, this honors EMAIL_PROVIDER=smtp in every runtime
- * and automatically uses a fully configured SMTP transport when no Resend key
- * is present.
+ * Selects the provider used for email verification and delivery.
+ *
+ * Production MUST use the Resend HTTPS API: Render Free blocks outbound SMTP
+ * ports 25/465/587. Ignore stale SMTP_* environment values in production so
+ * verification and delivery always agree on the same transport.
+ *
+ * Local development keeps its existing behavior: explicit EMAIL_PROVIDER
+ * override, then a complete SMTP_* configuration, then Resend when configured,
+ * otherwise SMTP.
  */
 function resolveDeliveryEmailProvider() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_EMAIL_TRANSPORT) {
@@ -238,25 +218,27 @@ function resolveDeliveryEmailProvider() {
     return 'resend';
   }
 
-  const explicit = String(config.email?.provider || '').trim().toLowerCase();
-  if (explicit === 'smtp') return 'smtp';
-  if (explicit === 'resend') return 'resend';
-
-  // A complete SMTP configuration is an explicit transport choice. Prefer it
-  // over the Resend fallback unless EMAIL_PROVIDER=resend explicitly overrides
-  // it; this also covers legacy .env files that contain both providers.
-  if (hasCompleteSmtpConfig()) {
-    return 'smtp';
-  }
-
   if (isProductionRuntime()) {
     return 'resend';
+  }
+
+  const explicit = String(config.email?.provider || '').trim().toLowerCase();
+  if (explicit === 'resend') return 'resend';
+  if (explicit === 'smtp') return 'smtp';
+
+  // Keep existing local/development SMTP setups working when SMTP_* is complete.
+  if (hasCompleteSmtpConfig()) {
+    return 'smtp';
   }
 
   if (config.email?.resendApiKey && config.email?.from) {
     return 'resend';
   }
   return 'smtp';
+}
+
+function resolveEmailProvider() {
+  return resolveDeliveryEmailProvider();
 }
 
 function getResendConfigStatus() {

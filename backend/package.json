@@ -16,8 +16,9 @@
     "admin:verify-password": "node src/scripts/setAdminPassword.js --verify",
     "admin:check-password": "node src/scripts/setAdminPassword.js --check",
     "admin:set-password:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/set-admin-password.ps1",
-    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/phase0_cache_authz.test.js tests/phase0_firebase_photo.test.js tests/phase1_guardrails.test.js tests/phase2_guardrails.test.js tests/razorpay.test.js tests/forgot_password.test.js tests/password_reset_link.test.js tests/resend_email.test.js tests/auth_flow.test.js tests/admin_firebase_reset.test.js tests/admin_teacher_student_reset_email.test.js tests/attendance_classid.test.js tests/sections_marks_rbac.test.js",
-    "verify:live": "node scripts/verifyLiveAuth.js"
+    "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/phase0_cache_authz.test.js tests/phase0_firebase_photo.test.js tests/phase1_guardrails.test.js tests/phase2_guardrails.test.js tests/razorpay.test.js tests/forgot_password.test.js tests/password_reset_link.test.js tests/resend_email.test.js tests/email_provider_selection.test.js tests/auth_flow.test.js tests/admin_firebase_reset.test.js tests/admin_teacher_student_reset_email.test.js tests/attendance_classid.test.js tests/sections_marks_rbac.test.js",
+    "verify:live": "node scripts/verifyLiveAuth.js",
+    "verify:config": "node scripts/verifyDeploymentConfig.js"
   },
   "keywords": [
     "school-management",

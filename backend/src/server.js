@@ -89,11 +89,27 @@ app.use(helmet({
 }));
 
 // CORS - Fail fast in production if not configured
-const corsOrigins = (config.corsOrigin || '').split(',').map(o => o.trim()).filter(Boolean);
+function normalizeOrigin(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+const corsOrigins = (config.corsOrigin || '')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
 if (config.isProduction && corsOrigins.length === 0) {
   throw new Error('[Startup] CORS_ORIGIN must be set to production frontend URL(s) in production');
 }
-const allowedOrigins = corsOrigins.length > 0 ? corsOrigins : ['http://localhost:5173'];
+const allowedOrigins = new Set(corsOrigins.length > 0 ? corsOrigins : ['http://localhost:5173']);
 
 // In local development Vite picks the next free port (5173, 5174, ...) when the
 // default one is already in use. Those local origins are still the developer's
@@ -114,19 +130,27 @@ const corsOptions = {
   origin: (origin, callback) => {
     // Allow requests with no origin (mobile apps, curl, Render health checks, etc.)
     if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    if (isLocalDevelopmentOrigin(origin)) return callback(null, true);
+    const normalizedOrigin = normalizeOrigin(origin);
+    if (normalizedOrigin && allowedOrigins.has(normalizedOrigin)) {
+      // Return the exact request origin so Access-Control-Allow-Origin is
+      // always a single explicit value (required when credentials are enabled).
+      return callback(null, origin);
+    }
+    if (isLocalDevelopmentOrigin(origin)) return callback(null, origin);
     const err = new Error(`CORS: Origin ${origin} not allowed`);
     err.statusCode = 403;
     err.errorCode = 'CORS_NOT_ALLOWED';
     return callback(err);
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key'],
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  // Omitted allowedHeaders: cors reflects Access-Control-Request-Headers for
+  // allow-listed origins, so custom headers never fail preflight.
   maxAge: 86400, // 24 hours
 };
 
+// Handle CORS on every route (including error/404 responses) and short-circuit
+// OPTIONS preflight requests for all paths before any other middleware runs.
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
