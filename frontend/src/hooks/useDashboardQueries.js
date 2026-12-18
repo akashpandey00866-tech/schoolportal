@@ -16,7 +16,7 @@ export function useAdminDashboardStats(filters = {}) {
       Object.entries(filters).forEach(([k, v]) => {
         if (v) params[k] = v;
       });
-      const res = await api.get('/dashboard/stats', { params });
+      const res = await api.get('/dashboard/stats', { params, timeout: 8000 });
       if (!res.data.success) throw new Error(res.data.message || 'Failed to load dashboard');
       return res.data.data;
     },
@@ -38,7 +38,7 @@ export function useTeacherDashboardStats(filters = {}) {
       Object.entries(filters).forEach(([k, v]) => {
         if (v) params[k] = v;
       });
-      const res = await api.get('/dashboard/stats', { params });
+      const res = await api.get('/dashboard/stats', { params, timeout: 8000 });
       if (!res.data.success) throw new Error(res.data.message || 'Failed to load teacher dashboard');
       return res.data.data;
     },
@@ -59,7 +59,7 @@ export function useStudentDashboardStats(filters = {}) {
       Object.entries(filters).forEach(([k, v]) => {
         if (v) params[k] = v;
       });
-      const res = await api.get('/dashboard/stats', { params });
+      const res = await api.get('/dashboard/stats', { params, timeout: 8000 });
       if (!res.data.success) throw new Error(res.data.message || 'Failed to load student dashboard');
       return res.data.data;
     },

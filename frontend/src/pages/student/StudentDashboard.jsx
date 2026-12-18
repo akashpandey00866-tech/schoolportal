@@ -37,7 +37,7 @@ export default function StudentDashboard() {
 
   // Get profile from dashboard data or user context
   const profile = dashboardData?.studentProfile || null;
-  const studentId = profile?.id || null;
+  const studentId = profile?.id || user?.studentId || null;
 
   const { data: results, isLoading: resultsLoading } = useStudentResults(studentId);
   const { data: fees, isLoading: feesLoading } = useMyStudentFees();
@@ -45,8 +45,8 @@ export default function StudentDashboard() {
   const { data: notifications, isLoading: notificationsLoading } = useNotifications();
   const { data: schoolSettings } = useSettings();
 
-  // Only block initial render on dashboardLoading so profile & available cards render promptly
-  const isLoading = dashboardLoading;
+  // Never block the entire dashboard on dashboardLoading if user is already authenticated
+  const isLoading = false;
 
   const handleMarkNotificationRead = async (id) => {
     try {
