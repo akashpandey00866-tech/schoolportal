@@ -274,12 +274,9 @@ export default function StudentDashboard() {
           </div>
         </div>
       )}
-              </dl>
-            </div>
-          </div>
 
-          {latestResult && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+      {latestResult && (
+        <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => generateMarksheetPDF(latestResult, schoolSettings, false)}
                 className="erp-btn erp-btn-primary"
@@ -296,8 +293,6 @@ export default function StudentDashboard() {
               </button>
             </div>
           )}
-        </div>
-      </section>
 
       {/* Overview metrics */}
       <section aria-label="Account overview" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
