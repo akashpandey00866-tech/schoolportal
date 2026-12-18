@@ -119,6 +119,41 @@ function buildAdminSmtpFailure(reasonUpper, { uniquePassword = false } = {}) {
   }
 }
 
+function buildResendFailure(reasonUpper, { uniquePassword = false } = {}) {
+  const consequence = uniquePassword
+    ? ' The account password was not changed.'
+    : ' No password reset email was sent.';
+
+  if (
+    reasonUpper === 'RESEND_VALIDATION_ERROR' ||
+    reasonUpper === 'RESEND_DOMAIN_UNVERIFIED' ||
+    reasonUpper === 'RESEND_DOMAIN_NOT_FOUND' ||
+    reasonUpper === 'RESEND_UNVERIFIED_SENDER_DOMAIN'
+  ) {
+    return {
+      status: 400,
+      errorCode: 'EMAIL_DOMAIN_VERIFICATION_REQUIRED',
+      reason: reasonUpper,
+      message:
+        'Resend sender domain is not verified for external recipients. Verify a custom domain in Resend and set EMAIL_FROM to an address on that domain.' +
+        consequence,
+    };
+  }
+
+  if (reasonUpper === 'RESEND_AUTH_FAILED') {
+    return {
+      status: 503,
+      errorCode: 'EMAIL_SERVICE_UNAVAILABLE',
+      reason: reasonUpper,
+      message:
+        'Resend API authentication failed. Verify RESEND_API_KEY in backend environment configuration.' +
+        consequence,
+    };
+  }
+
+  return null;
+}
+
 function buildUniquePasswordFailure(reason) {
   const { reason: reasonUpper, isConfigReason, isPlaceholderReason } = classifyAdminEmailFailure(reason);
   if (isPlaceholderReason) {
@@ -129,6 +164,8 @@ function buildUniquePasswordFailure(reason) {
       message: 'The registered email address is not eligible to receive password emails.',
     };
   }
+  const resendFailure = buildResendFailure(reasonUpper, { uniquePassword: true });
+  if (resendFailure) return resendFailure;
   const smtpFailure = buildAdminSmtpFailure(reasonUpper, { uniquePassword: true });
   if (smtpFailure) return smtpFailure;
   if (isConfigReason) {
@@ -1134,6 +1171,14 @@ async function sendPasswordResetEmail(req, res) {
           success: false,
           message: 'The registered email address is not eligible to receive password reset emails.',
           errorCode: 'INVALID_EMAIL',
+        });
+      }
+      const resendFailure = buildResendFailure(reasonUpper);
+      if (resendFailure) {
+        return res.status(resendFailure.status).json({
+          success: false,
+          message: resendFailure.message,
+          errorCode: resendFailure.errorCode,
         });
       }
       const smtpFailure = buildAdminSmtpFailure(reasonUpper);
