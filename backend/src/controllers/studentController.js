@@ -88,15 +88,25 @@ async function getStudents(req, res) {
 
 async function getMyProfile(req, res) {
   try {
-    const query = req.user.studentId
-      ? { _id: req.user.studentId }
-      : { $or: [{ userId: req.user.id }, { email: req.user.email }] };
+    const email = String(req.user.email || '').trim();
+    const emailRegex = email ? new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
+    const fallbackOr = [{ userId: req.user.id }, ...(emailRegex ? [{ email: emailRegex }] : [])];
 
-    const student = await Student.findOne(query)
-      .populate('classId', 'name gradeLevel')
-      .populate('sectionId', 'name')
-      .populate('sessionId', 'name')
-      .lean();
+    let student = null;
+    if (req.user.studentId) {
+      student = await Student.findById(req.user.studentId)
+        .populate('classId', 'name gradeLevel')
+        .populate('sectionId', 'name')
+        .populate('sessionId', 'name')
+        .lean();
+    }
+    if (!student) {
+      student = await Student.findOne({ $or: fallbackOr })
+        .populate('classId', 'name gradeLevel')
+        .populate('sectionId', 'name')
+        .populate('sessionId', 'name')
+        .lean();
+    }
 
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student profile not found' });
@@ -107,6 +117,14 @@ async function getMyProfile(req, res) {
       data: {
         ...student,
         id: student._id.toString(),
+        fullName: student.fullName || student.name || null,
+        email: student.email || req.user.email || null,
+        className: student.classId?.name || null,
+        sectionName: student.sectionId?.name || null,
+        sessionName: student.sessionId?.name || null,
+        rollNumber: student.rollNumber || null,
+        enrollmentNumber: student.enrollmentNumber || student.admissionNumber || null,
+        avatarUrl: student.avatarUrl || null,
       },
     });
   } catch (err) {

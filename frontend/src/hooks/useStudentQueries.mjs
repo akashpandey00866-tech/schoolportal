@@ -121,6 +121,20 @@ export function useStudentFees(studentId, params = {}) {
 /**
  * Get student results
  */
+export function useMyStudentProfile() {
+  return useQuery({
+    queryKey: ['students', 'me'],
+    queryFn: async () => {
+      const res = await api.get('/students/me', { timeout: 8000 });
+      if (!res.data.success) throw new Error(res.data.message || 'Failed to load student profile');
+      return res.data.data;
+    },
+    staleTime: 5 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    retry: 1,
+  });
+}
+
 export function useStudentResults(studentId, params = {}) {
   return useQuery({
     queryKey: queryKeys.students.results(studentId, params),

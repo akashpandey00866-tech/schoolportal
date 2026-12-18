@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { useStudentDashboardStats, useStudentResults, useMyStudentFees, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
+import { useStudentDashboardStats, useMyStudentProfile, useStudentResults, useMyStudentFees, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
 import MarksheetModal from '../../components/MarksheetModal';
@@ -16,7 +16,9 @@ import {
   Wallet,
   CreditCard,
   Bell,
-  ArrowRight
+  ArrowRight,
+  X,
+  User
 } from 'lucide-react';
 import { Card, CardHeader, EmptyState, Badge, dataTone } from '../../components/erp/ErpUI';
 
@@ -26,6 +28,7 @@ export default function StudentDashboard() {
   const { user } = useAuth();
   const [previewResult, setPreviewResult] = useState(null);
   const [readOverrides, setReadOverrides] = useState({});
+  const [profileOpen, setProfileOpen] = useState(false);
 
   // Fetch data using React Query hooks
   const {
@@ -34,9 +37,10 @@ export default function StudentDashboard() {
     isError: dashboardError,
     refetch: refetchDashboard,
   } = useStudentDashboardStats();
+  const { data: myProfile } = useMyStudentProfile();
 
-  // Get profile from dashboard data or user context
-  const profile = dashboardData?.studentProfile || null;
+  // Get profile from /api/students/me, dashboard data, or user context
+  const profile = myProfile || dashboardData?.studentProfile || null;
   const studentId = profile?.id || user?.studentId || null;
 
   const { data: results, isLoading: resultsLoading } = useStudentResults(studentId);
@@ -75,13 +79,26 @@ export default function StudentDashboard() {
   const unreadCount = safeNotifications.filter((n) => !isRead(n)).length;
 
   const classLabel =
+    profile?.className ||
     profile?.classIdObj?.name ||
     profile?.classId?.name ||
-    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : 'Not Assigned');
+    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : '—');
   const sectionLabel =
+    profile?.sectionName ||
     profile?.sectionIdObj?.name ||
     profile?.sectionId?.name ||
-    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : 'Not Assigned');
+    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : '—');
+  const displayName = profile?.fullName || user?.fullName || user?.name || 'Student';
+  const firstName = String(displayName).trim().split(/\s+/)[0] || 'Student';
+  const initials =
+    String(displayName)
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('') || 'ST';
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   if (isLoading) {
     return (
@@ -131,60 +148,132 @@ export default function StudentDashboard() {
 
   return (
     <div className="max-w-5xl space-y-5">
-      {/* Student identity panel */}
-      <section
-        className="relative overflow-hidden rounded-xl border p-5 sm:p-6"
+      {/* Compact Header Bar with Top-Right Round Profile Avatar */}
+      <header
+        className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 sm:px-5"
         style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
       >
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-px"
-          style={{ background: 'linear-gradient(90deg, transparent, var(--e-brass), transparent)' }}
-          aria-hidden="true"
-        />
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-4">
-            {profile?.avatarUrl || user?.avatarUrl ? (
-              <img
-                src={profile?.avatarUrl || user?.avatarUrl}
-                alt={profile?.fullName || user?.fullName || 'Student'}
-                className="h-14 w-14 shrink-0 rounded-xl object-cover border"
-                style={{ borderColor: 'var(--e-rule)' }}
-              />
-            ) : (
-              <div
-                className="grid h-14 w-14 shrink-0 place-items-center rounded-xl text-base font-bold tracking-wide"
-                style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)' }}
-                aria-label="Student avatar"
-              >
-                {String(profile?.fullName || user?.fullName || user?.name || 'ST')
-                  .trim()
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((p) => p[0]?.toUpperCase() || '')
-                  .join('') || 'ST'}
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="erp-title !text-[1.4rem]">
-                  {profile?.fullName || user?.fullName || user?.name || 'Student profile'}
-                </h1>
-                <Badge tone="neutral">Student</Badge>
-                <StatusBadge status={profile?.status ? profile.status.toUpperCase() : 'ACTIVE'} />
-              </div>
-              <dl className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
-                {[
-                  ['Email', profile?.email || user?.email || '—'],
-                  ['Enrollment', profile?.enrollmentNumber || profile?.admissionNumber || '—'],
-                  ['Roll no', profile?.rollNumber || '—'],
-                  ['Class', classLabel],
-                  ['Section', sectionLabel],
-                ].map(([label, value]) => (
-                  <div key={label} className="flex items-center gap-1.5">
-                    <dt style={{ color: 'var(--e-ink-muted)' }}>{label}</dt>
-                    <dd className="font-medium" style={{ color: 'var(--e-ink)' }}>{value}</dd>
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--e-ink-muted)' }}>
+            Student Overview
+          </p>
+          <h1 className="erp-title truncate !text-[1.25rem] sm:!text-[1.4rem]">
+            {greeting}, {firstName}
+          </h1>
+          <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--e-ink-muted)' }}>
+            {classLabel !== '—' ? `Class ${classLabel}` : 'Class —'} · {sectionLabel !== '—' ? `Section ${sectionLabel}` : 'Section —'} · Roll {profile?.rollNumber || '—'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setProfileOpen(true)}
+          aria-label="Open student profile"
+          className="group relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition hover:ring-2 hover:ring-emerald-500/40"
+          style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)', borderColor: 'var(--e-rule)' }}
+        >
+          {profile?.avatarUrl || user?.avatarUrl ? (
+            <img
+              src={profile?.avatarUrl || user?.avatarUrl}
+              alt={displayName}
+              className="h-full w-full rounded-full object-cover"
+            />
+          ) : (
+            <span className="text-sm font-bold tracking-wide">{initials}</span>
+          )}
+        </button>
+      </header>
+
+      {/* Student Profile Drawer / Modal */}
+      {profileOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs" onClick={() => setProfileOpen(false)}>
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 shadow-xl"
+            style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                {profile?.avatarUrl || user?.avatarUrl ? (
+                  <img
+                    src={profile?.avatarUrl || user?.avatarUrl}
+                    alt={displayName}
+                    className="h-14 w-14 shrink-0 rounded-full object-cover border"
+                    style={{ borderColor: 'var(--e-rule)' }}
+                  />
+                ) : (
+                  <div
+                    className="grid h-14 w-14 shrink-0 place-items-center rounded-full text-base font-bold"
+                    style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)' }}
+                  >
+                    {initials}
                   </div>
-                ))}
+                )}
+                <div className="min-w-0">
+                  <h2 className="erp-title truncate !text-lg">{displayName}</h2>
+                  <p className="truncate text-xs" style={{ color: 'var(--e-ink-muted)' }}>
+                    {profile?.email || user?.email || '—'}
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <Badge tone="neutral">Student</Badge>
+                    <StatusBadge status={profile?.status ? profile.status.toUpperCase() : 'ACTIVE'} />
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                aria-label="Close profile"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <dl className="mt-5 grid grid-cols-2 gap-3 rounded-xl border p-3.5 text-xs" style={{ borderColor: 'var(--e-rule)' }}>
+              {[
+                ['Class', classLabel],
+                ['Section', sectionLabel],
+                ['Roll Number', profile?.rollNumber || '—'],
+                ['Enrollment No', profile?.enrollmentNumber || profile?.admissionNumber || '—'],
+                ['Academic Session', profile?.sessionName || profile?.sessionId?.name || '—'],
+                ['Attendance', attendancePct !== null ? `${attendancePct}%` : '—'],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>{label}</dt>
+                  <dd className="mt-0.5 font-semibold" style={{ color: 'var(--e-ink)' }}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Link
+                to="/student/attendance"
+                onClick={() => setProfileOpen(false)}
+                className="rounded-lg border px-3 py-1.5 text-xs font-medium"
+                style={{ borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}
+              >
+                My Attendance
+              </Link>
+              <Link
+                to="/student/fees"
+                onClick={() => setProfileOpen(false)}
+                className="rounded-lg border px-3 py-1.5 text-xs font-medium"
+                style={{ borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}
+              >
+                Fee Details
+              </Link>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white"
+                style={{ background: 'var(--e-pine)' }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
               </dl>
             </div>
           </div>
