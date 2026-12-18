@@ -10,6 +10,9 @@ const { studentCreationLimiter: createStudentLimiter } = require('../middleware/
 
 router.use(authenticate);
 
+// Student self-service profile (must be mounted before /:id)
+router.get('/me', requireStudentOrAccounts, studentController.getMyProfile);
+
 // View students: Admin, Teachers (scoped to assigned classes) - Accounts users excluded
 router.get('/', requireRoles('super_admin', 'admin', 'teacher'), studentController.getStudents);
 router.get('/:id', studentController.getStudentById);

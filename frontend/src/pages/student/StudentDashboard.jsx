@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { useStudentDashboardStats, useStudentResults, useStudentFeesList, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
+import { useStudentDashboardStats, useStudentResults, useMyStudentFees, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
 import MarksheetModal from '../../components/MarksheetModal';
@@ -40,7 +40,7 @@ export default function StudentDashboard() {
   const studentId = profile?.id || null;
 
   const { data: results, isLoading: resultsLoading } = useStudentResults(studentId);
-  const { data: fees, isLoading: feesLoading } = useStudentFeesList();
+  const { data: fees, isLoading: feesLoading } = useMyStudentFees();
   const { data: attendance, isLoading: attendanceLoading } = useStudentAttendance(studentId);
   const { data: notifications, isLoading: notificationsLoading } = useNotifications();
   const { data: schoolSettings } = useSettings();
@@ -143,22 +143,39 @@ export default function StudentDashboard() {
         />
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-4">
-            <div
-              className="grid h-14 w-14 shrink-0 place-items-center rounded-xl"
-              style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)' }}
-            >
-              <GraduationCap className="h-7 w-7" strokeWidth={1.5} />
-            </div>
+            {profile?.avatarUrl || user?.avatarUrl ? (
+              <img
+                src={profile?.avatarUrl || user?.avatarUrl}
+                alt={profile?.fullName || user?.fullName || 'Student'}
+                className="h-14 w-14 shrink-0 rounded-xl object-cover border"
+                style={{ borderColor: 'var(--e-rule)' }}
+              />
+            ) : (
+              <div
+                className="grid h-14 w-14 shrink-0 place-items-center rounded-xl text-base font-bold tracking-wide"
+                style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)' }}
+                aria-label="Student avatar"
+              >
+                {String(profile?.fullName || user?.fullName || user?.name || 'ST')
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((p) => p[0]?.toUpperCase() || '')
+                  .join('') || 'ST'}
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="erp-title !text-[1.4rem]">
                   {profile?.fullName || user?.fullName || user?.name || 'Student profile'}
                 </h1>
+                <Badge tone="neutral">Student</Badge>
                 <StatusBadge status={profile?.status ? profile.status.toUpperCase() : 'ACTIVE'} />
               </div>
               <dl className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
                 {[
-                  ['Enrollment', profile?.enrollmentNumber || '—'],
+                  ['Email', profile?.email || user?.email || '—'],
+                  ['Enrollment', profile?.enrollmentNumber || profile?.admissionNumber || '—'],
                   ['Roll no', profile?.rollNumber || '—'],
                   ['Class', classLabel],
                   ['Section', sectionLabel],

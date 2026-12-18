@@ -86,6 +86,37 @@ async function getStudents(req, res) {
   }
 }
 
+async function getMyProfile(req, res) {
+  try {
+    const query = req.user.studentId
+      ? { _id: req.user.studentId }
+      : { $or: [{ userId: req.user.id }, { email: req.user.email }] };
+
+    const student = await Student.findOne(query)
+      .populate('classId', 'name gradeLevel')
+      .populate('sectionId', 'name')
+      .populate('sessionId', 'name')
+      .lean();
+
+    if (!student) {
+      return res.status(404).json({ success: false, message: 'Student profile not found' });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        ...student,
+        id: student._id.toString(),
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      message: publicErrorMessage(err, 'Failed to fetch student profile'),
+    });
+  }
+}
+
 async function getStudentById(req, res) {
   try {
     const { id } = req.params;
@@ -630,6 +661,7 @@ async function deleteStudent(req, res) {
 
 module.exports = {
   getStudents,
+  getMyProfile,
   getStudentById,
   createStudent,
   updateStudent,

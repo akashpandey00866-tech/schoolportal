@@ -77,6 +77,19 @@ export function useDeleteFeeStructure() {
 
 // ==================== STUDENT FEES HOOKS ====================
 
+export function useMyStudentFees(params = {}) {
+  return useQuery({
+    queryKey: ['fees', 'student-fees', 'me', params],
+    queryFn: async () => {
+      const res = await api.get('/students/me/fees', { params });
+      if (!res.data.success) throw new Error(res.data.message || 'Failed to load student fees');
+      return res.data.data || [];
+    },
+    staleTime: 3 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+  });
+}
+
 export function useStudentFeesList(params = {}) {
   return useQuery({
     queryKey: queryKeys.fees.studentFees(params),
