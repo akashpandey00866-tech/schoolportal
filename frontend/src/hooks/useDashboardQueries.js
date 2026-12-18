@@ -44,6 +44,7 @@ export function useTeacherDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    retry: 1,
   });
 }
 
@@ -64,6 +65,7 @@ export function useStudentDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    retry: 1,
   });
 }
 
@@ -84,6 +86,7 @@ export function useAccountsDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    retry: 1,
   });
 }
 
@@ -104,6 +107,7 @@ export function useAttendanceDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    retry: 1,
   });
 }
 
