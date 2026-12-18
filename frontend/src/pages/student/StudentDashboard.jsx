@@ -113,27 +113,9 @@ export default function StudentDashboard() {
     );
   }
 
-  if (dashboardError) {
-    return (
-      <div className="max-w-5xl">
-        <Card>
-          <EmptyState icon={GraduationCap} title="Unable to load student dashboard">
-            <p className="mb-3">We could not load your student profile right now. Please try again.</p>
-            <button
-              type="button"
-              onClick={() => refetchDashboard()}
-              className="px-4 py-2 text-xs font-semibold rounded-lg text-white"
-              style={{ background: 'var(--e-pine)' }}
-            >
-              Retry
-            </button>
-          </EmptyState>
-        </Card>
-      </div>
-    );
-  }
-
-  if (!studentId) {
+  // Never replace the entire dashboard with an error screen if /dashboard/stats fails;
+  // show an inline retry banner instead so Profile, Fees, Attendance, and Marksheets stay visible.
+  if (!studentId && !user) {
     return (
       <div className="max-w-5xl">
         <Card>
@@ -148,6 +130,24 @@ export default function StudentDashboard() {
 
   return (
     <div className="max-w-5xl space-y-5">
+      {/* Subtle inline retry banner if /dashboard/stats failed */}
+      {dashboardError && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs"
+          style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', color: 'var(--e-ink-muted)' }}
+        >
+          <span>Some live summary stats could not be refreshed.</span>
+          <button
+            type="button"
+            onClick={() => refetchDashboard()}
+            className="font-semibold underline"
+            style={{ color: 'var(--e-pine)' }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Compact Header Bar with Top-Right Round Profile Avatar */}
       <header
         className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 sm:px-5"
