@@ -9,6 +9,7 @@ import {
   CardHeader,
   EmptyState,
   InlineError,
+  InlineNote,
   Badge,
   Spinner,
   FolioRule,
@@ -44,6 +45,10 @@ export default function StudentsManagement() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [currentStudent, setCurrentStudent] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [successMessage, setSuccessMessage] = useState('');
 
   // Deactivate modal state
   const [deactivateStudentId, setDeactivateStudentId] = useState(null);
@@ -115,7 +120,31 @@ export default function StudentsManagement() {
     fetchData();
   };
 
+  const clearFormFeedback = () => {
+    setFormError('');
+    setFieldErrors({});
+  };
+
+  const validateStudentForm = () => {
+    const errors = {};
+    if (!formData.fullName.trim()) {
+      errors.fullName = 'Full name is required.';
+    }
+    if (!formData.enrollmentNumber.trim()) {
+      errors.enrollmentNumber = 'Enrollment number is required.';
+    }
+    if (!formData.currentClassId) {
+      errors.currentClassId = 'Please select a class.';
+    }
+    if (formData.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    return errors;
+  };
+
   const handleOpenAdd = () => {
+    clearFormFeedback();
+    setSuccessMessage('');
     setFormData({
       fullName: '',
       enrollmentNumber: `ENR-${Date.now().toString().slice(-4)}`,
@@ -136,6 +165,8 @@ export default function StudentsManagement() {
   };
 
   const handleOpenEdit = (student) => {
+    clearFormFeedback();
+    setSuccessMessage('');
     setCurrentStudent(student);
     setFormData({
       fullName: student.fullName || '',
@@ -158,17 +189,42 @@ export default function StudentsManagement() {
 
   const handleSaveStudent = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
+    const validationErrors = validateStudentForm();
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
+      setFormError('Please correct the highlighted fields before saving.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setFormError('');
+    setFieldErrors({});
+    setSuccessMessage('');
+
     try {
       if (isEditModalOpen && currentStudent) {
         await api.patch(`/students/${currentStudent.id}`, formData);
         setIsEditModalOpen(false);
+        setSuccessMessage('Student profile updated successfully.');
       } else {
-        await api.post('/students', formData);
+        const response = await api.post('/students', formData);
+        const createdStudent = response.data?.data;
+        if (createdStudent?.id) {
+          setStudents((previous) => [
+            createdStudent,
+            ...previous.filter((student) => student.id !== createdStudent.id),
+          ]);
+        }
         setIsAddModalOpen(false);
+        setSuccessMessage('Student added successfully.');
       }
-      fetchData();
+      await fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save student record.');
+      setFormError(err.response?.data?.message || 'Failed to save student record. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -225,6 +281,7 @@ export default function StudentsManagement() {
       />
 
       {error && <InlineError>{error}</InlineError>}
+      {successMessage && <InlineNote tone="positive">{successMessage}</InlineNote>}
 
       {/* Filter & Search Bar */}
       <Card className="p-4">
@@ -386,21 +443,22 @@ export default function StudentsManagement() {
       {/* Add / Edit Student Modal */}
       {(isAddModalOpen || isEditModalOpen) && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
           style={{ background: 'rgba(10, 20, 16, 0.55)', backdropFilter: 'blur(3px)' }}
         >
           <div
-            className="erp relative w-full max-w-xl sm:max-w-2xl lg:max-w-3xl overflow-hidden rounded-xl border shadow-xl"
-            style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', maxHeight: 'calc(100vh - 2rem)' }}
+            className="erp relative flex max-h-[calc(100vh_-_0.5rem)] w-full max-w-xl flex-col overflow-hidden rounded-t-xl border shadow-xl supports-[height:100dvh]:max-h-[calc(100dvh_-_0.5rem)] sm:max-h-[calc(100vh_-_2rem)] sm:max-w-2xl sm:rounded-xl sm:supports-[height:100dvh]:max-h-[calc(100dvh_-_2rem)] lg:max-w-3xl"
+            style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
             role="dialog"
             aria-modal="true"
             aria-label={isEditModalOpen ? 'Edit Student Profile' : 'Admit New Student'}
           >
-            <div className="flex items-center justify-between pb-3 sm:pb-4 border-b sticky top-0" style={{ borderColor: 'var(--e-rule)', background: 'var(--e-surface)' }}>
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4" style={{ borderColor: 'var(--e-rule)', background: 'var(--e-surface)' }}>
               <h3 className="text-sm sm:text-base font-bold" style={{ color: 'var(--e-ink)' }}>
                 {isEditModalOpen ? 'Edit Student Profile' : 'Admit New Student'}
               </h3>
               <button
+                type="button"
                 onClick={() => {
                   setIsAddModalOpen(false);
                   setIsEditModalOpen(false);
@@ -412,7 +470,13 @@ export default function StudentsManagement() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveStudent} className="p-4 sm:p-6 max-h-[calc(100vh - 8rem)] overflow-y-auto">
+            <form onSubmit={handleSaveStudent} noValidate className="flex min-h-0 flex-1 flex-col">
+              {formError && (
+                <div className="shrink-0 px-4 pt-4 sm:px-6 sm:pt-6">
+                  <InlineError>{formError}</InlineError>
+                </div>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div className="sm:col-span-2">
                   <label className="erp-label" htmlFor="student-fullName">
@@ -422,10 +486,17 @@ export default function StudentsManagement() {
                     id="student-fullName"
                     type="text"
                     required
+                    aria-invalid={Boolean(fieldErrors.fullName)}
+                    aria-describedby={fieldErrors.fullName ? 'student-fullName-error' : undefined}
                     value={formData.fullName}
                     onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
                     className="erp-input"
                   />
+                  {fieldErrors.fullName && (
+                    <p id="student-fullName-error" className="erp-help" style={{ color: 'var(--e-negative)' }}>
+                      {fieldErrors.fullName}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -437,10 +508,17 @@ export default function StudentsManagement() {
                     type="text"
                     required
                     disabled={isEditModalOpen}
+                    aria-invalid={Boolean(fieldErrors.enrollmentNumber)}
+                    aria-describedby={fieldErrors.enrollmentNumber ? 'student-enrollment-error' : undefined}
                     value={formData.enrollmentNumber}
                     onChange={(e) => setFormData({ ...formData, enrollmentNumber: e.target.value })}
                     className="erp-input font-mono"
                   />
+                  {fieldErrors.enrollmentNumber && (
+                    <p id="student-enrollment-error" className="erp-help" style={{ color: 'var(--e-negative)' }}>
+                      {fieldErrors.enrollmentNumber}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -464,11 +542,18 @@ export default function StudentsManagement() {
                   <input
                     id="student-email"
                     type="email"
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={fieldErrors.email ? 'student-email-error' : undefined}
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     placeholder="student@school.internal"
                     className="erp-input"
                   />
+                  {fieldErrors.email && (
+                    <p id="student-email-error" className="erp-help" style={{ color: 'var(--e-negative)' }}>
+                      {fieldErrors.email}
+                    </p>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -478,6 +563,8 @@ export default function StudentsManagement() {
                   <select
                     id="student-class"
                     required
+                    aria-invalid={Boolean(fieldErrors.currentClassId)}
+                    aria-describedby={fieldErrors.currentClassId ? 'student-class-error' : undefined}
                     value={formData.currentClassId}
                     onChange={(e) => {
                       const newCls = e.target.value;
@@ -497,6 +584,11 @@ export default function StudentsManagement() {
                       </option>
                     ))}
                   </select>
+                  {fieldErrors.currentClassId && (
+                    <p id="student-class-error" className="erp-help" style={{ color: 'var(--e-negative)' }}>
+                      {fieldErrors.currentClassId}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -600,23 +692,39 @@ export default function StudentsManagement() {
                   size="medium"
                 />
               </div>
+              </div>
 
-              <div className="flex flex-col sm:flex-row items-center justify-end space-y-2 sm:space-y-0 sm:space-x-3 pt-4 border-t" style={{ borderColor: 'var(--e-rule)' }}>
+              <div
+                className="flex shrink-0 flex-col-reverse gap-2 border-t p-4 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6"
+                style={{ borderColor: 'var(--e-rule)', background: 'var(--e-surface)' }}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setIsAddModalOpen(false);
                     setIsEditModalOpen(false);
                   }}
-                  className="erp-btn erp-btn-ghost"
+                  disabled={isSubmitting}
+                  className="erp-btn erp-btn-ghost w-full sm:w-auto"
+                  style={{ minHeight: '44px' }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="erp-btn erp-btn-primary"
+                  disabled={isSubmitting}
+                  aria-busy={isSubmitting}
+                  className="erp-btn erp-btn-primary w-full sm:w-auto"
+                  style={{ minHeight: '44px' }}
                 >
-                  {isEditModalOpen ? 'Save Changes' : 'Complete Admission'}
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    isEditModalOpen ? 'Save Changes' : 'Add Student'
+                  )}
                 </button>
               </div>
             </form>

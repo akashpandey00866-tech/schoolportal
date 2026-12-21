@@ -163,6 +163,7 @@ export default function PhotoUpload({
             <div className="absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity rounded-2xl" style={{ background: 'rgba(10, 20, 16, 0.5)' }}>
               <div className="flex space-x-2">
                 <button
+                  type="button"
                   onClick={triggerFileInput}
                   disabled={disabled || isUploading}
                   className={`${s.button} rounded-full shadow-lg transition-all`} style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
@@ -172,6 +173,7 @@ export default function PhotoUpload({
                 </button>
                 {previewUrl && (
                   <button
+                    type="button"
                     onClick={handleRemovePhoto}
                     disabled={disabled || isUploading}
                     className={`${s.button} rounded-full shadow-lg transition-all`} style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
