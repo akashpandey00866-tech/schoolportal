@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, ChevronDown, GraduationCap, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, GraduationCap, LogIn, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
 import { PUBLIC_POLICY_LINKS, getPublicLegalDetails } from '../../config/legal';
 
 export const PUBLIC_THEMES = {
@@ -25,7 +25,7 @@ const PRIMARY_KEYS = ['home', 'about', 'academics', 'admissions', 'contact'];
 const PRIMARY_LINKS = NAV_LINKS.filter((item) => PRIMARY_KEYS.includes(item.key));
 const MORE_LINKS = NAV_LINKS.filter((item) => !PRIMARY_KEYS.includes(item.key));
 
-export default function PublicLayout({ school = {}, active = 'home', children }) {
+export default function PublicLayout({ school = {}, active = 'home', children, minimal = false }) {
   const [theme, setTheme] = useState(() => {
     if (typeof window === 'undefined') return 'classic';
     return localStorage.getItem('public-site-theme') || 'classic';
@@ -52,6 +52,113 @@ export default function PublicLayout({ school = {}, active = 'home', children })
     ['privacy', 'terms', 'refund', 'fees'].includes(item.key)
   );
 
+  if (minimal) {
+    const legalLinks = policyLinks.filter((item) => ['privacy', 'terms'].includes(item.key));
+
+    return (
+      <div className={`public-site theme-${themeKey} min-h-screen`}>
+        <header className="ps-header">
+          <div className="ps-container">
+            <div className="flex h-16 items-center justify-between gap-3">
+              <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label={`${name} home`}>
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt={`${name} logo`}
+                    width="32"
+                    height="32"
+                    className="h-8 w-8 shrink-0 rounded-md object-cover"
+                  />
+                ) : (
+                  <span
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md"
+                    style={{ background: 'var(--pine)', color: 'var(--on-pine)' }}
+                  >
+                    <GraduationCap size={18} strokeWidth={1.5} />
+                  </span>
+                )}
+                <span className="truncate text-[15px] font-medium" style={{ color: 'var(--ink)' }}>
+                  {name}
+                </span>
+              </Link>
+
+              <Link
+                to="/login"
+                className="ps-btn ps-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 text-sm"
+              >
+                <LogIn size={16} strokeWidth={1.5} />
+                Login
+              </Link>
+            </div>
+          </div>
+        </header>
+
+        <main>{children}</main>
+
+        <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
+          <div className="ps-container py-10 sm:py-12">
+            <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between md:gap-12">
+              <div className="min-w-0 md:max-w-xs">
+                <div className="flex items-center gap-2.5">
+                  {logoUrl ? (
+                    <img
+                      src={logoUrl}
+                      alt={`${name} logo`}
+                      width="32"
+                      height="32"
+                      className="h-8 w-8 shrink-0 rounded-md object-cover"
+                    />
+                  ) : (
+                    <GraduationCap size={20} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
+                  )}
+                  <p className="min-w-0 break-words text-lg font-medium">{name}</p>
+                </div>
+                <p className="mt-3 text-sm leading-6" style={{ color: 'rgba(255,255,255,.66)' }}>
+                  Published school information, notices and admission enquiries.
+                </p>
+              </div>
+
+              <nav
+                aria-label="Footer navigation"
+                className="grid grid-cols-2 gap-x-6 sm:grid-cols-3 md:flex md:max-w-2xl md:flex-wrap md:justify-end md:gap-x-5"
+              >
+                {NAV_LINKS.map((item) => (
+                  <Link
+                    key={item.key}
+                    to={item.to}
+                    className="ps-footer-link inline-flex min-h-[40px] items-center text-sm"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </nav>
+            </div>
+
+            <div
+              className="mt-8 flex flex-col gap-2 border-t pt-5 text-xs sm:flex-row sm:items-center sm:justify-between"
+              style={{ borderColor: 'rgba(255,255,255,.14)', color: 'rgba(255,255,255,.5)' }}
+            >
+              <p className="break-words">
+                © {new Date().getFullYear()} {name}. All rights reserved.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-5">
+                {legalLinks.map((item) => (
+                  <Link
+                    key={item.key}
+                    to={item.to}
+                    className="ps-footer-link inline-flex min-h-[40px] items-center"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className={`public-site theme-${themeKey} min-h-screen`}>
       <header className="ps-header">
@@ -64,11 +171,11 @@ export default function PublicLayout({ school = {}, active = 'home', children })
                   alt={`${name} logo`}
                   width="32"
                   height="32"
-                  className="h-8 w-8 rounded-md object-cover"
+                  className="h-8 w-8 shrink-0 rounded-md object-cover"
                 />
               ) : (
                 <span
-                  className="grid h-8 w-8 place-items-center rounded-md"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-md"
                   style={{ background: 'var(--pine)', color: 'var(--on-pine)' }}
                 >
                   <GraduationCap size={18} strokeWidth={1.5} />
@@ -133,7 +240,7 @@ export default function PublicLayout({ school = {}, active = 'home', children })
 
             <button
               type="button"
-              className="grid h-10 w-10 place-items-center rounded-md xl:hidden"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-md xl:hidden"
               style={{ border: '1px solid var(--rule)', color: 'var(--ink)' }}
               onClick={() => setMenuOpen((value) => !value)}
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
@@ -145,22 +252,14 @@ export default function PublicLayout({ school = {}, active = 'home', children })
         </div>
 
         {menuOpen && (
-          <div
-            className="xl:hidden"
-            style={{
-              borderTop: '1px solid var(--rule)',
-              background: 'var(--paper)',
-              maxHeight: 'calc(100vh - 4rem)',
-              overflowY: 'auto',
-            }}
-          >
+          <div className="ps-mobile-menu xl:hidden">
             <nav className="ps-container flex flex-col py-3" aria-label="Mobile navigation">
               {NAV_LINKS.map((item) => (
                 <Link
                   key={item.key}
                   to={item.to}
-                  className="flex items-center justify-between rounded-md px-2 py-2.5 text-[15px]"
-                  style={{ color: 'var(--ink-soft)' }}
+                  className="flex min-h-[44px] items-center justify-between rounded-md px-2 py-2.5 text-[15px]"
+                  style={{ color: active === item.key ? 'var(--ink)' : 'var(--ink-soft)' }}
                   aria-current={active === item.key ? 'page' : undefined}
                 >
                   {item.label}
@@ -186,7 +285,7 @@ export default function PublicLayout({ school = {}, active = 'home', children })
 
       <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
         <div className="ps-container py-12">
-          <div className="grid gap-10 md:grid-cols-[1.4fr_.8fr_.9fr]">
+          <div className="grid gap-8 sm:gap-10 md:grid-cols-[1.4fr_.8fr_.9fr]">
             <div>
               <div className="flex items-center gap-2.5">
                 {logoUrl ? (
@@ -195,12 +294,12 @@ export default function PublicLayout({ school = {}, active = 'home', children })
                     alt={`${name} logo`}
                     width="32"
                     height="32"
-                    className="h-8 w-8 rounded-md object-cover"
+                    className="h-8 w-8 shrink-0 rounded-md object-cover"
                   />
                 ) : (
-                  <GraduationCap size={20} strokeWidth={1.5} style={{ color: 'var(--brass)' }} />
+                  <GraduationCap size={20} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
                 )}
-                <p className="text-lg font-medium">{name}</p>
+                <p className="min-w-0 break-words text-lg font-medium">{name}</p>
               </div>
               <p className="mt-4 max-w-sm text-sm leading-6" style={{ color: 'rgba(255,255,255,.66)' }}>
                 Published school information, notices and admission enquiries, maintained by the school office.
@@ -211,36 +310,36 @@ export default function PublicLayout({ school = {}, active = 'home', children })
               <p className="text-xs font-medium" style={{ color: 'rgba(255,255,255,.5)' }}>
                 Explore
               </p>
-              <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-0.5 text-sm">
                 {NAV_LINKS.map((item) => (
-                  <Link key={item.key} to={item.to} className="ps-footer-link">
+                  <Link key={item.key} to={item.to} className="ps-footer-link inline-flex min-h-[40px] items-center">
                     {item.label}
                   </Link>
                 ))}
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-medium" style={{ color: 'rgba(255,255,255,.5)' }}>
                 Contact
               </p>
               <div className="mt-3 space-y-3 text-sm">
                 {school.address && (
                   <p className="flex gap-2.5">
-                    <MapPin size={16} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
-                    <span>{school.address}</span>
+                    <MapPin size={16} strokeWidth={1.5} className="mt-0.5 shrink-0" style={{ color: 'var(--brass)' }} />
+                    <span className="min-w-0 break-words">{school.address}</span>
                   </p>
                 )}
                 {school.phone && (
                   <a className="flex gap-2.5 ps-footer-link" href={phoneHref}>
-                    <Phone size={16} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
-                    <span>{school.phone}</span>
+                    <Phone size={16} strokeWidth={1.5} className="mt-0.5 shrink-0" style={{ color: 'var(--brass)' }} />
+                    <span className="min-w-0 break-words">{school.phone}</span>
                   </a>
                 )}
                 {school.email && (
                   <a className="flex gap-2.5 ps-footer-link" href={`mailto:${school.email}`}>
-                    <Mail size={16} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
-                    <span>{school.email}</span>
+                    <Mail size={16} strokeWidth={1.5} className="mt-0.5 shrink-0" style={{ color: 'var(--brass)' }} />
+                    <span className="min-w-0 break-all">{school.email}</span>
                   </a>
                 )}
                 {!school.address && !school.phone && !school.email && (
@@ -255,7 +354,7 @@ export default function PublicLayout({ school = {}, active = 'home', children })
                 <select
                   value={themeKey}
                   onChange={(event) => setTheme(event.target.value)}
-                  className="ps-select mt-2 w-full"
+                  className="ps-select mt-2 min-h-[44px] w-full sm:min-h-0"
                   style={{
                     color: 'var(--ink)',
                     background: 'var(--paper-raised)',
@@ -283,33 +382,33 @@ export default function PublicLayout({ school = {}, active = 'home', children })
               </p>
               <div className="mt-3 grid gap-2">
                 {policyLinks.map((item) => (
-                  <Link key={item.key} to={item.to} className="ps-footer-link">
+                  <Link key={item.key} to={item.to} className="ps-footer-link inline-flex min-h-[40px] items-center">
                     {item.label}
                   </Link>
                 ))}
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-medium" style={{ color: 'rgba(255,255,255,.5)' }}>
                 School / legal entity
               </p>
-              <div className="mt-3 space-y-1.5 text-[13px] leading-5" style={{ color: 'rgba(255,255,255,.68)' }}>
+              <div className="mt-3 space-y-1.5 break-words text-[13px] leading-5" style={{ color: 'rgba(255,255,255,.68)' }}>
                 <p>{legal.legalEntityName}</p>
                 <p>{legal.schoolAddress || legal.registeredAddress}</p>
                 <p>{legal.registrationInfo}</p>
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-medium" style={{ color: 'rgba(255,255,255,.5)' }}>
                 Grievance Officer
               </p>
-              <div className="mt-3 space-y-1.5 text-[13px] leading-5" style={{ color: 'rgba(255,255,255,.68)' }}>
+              <div className="mt-3 space-y-1.5 break-words text-[13px] leading-5" style={{ color: 'rgba(255,255,255,.68)' }}>
                 <p>
                   {legal.grievanceOfficerName} · {legal.grievanceOfficerDesignation}
                 </p>
-                <p>Email: {legal.grievanceOfficerEmail}</p>
+                <p className="break-all">Email: {legal.grievanceOfficerEmail}</p>
                 <p>Phone: {legal.grievanceOfficerPhone}</p>
                 <p>Support hours: {legal.supportHours}</p>
               </div>
@@ -320,10 +419,10 @@ export default function PublicLayout({ school = {}, active = 'home', children })
             className="mt-8 flex flex-col gap-2 border-t pt-5 text-xs sm:flex-row sm:items-center sm:justify-between"
             style={{ borderColor: 'rgba(255,255,255,.14)', color: 'rgba(255,255,255,.5)' }}
           >
-            <p>
+            <p className="break-words">
               © {new Date().getFullYear()} {legal.legalEntityName} ({name}). All rights reserved.
             </p>
-            <p>Design direction adapted from Unslop by Damir Sokolovsky (CC BY 4.0).</p>
+            <p className="break-words">Design direction adapted from Unslop by Damir Sokolovsky (CC BY 4.0).</p>
           </div>
         </div>
       </footer>
