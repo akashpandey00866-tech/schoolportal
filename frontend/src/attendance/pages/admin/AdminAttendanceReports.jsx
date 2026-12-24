@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
+import AttendanceReportResults from '../../components/AttendanceReportResults';
 import {
   Calendar,
   Download,
@@ -29,6 +30,8 @@ const REPORT_TYPES = [
   { value: 'daily', label: 'Daily Attendance', icon: Calendar },
   { value: 'weekly', label: 'Weekly Attendance', icon: Calendar },
   { value: 'monthly', label: 'Monthly Attendance', icon: Calendar },
+  { value: 'yearly', label: 'Yearly Attendance', icon: Calendar },
+  { value: 'yearly', label: 'Yearly Attendance', icon: Calendar },
   { value: 'student_wise', label: 'Student-wise Attendance', icon: Users },
   { value: 'class_wise', label: 'Class-wise Attendance', icon: Building2 },
   { value: 'section_wise', label: 'Section-wise Attendance', icon: Building2 },
@@ -44,7 +47,7 @@ const DATE_RANGE_OPTIONS = [
   { value: 'month', label: 'This month' },
 ];
 
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function AdminAttendanceReports() {
   const { user } = useAuth();
@@ -89,8 +92,8 @@ export default function AdminAttendanceReports() {
       const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
       setFilters((f) => ({
         ...f,
-        fromDate: firstDay.toISOString().split('T')[0],
-        toDate: lastDay.toISOString().split('T')[0],
+        fromDate: firstDay.toLocaleDateString('en-CA'),
+        toDate: lastDay.toLocaleDateString('en-CA'),
       }));
     }
   }, []);
@@ -140,16 +143,16 @@ export default function AdminAttendanceReports() {
 
     const today = new Date();
     let from = '',
-      to = today.toISOString().split('T')[0];
+      to = today.toLocaleDateString('en-CA');
 
     if (range === 'today') {
-      from = today.toISOString().split('T')[0];
+      from = today.toLocaleDateString('en-CA');
     } else if (range === '7d') {
-      from = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
+      from = new Date(Date.now() - 7 * 86400000).toLocaleDateString('en-CA');
     } else if (range === '30d') {
-      from = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
+      from = new Date(Date.now() - 30 * 86400000).toLocaleDateString('en-CA');
     } else if (range === 'month') {
-      from = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
+      from = new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
     }
 
     setFilters((f) => ({ ...f, dateRange: range, fromDate: from, toDate: to }));
@@ -189,7 +192,7 @@ export default function AdminAttendanceReports() {
   };
 
   const buildQueryParams = () => ({
-    type: filters.type || reportType,
+    type: reportType,
     fromDate: filters.fromDate,
     toDate: filters.toDate,
     sessionId: filters.sessionId,
@@ -205,7 +208,7 @@ export default function AdminAttendanceReports() {
     setError('');
     try {
       const params = {
-        type: reportType,
+        type: overrideFilters.type || reportType,
         fromDate: overrideFilters.fromDate,
         toDate: overrideFilters.toDate,
         sessionId: overrideFilters.sessionId,
@@ -232,8 +235,8 @@ export default function AdminAttendanceReports() {
     const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
 
     setFilters({
-      fromDate: firstDay.toISOString().split('T')[0],
-      toDate: lastDay.toISOString().split('T')[0],
+      fromDate: firstDay.toLocaleDateString('en-CA'),
+      toDate: lastDay.toLocaleDateString('en-CA'),
       sessionId: '',
       classId: '',
       sectionId: '',
@@ -376,19 +379,12 @@ export default function AdminAttendanceReports() {
             <button onClick={() => loadReport()} disabled={loading} className="erp-btn erp-btn-primary">
               {loading ? 'Generating...' : 'Generate'}
             </button>
-            <button onClick={() => handleExport('pdf')} disabled={exporting || !reportData} className="erp-btn erp-btn-ghost">
-              <Download className="w-3.5 h-3.5" />
-              <span>PDF</span>
-            </button>
-            <button onClick={() => handleExport('excel')} disabled={exporting || !reportData} className="erp-btn erp-btn-ghost">
-              <Download className="w-3.5 h-3.5" />
-              <span>Excel</span>
-            </button>
             <button onClick={resetFilters} className="erp-btn erp-btn-ghost">
               Reset
             </button>
           </div>
         </Card>
+        <AttendanceReportResults report={reportData} />
       </div>
     );
   };

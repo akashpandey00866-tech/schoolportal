@@ -25,7 +25,7 @@ export const attendanceKeys = {
 export function useTeacherDashboardStats() {
   return useQuery({
     queryKey: attendanceKeys.dashboardStats(),
-    queryFn: attendanceApi.teacher.getDashboardStats,
+    queryFn: async () => (await attendanceApi.teacher.getDashboardStats()).data.data,
     staleTime: 2 * 60 * 1000, // 2 minutes
   });
 }
@@ -33,7 +33,7 @@ export function useTeacherDashboardStats() {
 export function useTeacherAssignedClasses() {
   return useQuery({
     queryKey: attendanceKeys.assignedClasses(),
-    queryFn: attendanceApi.teacher.getAssignedClasses,
+    queryFn: async () => (await attendanceApi.teacher.getAssignedClasses()).data.data,
     staleTime: 10 * 60 * 1000, // 10 minutes
   });
 }

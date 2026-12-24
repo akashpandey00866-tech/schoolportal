@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const attendanceRecordSchema = new mongoose.Schema(
   {
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', required: true },
-    status: { type: String, enum: ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'], required: true },
+    status: { type: String, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'EXCUSED'], required: true },
     remarks: { type: String, default: '' },
   },
   { _id: false }

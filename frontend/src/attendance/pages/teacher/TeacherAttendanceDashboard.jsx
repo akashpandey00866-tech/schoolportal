@@ -23,6 +23,7 @@ import {
 import { useTeacherDashboardStats, useTeacherAssignedClasses } from '../../hooks/useAttendance';
 import { useAuth } from '../../../context/AuthContext';
 import { AttendanceSummaryCards } from '../../components/AttendanceSummaryCards';
+import AttendanceCharts from '../../components/AttendanceCharts';
 import { AttendanceCalendar } from '../../components/AttendanceCalendar';
 import { AttendanceTable } from '../../components/AttendanceTable';
 import { AttendanceExportButtons } from '../../components/AttendanceExportButtons';
@@ -81,10 +82,11 @@ export default function TeacherAttendanceDashboard() {
         }
       />
 
-      {error && <InlineError>{error}</InlineError>}
+      {error && <InlineError>{error.message || 'Unable to load attendance dashboard.'}</InlineError>}
 
       {/* Summary KPIs */}
-      <AttendanceSummaryCards attendance={stats?.todayAttendance || []} layout="grid" showPercentage={true} />
+      <AttendanceSummaryCards attendance={(stats?.todayAttendance || []).flatMap(item => item.records || [])} layout="grid" showPercentage={true} />
+      <AttendanceCharts documents={stats?.todayAttendance || []} />
 
       {/* Today's Classes Overview */}
       <Card>
@@ -120,6 +122,7 @@ export default function TeacherAttendanceDashboard() {
                       </p>
                       <p className="text-xs" style={{ color: 'var(--e-ink-muted)' }}>{att.subjectName || att.subjectId || 'General'}</p>
                     </td>
+                    <td>{att.subjectName || 'General'}</td>
                     <td style={{ color: 'var(--e-ink-soft)' }}>{att.records?.length ?? 0}</td>
                     <td className="text-right font-semibold" style={{ color: 'var(--e-positive)' }}>
                       {att.records?.filter((r) => ['PRESENT', 'LATE', 'HALF_DAY'].includes(r.status)).length ?? 0}

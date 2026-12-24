@@ -45,6 +45,22 @@ async function connectMongoDB(uriOverride = null) {
     return false;
   }
 
+  // Test suites clear collections. Never let them connect to a remote server or
+  // a database whose name does not clearly identify it as disposable.
+  if (process.env.NODE_ENV === 'test') {
+    let local = false;
+    try {
+      const parsed = new URL(uri);
+      local = parsed.protocol === 'mongodb:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+    } catch (_) {
+      local = false;
+    }
+    if (!local || !/^schoolportal_test(?:_|$)/.test(config.mongodb.dbName || '')) {
+      connectionState = { connected: false, mode: 'disconnected', lastError: 'Tests require a local MongoDB server and a schoolportal_test database.' };
+      return false;
+    }
+  }
+
   attachConnectionListeners();
 
   try {

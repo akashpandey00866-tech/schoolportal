@@ -76,6 +76,9 @@ import StudentHistory from './pages/student/StudentHistory';
 import StudentFeeDetails from './pages/student/StudentFeeDetails';
 import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
 import StudentAttendance from './attendance/pages/student/StudentAttendance';
+import './attendance/attendance-theme.css';
+
+const attendancePage = (page) => <div className="attendance-module">{page}</div>;
 
 // 404
 import NotFoundPage from './pages/NotFoundPage';
@@ -172,9 +175,10 @@ export default function App() {
                 <Route path="public-website" element={<PublicWebsiteManagement />} />
                 <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
-                <Route path="attendance" element={<AdminAttendanceDashboard />} />
-                <Route path="attendance/reports" element={<AdminAttendanceReports />} />
-                <Route path="attendance/history" element={<AdminAttendanceHistory />} />
+                <Route path="attendance" element={attendancePage(<AdminAttendanceDashboard />)} />
+                <Route path="attendance/mark" element={attendancePage(<TeacherAttendanceMark />)} />
+                <Route path="attendance/reports" element={attendancePage(<AdminAttendanceReports />)} />
+                <Route path="attendance/history" element={attendancePage(<AdminAttendanceHistory />)} />
 
                 {/* Accounts sub-routes under /admin/accounts */}
                 <Route path="accounts" element={<AccountsDashboard />} />
@@ -224,10 +228,10 @@ export default function App() {
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
                 <Route path="promotions" element={<TeacherPromotionRequest />} />
-                <Route path="attendance" element={<TeacherAttendanceDashboard />} />
-                <Route path="attendance/mark" element={<TeacherAttendanceMark />} />
-                <Route path="attendance/history" element={<TeacherAttendanceHistory />} />
-                <Route path="attendance/reports" element={<TeacherAttendanceReports />} />
+                <Route path="attendance" element={attendancePage(<TeacherAttendanceDashboard />)} />
+                <Route path="attendance/mark" element={attendancePage(<TeacherAttendanceMark />)} />
+                <Route path="attendance/history" element={attendancePage(<TeacherAttendanceHistory />)} />
+                <Route path="attendance/reports" element={attendancePage(<TeacherAttendanceReports />)} />
               </Route>
 
               {/* Student Portal */}
@@ -235,7 +239,7 @@ export default function App() {
                 <Route index element={<StudentDashboard />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />
-                <Route path="attendance" element={<StudentAttendance />} />
+                <Route path="attendance" element={attendancePage(<StudentAttendance />)} />
                 <Route path="marksheets" element={<StudentDashboard />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>

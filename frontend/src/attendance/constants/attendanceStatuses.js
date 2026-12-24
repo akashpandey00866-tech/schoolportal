@@ -91,15 +91,7 @@ export const isPartialStatus = (status) => PARTIAL_STATUSES.includes(status);
 export const calculateAttendancePercentage = (records) => {
   if (!records || records.length === 0) return 0;
   
-  let presentCount = 0;
-  let totalWeight = 0;
-  
-  for (const record of records) {
-    const config = getStatusConfig(record.status);
-    const weight = config?.weight || 0;
-    totalWeight += 1; // Each record counts as 1 session
-    presentCount += weight;
-  }
+  const presentCount = records.filter(record => PRESENT_STATUSES.includes(record.status)).length;
   
   return records.length > 0 ? ((presentCount / records.length) * 100).toFixed(1) : 0;
 };

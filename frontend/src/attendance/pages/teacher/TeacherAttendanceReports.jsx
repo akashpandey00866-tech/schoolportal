@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
+import AttendanceReportResults from '../../components/AttendanceReportResults';
 import { 
   Calendar, Download, Filter, X, BarChart3, Users, Building2, BookOpen, AlertTriangle, CheckCircle2, Clock, ArrowRight 
 } from 'lucide-react';
@@ -11,6 +12,7 @@ const REPORT_TYPES = [
   { value: 'daily', label: 'Daily Attendance', icon: Calendar },
   { value: 'weekly', label: 'Weekly Attendance', icon: Calendar },
   { value: 'monthly', label: 'Monthly Attendance', icon: Calendar },
+  { value: 'yearly', label: 'Yearly Attendance', icon: Calendar },
   { value: 'student_wise', label: 'Student-wise Attendance', icon: Users },
   { value: 'class_wise', label: 'Class-wise Attendance', icon: Building2 },
   { value: 'section_wise', label: 'Section-wise Attendance', icon: Building2 },
@@ -26,7 +28,7 @@ const DATE_RANGE_OPTIONS = [
   { value: 'month', label: 'This month' },
 ];
 
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function TeacherAttendanceReports() {
   const { user } = useAuth();
@@ -48,6 +50,7 @@ export default function TeacherAttendanceReports() {
 
   const [sessions, setSessions] = useState([]);
   const [classes, setClasses] = useState([]);
+  const [assignments, setAssignments] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
 
@@ -71,21 +74,24 @@ export default function TeacherAttendanceReports() {
       const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
       setFilters(f => ({
         ...f,
-        fromDate: firstDay.toISOString().split('T')[0],
-        toDate: lastDay.toISOString().split('T')[0],
+        fromDate: firstDay.toLocaleDateString('en-CA'),
+        toDate: lastDay.toLocaleDateString('en-CA'),
       }));
     }
   }, []);
 
   const loadReferenceData = async () => {
     try {
-      const [seRes, clRes, suRes] = await Promise.all([
+      const [seRes, clRes, suRes, assignedRes] = await Promise.all([
         api.get('/sessions'),
         api.get('/classes'),
         api.get('/subjects'),
+        user?.role === 'teacher' && !user?.isOwner ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
       ]);
+      const assigned = assignedRes?.data?.data || [];
+      setAssignments(assigned);
       setSessions(seRes.data.data || []);
-      setClasses(clRes.data.data || []);
+      setClasses((clRes.data.data || []).filter(item => !assignedRes || assigned.some(assignment => String(assignment.classId) === String(item.id))));
       setSubjects(suRes.data.data || []);
       const activeSes = seRes.data.data?.find((s) => s.isActive) || seRes.data.data?.[0];
       if (activeSes) {
@@ -99,7 +105,8 @@ export default function TeacherAttendanceReports() {
   const loadSections = async (classId) => {
     try {
       const res = await api.get('/sections', { params: { classId, isActive: 'true' } });
-      setSections(res.data.data || []);
+      const matching = assignments.filter(assignment => String(assignment.classId) === String(classId));
+      setSections((res.data.data || []).filter(section => user?.role !== 'teacher' || user?.isOwner || matching.some(assignment => !assignment.sectionId || String(assignment.sectionId) === String(section.id))));
     } catch (e) {
       setSections([]);
     }
@@ -121,16 +128,16 @@ export default function TeacherAttendanceReports() {
     if (range === 'custom') return;
     
     const today = new Date();
-    let from = '', to = today.toISOString().split('T')[0];
+    let from = '', to = today.toLocaleDateString('en-CA');
     
     if (range === 'today') {
-      from = today.toISOString().split('T')[0];
+      from = today.toLocaleDateString('en-CA');
     } else if (range === '7d') {
-      from = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
+      from = new Date(Date.now() - 7 * 86400000).toLocaleDateString('en-CA');
     } else if (range === '30d') {
-      from = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
+      from = new Date(Date.now() - 30 * 86400000).toLocaleDateString('en-CA');
     } else if (range === 'month') {
-      from = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
+      from = new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
     }
     
     setFilters(f => ({ ...f, dateRange: range, fromDate: from, toDate: to }));
@@ -186,7 +193,7 @@ export default function TeacherAttendanceReports() {
     setError('');
     try {
       const params = {
-        type: reportType,
+        type: overrideFilters.type || reportType,
         fromDate: overrideFilters.fromDate,
         toDate: overrideFilters.toDate,
         sessionId: overrideFilters.sessionId,
@@ -213,8 +220,8 @@ export default function TeacherAttendanceReports() {
     const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
     
     setFilters({
-      fromDate: firstDay.toISOString().split('T')[0],
-      toDate: lastDay.toISOString().split('T')[0],
+      fromDate: firstDay.toLocaleDateString('en-CA'),
+      toDate: lastDay.toLocaleDateString('en-CA'),
       sessionId: '',
       classId: '',
       sectionId: '',
@@ -224,7 +231,7 @@ export default function TeacherAttendanceReports() {
   };
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return '—';
+    if (!dateStr) return 'â€”';
     try {
       return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -236,7 +243,7 @@ export default function TeacherAttendanceReports() {
   };
 
   const formatDateTime = (dateStr) => {
-    if (!dateStr) return '—';
+    if (!dateStr) return 'â€”';
     try {
       return new Date(dateStr).toLocaleString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -373,26 +380,13 @@ export default function TeacherAttendanceReports() {
           {loading ? 'Generating...' : 'Generate'}
         </button>
         <button
-          onClick={() => handleExport('pdf')}
-          disabled={exporting || !reportData}
-          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-xs font-medium flex items-center gap-1 disabled:opacity-50"
-        >
-          <Download className="w-3.5 h-3.5" /> PDF
-        </button>
-        <button
-          onClick={() => handleExport('excel')}
-          disabled={exporting || !reportData}
-          className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded text-xs font-medium flex items-center gap-1 disabled:opacity-50"
-        >
-          <Download className="w-3.5 h-3.5" /> Excel
-        </button>
-        <button
           onClick={resetFilters}
           className="px-3 py-1.5 bg-slate-600 hover:bg-slate-700 text-white rounded text-xs font-medium"
         >
           Reset
         </button>
         </div>
+        <AttendanceReportResults report={reportData} />
       </div>
   );
   };

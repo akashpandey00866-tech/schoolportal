@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useMemo } from 'react';
+﻿import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { 
   Calendar, Search, UserCheck, UserX, Clock, AlertCircle, CheckCircle2, 
   AlertTriangle, Save, RefreshCw, Filter, X, Download, BarChart3
@@ -23,11 +24,13 @@ const STATUS_SHORTCUTS = [
   { key: 'e', value: 'EXCUSED' }
 ];
 
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function TeacherAttendanceMark() {
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const [classes, setClasses] = useState([]);
+  const [assignments, setAssignments] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -42,7 +45,7 @@ export default function TeacherAttendanceMark() {
     classId: '',
     sectionId: '',
     subjectId: '',
-    date: new Date().toISOString().split('T')[0],
+    date: new Date().toLocaleDateString('en-CA'),
   });
 
   const [attendance, setAttendance] = useState({});
@@ -51,10 +54,17 @@ export default function TeacherAttendanceMark() {
   const [existingRecord, setExistingRecord] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const loadSequence = useRef(0);
 
   useEffect(() => {
     loadReferenceData();
   }, []);
+
+  useEffect(() => {
+    if (!success) return undefined;
+    const timer = setTimeout(() => setSuccess(''), 5000);
+    return () => clearTimeout(timer);
+  }, [success]);
 
   useEffect(() => {
     if (filters.classId) {
@@ -68,28 +78,27 @@ export default function TeacherAttendanceMark() {
 
   useEffect(() => {
     if (filters.classId && filters.sectionId) {
-      loadStudents(filters.classId, filters.sectionId);
+      loadStudents(filters.classId, filters.sectionId, filters.date);
     } else {
+      loadSequence.current += 1;
+      setLoading(false);
       setStudents([]);
       setAttendance({});
       setRemarks({});
-    }
-  }, [filters.classId, filters.sectionId]);
-
-  useEffect(() => {
-    if (filters.classId && filters.sectionId && filters.date) {
-      checkExistingAttendance();
     }
   }, [filters.classId, filters.sectionId, filters.date]);
 
   const loadReferenceData = async () => {
     try {
-      const [clRes, seRes, suRes] = await Promise.all([
+      const [clRes, seRes, suRes, assignmentsRes] = await Promise.all([
         api.get('/classes'),
         api.get('/sessions'),
         api.get('/subjects'),
+        user?.role === 'teacher' && !user?.isOwner ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
       ]);
-      setClasses(clRes.data.data || []);
+      const assigned = assignmentsRes?.data?.data || [];
+      setAssignments(assigned);
+      setClasses((clRes.data.data || []).filter(item => !assignmentsRes || assigned.some(assignment => String(assignment.classId) === String(item.id))));
       setSessions(seRes.data.data || []);
       setSubjects(suRes.data.data || []);
       const activeSes = seRes.data.data?.find((s) => s.isActive) || seRes.data.data?.[0];
@@ -104,7 +113,8 @@ export default function TeacherAttendanceMark() {
   const loadSections = async (classId) => {
     try {
       const res = await api.get('/sections', { params: { classId, isActive: 'true' } });
-      setSections(res.data.data || []);
+      const matching = assignments.filter(assignment => String(assignment.classId) === String(classId));
+      setSections((res.data.data || []).filter(section => user?.role !== 'teacher' || user?.isOwner || matching.some(assignment => !assignment.sectionId || String(assignment.sectionId) === String(section.id))));
     } catch (e) {
       setSections([]);
     }
@@ -119,10 +129,19 @@ export default function TeacherAttendanceMark() {
     }
   };
 
-  const loadStudents = async (classId, sectionId) => {
+  const loadStudents = async (classId, sectionId, date) => {
+    const sequence = ++loadSequence.current;
+    setLoading(true);
+    setError('');
+    setStudents([]);
     try {
-      const res = await api.get('/attendance/students', { params: { classId, sectionId } });
+      const [res, existingRes] = await Promise.all([
+        api.get('/attendance/students', { params: { classId, sectionId } }),
+        api.get('/attendance', { params: { classId, sectionId, date } }),
+      ]);
+      if (sequence !== loadSequence.current) return;
       const students = res.data.data || [];
+      const existing = existingRes.data.data?.[0] || null;
       setStudents(students);
       // Initialize attendance with PRESENT as default
       const initialAttendance = {};
@@ -131,12 +150,23 @@ export default function TeacherAttendanceMark() {
         initialAttendance[s.id] = 'PRESENT';
         initialRemarks[s.id] = '';
       });
+      (existing?.records || []).forEach(r => {
+        const id = String(r.studentId?._id || r.studentId?.id || r.studentId);
+        initialAttendance[id] = r.status;
+        initialRemarks[id] = r.remarks || '';
+      });
       setAttendance(initialAttendance);
       setRemarks(initialRemarks);
+      setExistingRecord(existing);
+      setShowExisting(Boolean(existing));
     } catch (e) {
+      if (sequence !== loadSequence.current) return;
       setStudents([]);
       setAttendance({});
       setRemarks({});
+      setError(e.response?.data?.message || 'Failed to load students or existing attendance.');
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false);
     }
   };
 
@@ -147,22 +177,24 @@ export default function TeacherAttendanceMark() {
       return;
     }
     try {
-      const res = await api.get('/attendance/history', {
+      const res = await api.get('/attendance', {
         params: {
           classId: filters.classId,
           sectionId: filters.sectionId,
           date: filters.date,
         },
       });
-      if (res.data.success && res.data.data) {
-        setExistingRecord(res.data.data);
+      const record = res.data.data?.[0];
+      if (res.data.success && record) {
+        setExistingRecord(record);
         setShowExisting(true);
         // Pre-fill attendance and remarks from existing record
         const existingAttendance = {};
         const existingRemarks = {};
-        res.data.data.records?.forEach(r => {
-          existingAttendance[r.studentId] = r.status;
-          existingRemarks[r.studentId] = r.remarks || '';
+        record.records?.forEach(r => {
+          const id = String(r.studentId?._id || r.studentId?.id || r.studentId);
+          existingAttendance[id] = r.status;
+          existingRemarks[id] = r.remarks || '';
         });
         setAttendance(existingAttendance);
         setRemarks(existingRemarks);
@@ -178,16 +210,19 @@ export default function TeacherAttendanceMark() {
 
   const handleAttendanceChange = (studentId, status) => {
     setAttendance(prev => ({ ...prev, [studentId]: status }));
+    setHasUnsavedChanges(true);
   };
 
   const handleRemarkChange = (studentId, remark) => {
     setRemarks(prev => ({ ...prev, [studentId]: remark }));
+    setHasUnsavedChanges(true);
   };
 
   const markAll = (status) => {
     const newAttendance = {};
     students.forEach(s => { newAttendance[s.id] = status; });
     setAttendance(newAttendance);
+    setHasUnsavedChanges(true);
   };
 
   const handleSubmit = async (e) => {
@@ -226,7 +261,9 @@ export default function TeacherAttendanceMark() {
         records,
       });
       if (res.data.success) {
+        queryClient.invalidateQueries({ queryKey: ['attendance'] });
         setSuccess('Attendance saved successfully!');
+        setHasUnsavedChanges(false);
         setShowExisting(true);
         setExistingRecord(res.data.data);
         // Refresh attendance for this class/section/date
@@ -273,7 +310,9 @@ export default function TeacherAttendanceMark() {
         records,
       });
       if (res.data.success) {
+        queryClient.invalidateQueries({ queryKey: ['attendance'] });
         setSuccess('Attendance updated successfully!');
+        setHasUnsavedChanges(false);
         checkExistingAttendance();
       } else {
         setError(res.data.message || 'Failed to update attendance.');
@@ -320,14 +359,6 @@ export default function TeacherAttendanceMark() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [students]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[40vh]">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600" />
-      </div>
-    );
-  }
-
   // Calculate stats for summary
   const stats = useMemo(() => {
     const present = students.filter(s => getStudentAttendance(s.id) === 'PRESENT').length;
@@ -352,6 +383,10 @@ export default function TeacherAttendanceMark() {
     };
   }, [students, attendance]);
 
+  if (loading) {
+    return <div role="status" aria-label="Loading attendance" className="space-y-4"><div className="h-8 w-48 bg-slate-200 rounded animate-pulse" /><div className="h-24 bg-slate-200 rounded-xl animate-pulse" /><div className="h-64 bg-slate-200 rounded-xl animate-pulse" /></div>;
+  }
+
   return (
     <div className="space-y-6 max-w-7xl">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
@@ -365,7 +400,7 @@ export default function TeacherAttendanceMark() {
           </p>
         </div>
         <Link
-          to="/teacher/attendance"
+          to={user?.role === 'admin' || user?.role === 'super_admin' || user?.isOwner ? '/admin/attendance' : '/teacher/attendance'}
           className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium flex items-center gap-1"
         >
           <Calendar className="w-3.5 h-3.5" /> Dashboard
@@ -373,21 +408,21 @@ export default function TeacherAttendanceMark() {
       </div>
 
       {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+        <div role="alert" className="attendance-toast p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+        <div role="status" className="attendance-toast p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{success}</span>
         </div>
       )}
 
       {/* Filters */}
-      <form id="attendance-form">
+      <form id="attendance-form" onSubmit={showExisting ? handleUpdateAttendance : handleSubmit}>
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
@@ -414,7 +449,7 @@ export default function TeacherAttendanceMark() {
               value={filters.date}
               onChange={e => setFilters(f => ({ ...f, date: e.target.value }))}
               required
-              max={new Date().toISOString().split('T')[0]}
+              max={new Date().toLocaleDateString('en-CA')}
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
@@ -462,20 +497,6 @@ export default function TeacherAttendanceMark() {
           </div>
         </div>
       </div>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{success}</span>
-        </div>
-      )}
 
       {/* Students Table */}
       {students.length > 0 && (
@@ -561,7 +582,7 @@ export default function TeacherAttendanceMark() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {students.map((s, idx) => {
+                {students.filter(s => [s.fullName, s.rollNumber, s.enrollmentNumber].some(value => String(value || '').toLowerCase().includes(searchQuery.trim().toLowerCase()))).map((s) => {
                   const currentStatus = attendance[s.id] || 'PRESENT';
                   const statusButtons = ATTENDANCE_STATUSES.map(status => (
                     <button
@@ -575,6 +596,7 @@ export default function TeacherAttendanceMark() {
                   ));
                   return (
                     <tr key={s.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-3">{s.rollNumber || 'â€”'}</td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-slate-800 dark:text-slate-200">{s.fullName}</p>
                       </td>
@@ -620,11 +642,8 @@ export default function TeacherAttendanceMark() {
         <button
           type="button"
           onClick={() => {
-            setFilters(f => ({ ...f, date: new Date().toISOString().split('T')[0] }));
-            setAttendance({});
-            setRemarks({});
-            setShowExisting(false);
-            setExistingRecord(null);
+            if (filters.classId && filters.sectionId && filters.date) loadStudents(filters.classId, filters.sectionId, filters.date);
+            setHasUnsavedChanges(false);
             setError('');
             setSuccess('');
           }}

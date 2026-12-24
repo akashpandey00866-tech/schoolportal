@@ -19,7 +19,7 @@ router.use(authenticate);
 // Teacher-only endpoints
 router.get('/dashboard/stats', requireTeacher, getTeacherDashboardStats);
 router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
-router.get('/students', requireTeacher, getStudentsForAttendance);
+router.get('/students', requireTeacherOrAdmin, getStudentsForAttendance);
 router.get('/by-subject', requireTeacher, getAttendanceBySubject);
 
 // Shared endpoints (teacher, admin, student)
@@ -27,7 +27,6 @@ router.get('/', requireRoles('super_admin', 'admin', 'teacher', 'student'), getA
 router.get('/history', requireRoles('super_admin', 'admin', 'teacher'), getAttendanceHistory);
 router.get('/reports', requireRoles('super_admin', 'admin', 'teacher'), getAttendanceReports);
 router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
-router.get('/students', requireTeacher, getStudentsForAttendance);
 router.get('/by-subject', requireTeacher, getAttendanceBySubject);
 
 // Teacher & Admin write (Teacher restricted to assigned classes/sections in controller)

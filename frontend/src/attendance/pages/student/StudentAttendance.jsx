@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+﻿import React, { useEffect, useState, useMemo } from 'react';
 import { Calendar, CheckCircle2, XCircle, AlertTriangle, MinusCircle, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -8,6 +8,9 @@ import { AttendanceExportButtons } from '../../components/AttendanceExportButton
 import { formatCurrency, formatDateForDisplay } from '../../../services/feeCalculation';
 import StatusBadge from '../../../components/StatusBadge';
 import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
+import AttendanceReportResults from '../../components/AttendanceReportResults';
+import AttendanceCharts from '../../components/AttendanceCharts';
 
 const STATUS_COLORS = {
   PRESENT: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400',
@@ -27,7 +30,7 @@ const STATUS_ICONS = {
   EXCUSED: 'MinusCircle',
 };
 
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function StudentAttendance() {
   const { user } = useAuth();
@@ -68,7 +71,7 @@ export default function StudentAttendance() {
         setAttendance(data);
         
         // Calculate summary
-        const present = data.filter(a => a.status === 'PRESENT' || a.status === 'LATE').length;
+        const present = data.filter(a => a.status === 'PRESENT').length;
         const late = data.filter(a => a.status === 'LATE').length;
         const absent = data.filter(a => a.status === 'ABSENT').length;
         const leave = data.filter(a => a.status === 'LEAVE').length;
@@ -84,7 +87,7 @@ export default function StudentAttendance() {
           leaveDays: leave,
           excusedDays: excused,
           halfDayDays: halfDay,
-          attendancePercentage: total > 0 ? ((present / total) * 100).toFixed(1) : 0,
+          attendancePercentage: total > 0 ? (((present + late + halfDay) / total) * 100).toFixed(1) : 0,
         });
       } else {
         setError(res.data?.message || 'Failed to load attendance records.');
@@ -104,11 +107,10 @@ export default function StudentAttendance() {
     
     setFilters(f => ({
       ...f,
-      fromDate: firstDay.toISOString().split('T')[0],
-      toDate: lastDay.toISOString().split('T')[0],
+      fromDate: firstDay.toLocaleDateString('en-CA'),
+      toDate: lastDay.toLocaleDateString('en-CA'),
     }));
     
-    fetchAttendance();
   }, []);
 
   useEffect(() => {
@@ -116,11 +118,10 @@ export default function StudentAttendance() {
   }, [filters]);
 
   const handleMonthChange = (delta) => {
-    setCurrentMonth(prev => {
-      const newMonth = new Date(prev);
-      newMonth.setMonth(newMonth.getMonth() + delta);
-      return newMonth;
-    });
+    const next = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + delta, 1);
+    const format = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    setCurrentMonth(next);
+    setFilters(previous => ({ ...previous, fromDate: format(next), toDate: format(new Date(next.getFullYear(), next.getMonth() + 1, 0)) }));
   };
 
   const handleDateRangeChange = (preset) => {
@@ -129,24 +130,25 @@ export default function StudentAttendance() {
     
     switch (preset) {
       case 'month':
-        fromDate = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
-        toDate = new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().split('T')[0];
+        fromDate = new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
+        toDate = new Date(today.getFullYear(), today.getMonth() + 1, 0).toLocaleDateString('en-CA');
         break;
       case 'lastMonth':
-        fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString().split('T')[0];
-        toDate = new Date(today.getFullYear(), today.getMonth(), 0).toISOString().split('T')[0];
+        fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1).toLocaleDateString('en-CA');
+        toDate = new Date(today.getFullYear(), today.getMonth(), 0).toLocaleDateString('en-CA');
         break;
       case 'week':
         const weekStart = new Date(today);
         weekStart.setDate(today.getDate() - today.getDay());
-        fromDate = weekStart.toISOString().split('T')[0];
-        toDate = today.toISOString().split('T')[0];
+        fromDate = weekStart.toLocaleDateString('en-CA');
+        toDate = today.toLocaleDateString('en-CA');
         break;
       case 'today':
-        fromDate = toDate = today.toISOString().split('T')[0];
+        fromDate = toDate = today.toLocaleDateString('en-CA');
         break;
     }
     
+    if (toDate) setCurrentMonth(new Date(`${toDate}T00:00:00`));
     setFilters(f => ({ ...f, fromDate, toDate }));
   };
 
@@ -178,11 +180,23 @@ export default function StudentAttendance() {
   };
 
   const monthLabel = currentMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+  const chartData = [
+    { name: 'Present', value: summary.presentDays, color: '#16a34a' },
+    { name: 'Absent', value: summary.absentDays, color: '#dc2626' },
+    { name: 'Late', value: summary.lateDays, color: '#f59e0b' },
+    { name: 'Leave', value: summary.leaveDays, color: '#7c3aed' },
+    { name: 'Half day', value: summary.halfDayDays || 0, color: '#2563eb' },
+    { name: 'Excused', value: summary.excusedDays, color: '#64748b' },
+  ].filter(item => item.value > 0);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[40vh]">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+      <div className="space-y-4" role="status" aria-label="Loading attendance">
+        <div className="h-8 w-48 rounded-lg bg-slate-200 animate-pulse" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map(item => <div key={item} className="h-24 rounded-xl bg-slate-200 animate-pulse" />)}
+        </div>
+        <div className="h-64 rounded-xl bg-slate-200 animate-pulse" />
       </div>
     );
   }
@@ -214,6 +228,7 @@ export default function StudentAttendance() {
         <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
+          <button type="button" onClick={fetchAttendance} className="ml-auto font-semibold underline">Retry</button>
         </div>
       )}
 
@@ -223,6 +238,22 @@ export default function StudentAttendance() {
         layout="grid"
         showPercentage={true}
       />
+      {summary.totalDays > 0 && Number(summary.attendancePercentage) < 75 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Your attendance is below 75% for the selected period.</div>}
+
+      <section className="erp-card p-4" aria-label="Attendance breakdown">
+        <h2 className="font-semibold text-slate-800">Attendance breakdown</h2>
+        {chartData.length ? (
+          <div className="h-64" role="img" aria-label={chartData.map(item => `${item.name}: ${item.value}`).join(', ')}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart><Pie data={chartData} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%">
+                {chartData.map(item => <Cell key={item.name} fill={item.color} />)}
+              </Pie><Tooltip /><Legend /></PieChart>
+            </ResponsiveContainer>
+          </div>
+        ) : <p className="text-sm text-slate-500 mt-3">No attendance records for this period.</p>}
+      </section>
+      <AttendanceCharts documents={attendance.map(record => ({ date: record.date, records: [record] }))} />
+      <AttendanceReportResults report={{ records: attendance.map(({ date, status, remarks }) => ({ date, status, remarks })) }} />
 
       {/* Additional Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
@@ -273,18 +304,18 @@ export default function StudentAttendance() {
                   filters.fromDate === (() => {
                     const today = new Date();
                     switch (preset) {
-                      case 'month': return new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
-                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString().split('T')[0];
-                      case 'week': return new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay()).toISOString().split('T')[0];
-                      case 'today': return today.toISOString().split('T')[0];
+                      case 'month': return new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
+                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth() - 1, 1).toLocaleDateString('en-CA');
+                      case 'week': return new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay()).toLocaleDateString('en-CA');
+                      case 'today': return today.toLocaleDateString('en-CA');
                     }
                   })() && filters.toDate === (() => {
                     const today = new Date();
                     switch (preset) {
-                      case 'month': return new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().split('T')[0];
-                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth(), 0).toISOString().split('T')[0];
-                      case 'week': return today.toISOString().split('T')[0];
-                      case 'today': return today.toISOString().split('T')[0];
+                      case 'month': return new Date(today.getFullYear(), today.getMonth() + 1, 0).toLocaleDateString('en-CA');
+                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth(), 0).toLocaleDateString('en-CA');
+                      case 'week': return today.toLocaleDateString('en-CA');
+                      case 'today': return today.toLocaleDateString('en-CA');
                     }
                   })() ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                 } border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700`
@@ -331,7 +362,7 @@ export default function StudentAttendance() {
                           {status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[11px] max-w-xs truncate">{a.remarks || '—'}</td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[11px] max-w-xs truncate">{a.remarks || 'â€”'}</td>
                     </tr>
                   );
                 })}
@@ -358,7 +389,7 @@ export default function StudentAttendance() {
             const firstDay = new Date(year, month, 1).getDay();
             const daysInMonth = new Date(year, month + 1, 0).getDate();
             const today = new Date();
-            const todayStr = today.toISOString().split('T')[0];
+            const todayStr = today.toLocaleDateString('en-CA');
             
             const cells = [];
             // Empty cells for days before 1st
@@ -367,7 +398,7 @@ export default function StudentAttendance() {
             }
             
             for (let day = 1; day <= daysInMonth; day++) {
-              const dateStr = new Date(year, month, day).toISOString().split('T')[0];
+              const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
               const dayAttendance = attendance.find(a => a.date === dateStr);
               const isToday = dateStr === todayStr;
               const status = dayAttendance?.status;
@@ -382,7 +413,8 @@ export default function StudentAttendance() {
               }
               
               if (status) {
-                if (status === 'PRESENT' || status === 'LATE') dotClass = 'bg-emerald-500';
+                if (status === 'PRESENT') dotClass = 'bg-emerald-500';
+                else if (status === 'LATE') dotClass = 'bg-amber-500';
                 else if (status === 'ABSENT') dotClass = 'bg-rose-500';
                 else if (status === 'LEAVE') dotClass = 'bg-purple-500';
                 else if (status === 'HALF_DAY') dotClass = 'bg-blue-500';

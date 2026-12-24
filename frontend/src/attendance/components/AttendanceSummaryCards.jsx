@@ -21,6 +21,17 @@ const SUMMARY_CARDS = [
   { key: 'excusedDays', label: 'Excused', color: 'text-slate-600', icon: MinusCircleIcon }
 ];
 
+const toSummary = (stats) => ({
+  totalDays: stats.total,
+  presentDays: stats.present,
+  absentDays: stats.absent,
+  lateDays: stats.late,
+  halfDayDays: stats.halfDay,
+  leaveDays: stats.leave,
+  excusedDays: stats.excused,
+  attendancePercentage: stats.percentage,
+});
+
 /**
  * AttendanceSummaryCards - Summary cards component for attendance overview
  */
@@ -51,11 +62,11 @@ export function AttendanceSummaryCards({
     }
     
     if (dataSource === 'records' && records.length > 0) {
-      return calculateAttendanceStats(records);
+      return toSummary(calculateAttendanceStats(records));
     }
     
     if (attendance.length > 0) {
-      return calculateAttendanceStats(attendance);
+      return toSummary(calculateAttendanceStats(attendance));
     }
     
     // Default empty stats

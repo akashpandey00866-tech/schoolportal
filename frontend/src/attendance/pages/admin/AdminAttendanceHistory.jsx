@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   Calendar, Search, Download, Filter, X, ChevronDown, ChevronUp, 
@@ -10,7 +10,7 @@ import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel } from '../
 import StatusBadge from '../../../components/StatusBadge';
 import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
 
-const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 const STATUS_COLORS = {
   PRESENT: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400',
@@ -256,7 +256,7 @@ export default function AdminAttendanceHistory() {
   };
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return '—';
+    if (!dateStr) return 'â€”';
     try {
       return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -268,7 +268,7 @@ export default function AdminAttendanceHistory() {
   };
 
   const formatDateTime = (dateStr) => {
-    if (!dateStr) return '—';
+    if (!dateStr) return 'â€”';
     try {
       return new Date(dateStr).toLocaleString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -307,21 +307,21 @@ export default function AdminAttendanceHistory() {
                 <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatDate(a.date)}</td>
                 <td className="px-4 py-3">
                   <p className="font-medium text-slate-800 dark:text-slate-200">{a.className || a.classId}</p>
-                  <p className="text-[10px] text-slate-400">{a.sectionName || a.sectionId || '—'}</p>
+                  <p className="text-[10px] text-slate-400">{a.sectionName || a.sectionId || 'â€”'}</p>
                 </td>
                 <td className="px-4 py-3">
                   <p className="font-medium text-slate-800 dark:text-slate-200">{a.studentName || 'Unknown'}</p>
                   <p className="text-[10px] text-slate-400">{a.enrollmentNumber || a.studentEnrollment || a.studentId}</p>
                 </td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{a.enrollmentNumber || a.studentEnrollment || '—'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{a.enrollmentNumber || a.studentEnrollment || 'â€”'}</td>
                 <td className="px-4 py-3">
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${STATUS_COLORS[a.status] || 'bg-slate-100 text-slate-600'}`}>
                     {a.status}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px] max-w-xs truncate">{a.remarks || '—'}</td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.markedByName || a.markedByEmail || '—'}</td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.createdAt ? formatDateTime(a.createdAt) : '—'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px] max-w-xs truncate">{a.remarks || 'â€”'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.markedByName || a.markedByEmail || 'â€”'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.createdAt ? formatDateTime(a.createdAt) : 'â€”'}</td>
                 <td className="px-4 py-3">
                   <button
                     onClick={() => {
@@ -473,10 +473,10 @@ export default function AdminAttendanceHistory() {
             onChange={e => {
               const val = e.target.value;
               let from = '', to = '';
-              if (val === 'today') { from = to = new Date().toISOString().split('T')[0]; }
-              else if (val === '7d') { from = new Date(Date.now() - 7*86400000).toISOString().split('T')[0]; to = new Date().toISOString().split('T')[0]; }
-              else if (val === '30d') { from = new Date(Date.now() - 30*86400000).toISOString().split('T')[0]; to = new Date().toISOString().split('T')[0]; }
-              else if (val === 'month') { from = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]; to = new Date().toISOString().split('T')[0]; }
+              if (val === 'today') { from = to = new Date().toLocaleDateString('en-CA'); }
+              else if (val === '7d') { from = new Date(Date.now() - 7*86400000).toLocaleDateString('en-CA'); to = new Date().toLocaleDateString('en-CA'); }
+              else if (val === '30d') { from = new Date(Date.now() - 30*86400000).toLocaleDateString('en-CA'); to = new Date().toLocaleDateString('en-CA'); }
+              else if (val === 'month') { from = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'); to = new Date().toLocaleDateString('en-CA'); }
               setFilters(f => ({ ...f, dateRange: val, fromDate: from, toDate: to, page: 1 }));
             }}
             className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none"
@@ -688,7 +688,7 @@ export default function AdminAttendanceHistory() {
                             <td className="px-3 py-2">{a.studentName}</td>
                             <td className="px-3 py-2 text-slate-400">{a.studentEnrollment}</td>
                             <td className="px-3 py-2">{a.className || a.classId} / {a.sectionName || a.sectionId}</td>
-                            <td className="px-3 py-2 text-slate-400 text-[10px]">{a.remarks || '—'}</td>
+                            <td className="px-3 py-2 text-slate-400 text-[10px]">{a.remarks || 'â€”'}</td>
                           </tr>
                         ))}
                       </tbody>
