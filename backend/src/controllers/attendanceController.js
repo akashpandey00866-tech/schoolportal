@@ -583,7 +583,9 @@ async function getAttendance(req, res) {
         if (fromDate) filter.date = { ...filter.date, $gte: fromDate };
         if (toDate) filter.date = { ...filter.date, $lte: toDate };
         
-        const docs = await Attendance.find(filter).sort({ date: -1 });
+        const docs = await Attendance.find(filter)
+          .populate('subjectId', 'name code')
+          .sort({ date: -1 });
         const summary = docs.map((d) => {
           const rec = (d.records || []).find((r) => String(r.studentId) === String(targetStudentId));
           return {
@@ -593,6 +595,7 @@ async function getAttendance(req, res) {
             sectionId: d.sectionId,
             sessionId: d.sessionId,
             subjectId: d.subjectId || null,
+            subjectName: d.subjectId?.name || d.subjectName || '',
             status: rec?.status || 'UNKNOWN',
             remarks: rec?.remarks || '',
           };
@@ -614,6 +617,8 @@ async function getAttendance(req, res) {
             date: d.date,
             classId: d.classId,
             sectionId: d.sectionId,
+            subjectId: d.subjectId || null,
+            subjectName: d.subjectName || '',
             status: rec.status,
             remarks: rec.remarks || '',
           });

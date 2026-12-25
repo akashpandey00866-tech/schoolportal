@@ -23,7 +23,11 @@ import {
   Receipt,
   BarChart3,
   X,
-  ChevronDown
+  ChevronDown,
+  Home,
+  User,
+  LogOut,
+  Menu
 } from 'lucide-react';
 
 const PORTAL_TITLES = {
@@ -34,11 +38,12 @@ const PORTAL_TITLES = {
   result_publication: { label: 'Result Publication', caption: 'Verification desk' },
 };
 
-export default function Sidebar({ isOpen, onClose }) {
-  const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal } = useAuth();
+export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
+  const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [openGroup, setOpenGroup] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const isAccountsStaff = user?.role === 'accounts_staff';
   const portalKey = getPortalFromPath(location.pathname) || activePortal;
 
@@ -171,6 +176,62 @@ export default function Sidebar({ isOpen, onClose }) {
     </NavLink>;
   };
 
+  // Mobile app-style bottom navigation items (5 slots: 2 left, 1 center raised gold button, 1 right, 1 Profile)
+  const displayName = user?.fullName || user?.name || user?.email || 'User';
+  const roleLabel = user?.isOwner ? 'Primary Owner' : String(user?.role || 'member').replace(/_/g, ' ');
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase();
+
+  let mobileTabs = [];
+  if (portalKey === 'student') {
+    mobileTabs = [
+      { key: 'home', label: 'Home', path: '/student', icon: Home, end: true },
+      { key: 'fees', label: 'Fees', path: '/student/fees', icon: Wallet },
+      { key: 'attend', label: 'Attend', path: '/student/attendance', icon: Calendar, center: true },
+      { key: 'marks', label: 'Marks', path: '/student/marksheets', icon: Award },
+    ];
+  } else if (portalKey === 'teacher') {
+    mobileTabs = [
+      { key: 'home', label: 'Home', path: '/teacher', icon: Home, end: true },
+      { key: 'marks', label: 'Marks', path: '/teacher/marks-entry', icon: ClipboardList },
+      { key: 'attend', label: 'Attend', path: '/teacher/attendance/mark', icon: CheckCircle2, center: true },
+      { key: 'results', label: 'Results', path: '/teacher/results', icon: FileCheck2 },
+    ];
+  } else if (portalKey === 'accounts') {
+    mobileTabs = [
+      { key: 'home', label: 'Home', path: '/accounts', icon: Home, end: true },
+      { key: 'fees', label: 'Fees', path: '/accounts/student-fees', icon: FileText },
+      { key: 'collect', label: 'Collect', path: '/accounts/fee-collection', icon: Wallet, center: true },
+      { key: 'receipts', label: 'Receipts', path: '/accounts/receipts', icon: Receipt },
+    ];
+  } else if (portalKey === 'result_publication') {
+    mobileTabs = [
+      { key: 'home', label: 'Hub', path: '/publication', icon: Home, end: true },
+      { key: 'submitted', label: 'Queue', path: '/publication/submitted', icon: ClipboardList },
+      { key: 'verified', label: 'Verify', path: '/publication/verified', icon: CheckCircle2, center: true },
+      { key: 'history', label: 'Log', path: '/publication/history', icon: History },
+    ];
+  } else {
+    mobileTabs = [
+      { key: 'home', label: 'Home', path: '/admin', icon: Home, end: true },
+      { key: 'students', label: 'Students', path: '/admin/students', icon: GraduationCap },
+      { key: 'menu', label: 'Menu', action: 'menu', icon: Menu, center: true },
+      { key: 'attend', label: 'Attend', path: '/admin/attendance', icon: Calendar },
+    ];
+  }
+
+  const handleLogout = async () => {
+    setProfileOpen(false);
+    if (onClose) onClose();
+    await logout();
+    navigate('/login');
+  };
+
   return (
     <>
       {isOpen && (
@@ -236,6 +297,124 @@ export default function Sidebar({ isOpen, onClose }) {
           <span className="erp-chip !text-[9px]">v3.0</span>
         </div>
       </aside>
+
+      {/* Mobile Profile Bottom Sheet */}
+      {profileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-slate-900/45 backdrop-blur-sm lg:hidden"
+          onClick={() => setProfileOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="User profile"
+        >
+          <div
+            className="mobile-profile-sheet w-full"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" />
+            <div className="flex items-center gap-3.5">
+              <div className="mobile-profile-avatar">{initials || 'U'}</div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-base font-bold text-[#3B0A45]">{displayName}</p>
+                <p className="truncate text-xs text-slate-500">{user?.email || ''}</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-[#FEF08A] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#3B0A45]">
+                    {roleLabel}
+                  </span>
+                  <span className="rounded-full bg-[#F3E8FF] px-2.5 py-0.5 text-[10px] font-medium text-[#5E1675]">
+                    {portal.label}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100"
+                aria-label="Close profile"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  if (onOpenMenu) onOpenMenu();
+                }}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-[#E9D5FF] bg-[#F7F5FA] px-4 py-3 text-xs font-semibold text-[#3B0A45]"
+              >
+                <Menu className="h-4 w-4" />
+                All Menu
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#3B0A45] to-[#5E1675] px-4 py-3 text-xs font-semibold text-white"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile App-Style Floating Bottom Navigation Dock */}
+      <nav className="mobile-app-dock lg:hidden" aria-label="Mobile navigation">
+        {mobileTabs.map((tab) => {
+          const Icon = tab.icon;
+          if (tab.action === 'menu') {
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => onOpenMenu && onOpenMenu()}
+                className="mobile-dock-center"
+                aria-label={tab.label}
+              >
+                <Icon className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            );
+          }
+          if (tab.center) {
+            return (
+              <NavLink
+                key={tab.key}
+                to={tab.path}
+                onClick={() => setProfileOpen(false)}
+                className="mobile-dock-center"
+                aria-label={tab.label}
+              >
+                <Icon className="h-5 w-5" strokeWidth={2.2} />
+              </NavLink>
+            );
+          }
+          return (
+            <NavLink
+              key={tab.key}
+              to={tab.path}
+              end={tab.end}
+              onClick={() => setProfileOpen(false)}
+              className={({ isActive }) => `mobile-dock-item${isActive ? ' is-active' : ''}`}
+            >
+              <Icon className="h-5 w-5" strokeWidth={1.8} />
+              <span>{tab.label}</span>
+            </NavLink>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setProfileOpen((v) => !v)}
+          className={`mobile-dock-item${profileOpen ? ' is-active' : ''}`}
+          aria-label="Profile"
+          aria-expanded={profileOpen}
+        >
+          <User className="h-5 w-5" strokeWidth={1.8} />
+          <span>Profile</span>
+        </button>
+      </nav>
     </>
   );
 }

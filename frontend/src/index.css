@@ -1685,3 +1685,144 @@ img {
 .dark .erp .dark\:bg-slate-900\/80,
 .dark .erp .dark\:bg-slate-900\/90,
 .dark .erp .dark\:bg-slate-900\/95 { background-color: color-mix(in srgb, var(--e-surface) 95%, transparent) !important; }
+
+/* =====================================================================
+   MOBILE DASHBOARD THEME (Student, Teacher & Admin - excludes .att-page)
+   Reference: Plum/Purple (#3B0A45 -> #5E1675), Gold (#FACC15), Pastel Cards
+   ===================================================================== */
+@media (max-width: 768px) {
+  .erp .erp-main {
+    background: linear-gradient(180deg, #F7F5FA 0%, #FFFFFF 100%) !important;
+    padding: 14px !important;
+  }
+
+  .erp .erp-main > :not(.att-page) {
+    --e-pine: #4A1158;
+    --e-pine-deep: #3B0A45;
+  }
+
+  .erp .erp-main > :not(.att-page) .rounded-xl,
+  .erp .erp-main > :not(.att-page) .rounded-2xl {
+    border-radius: 20px !important;
+    box-shadow: 0 8px 24px -8px rgba(59, 10, 69, 0.1) !important;
+  }
+
+  .erp .erp-main > :not(.att-page) .bg-indigo-600,
+  .erp .erp-main > :not(.att-page) .bg-blue-600 {
+    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%) !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+    border-radius: 14px !important;
+  }
+
+  .erp .erp-main > :not(.att-page) .bg-amber-50,
+  .erp .erp-main > :not(.att-page) .bg-amber-100 {
+    background-color: #FEF08A !important;
+    color: #3B0A45 !important;
+  }
+
+  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 1).bg-white {
+    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%) !important;
+    color: #FFFFFF !important;
+    border-color: transparent !important;
+  }
+  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 1).bg-white * {
+    color: #FFFFFF !important;
+  }
+  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 2).bg-white {
+    background-color: #E0F7F4 !important;
+    border-color: #CCFBF1 !important;
+  }
+  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 3).bg-white {
+    background-color: #FCE7F3 !important;
+    border-color: #FBCFE8 !important;
+  }
+  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 4).bg-white {
+    background-color: #F3E8FF !important;
+    border-color: #E9D5FF !important;
+  }
+}
+
+/* =====================================================================
+   MOBILE APP-STYLE FLOATING BOTTOM DOCK & PROFILE SHEET (<= 1023px)
+   Matches reference: Plum pill dock (#3B0A45 -> #5E1675) + Gold FAB
+   ===================================================================== */
+@media (max-width: 1023px) {
+  .mobile-app-dock {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 10px;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    height: 64px;
+    padding: 0 10px;
+    border-radius: 9999px;
+    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%);
+    box-shadow: 0 14px 32px -6px rgba(59, 10, 69, 0.45);
+  }
+
+  .mobile-dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 52px;
+    padding: 6px 8px;
+    border-radius: 14px;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 10px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: color 0.15s ease, transform 0.15s ease;
+  }
+
+  .mobile-dock-item.is-active {
+    color: #FACC15;
+    transform: translateY(-1px);
+  }
+
+  .mobile-dock-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 54px;
+    height: 54px;
+    margin-top: -28px;
+    border-radius: 9999px;
+    background: linear-gradient(135deg, #FACC15 0%, #F59E0B 100%);
+    color: #3B0A45;
+    border: 4px solid #F7F5FA;
+    box-shadow: 0 10px 20px -4px rgba(245, 158, 11, 0.55);
+    text-decoration: none;
+    transition: transform 0.15s ease;
+  }
+
+  .mobile-dock-center:active {
+    transform: scale(0.94);
+  }
+
+  .mobile-profile-sheet {
+    background: #FFFFFF;
+    border-top-left-radius: 28px;
+    border-top-right-radius: 28px;
+    padding: 16px 20px 28px;
+    box-shadow: 0 -10px 30px rgba(59, 10, 69, 0.22);
+  }
+
+  .mobile-profile-avatar {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 9999px;
+    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%);
+    color: #FACC15;
+    font-weight: 700;
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+}

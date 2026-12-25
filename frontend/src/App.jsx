@@ -107,11 +107,15 @@ function PortalLayout() {
   }
 
   return (
-    <div className={`erp flex min-h-screen flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
+    <div className={`erp flex h-screen overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
       <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
       <div className={`flex flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main id="workspace" className="erp-main flex-1 overflow-y-auto">
+        <Sidebar
+          isOpen={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          onOpenMenu={() => setSidebarOpen(true)}
+        />
+        <main id="workspace" className="erp-main flex-1 overflow-y-auto pb-24 lg:pb-0">
           <Outlet />
         </main>
       </div>
