@@ -31,7 +31,6 @@ const REPORT_TYPES = [
   { value: 'weekly', label: 'Weekly Attendance', icon: Calendar },
   { value: 'monthly', label: 'Monthly Attendance', icon: Calendar },
   { value: 'yearly', label: 'Yearly Attendance', icon: Calendar },
-  { value: 'yearly', label: 'Yearly Attendance', icon: Calendar },
   { value: 'student_wise', label: 'Student-wise Attendance', icon: Users },
   { value: 'class_wise', label: 'Class-wise Attendance', icon: Building2 },
   { value: 'section_wise', label: 'Section-wise Attendance', icon: Building2 },

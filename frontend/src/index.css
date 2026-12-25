@@ -1419,6 +1419,19 @@ img {
   color: var(--e-ink-muted);
 }
 
+.erp-side-group-toggle {
+  display: flex; align-items: center; justify-content: space-between;
+  width: calc(100% - 20px); min-height: 38px; margin: 3px 10px;
+  padding: 8px 10px; border: 0; border-radius: 7px; background: transparent;
+  text-align: left; cursor: pointer;
+}
+.erp-side-group-toggle:hover, .erp-side-group-toggle.is-current { background: var(--e-surface-2); color: var(--e-ink); }
+.erp-side-group-toggle:focus-visible { outline: 2px solid var(--e-pine); outline-offset: 2px; }
+.erp-side-group-toggle svg { flex: none; transition: transform 140ms var(--e-ease); }
+.erp-side-group-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.erp-nav-section-items { padding: 1px 0 5px; }
+.erp-nav-section-items .erp-nav-link { margin-left: 18px; }
+
 .erp-nav-link {
   display: flex;
   align-items: center;

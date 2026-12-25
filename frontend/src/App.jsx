@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 
@@ -8,6 +8,7 @@ import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute';
 import { PORTAL_HOME_PATHS, getAllowedPortals } from './components/erp/portalRoutes';
+import './components/erp/admin-shell.css';
 
 // Auth Pages
 import LoginPage from './pages/auth/LoginPage';
@@ -87,6 +88,8 @@ import NotFoundPage from './pages/NotFoundPage';
 function PortalLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { isAuthenticated, loading } = useAuth();
+  const { pathname } = useLocation();
+  const isAdminPage = pathname === '/admin' || pathname.startsWith('/admin/');
 
   if (loading) {
     return (
@@ -104,9 +107,9 @@ function PortalLayout() {
   }
 
   return (
-    <div className="erp flex min-h-screen flex-col">
+    <div className={`erp flex min-h-screen flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
       <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <div className="flex flex-1 overflow-hidden">
+      <div className={`flex flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
         <main id="workspace" className="erp-main flex-1 overflow-y-auto">
           <Outlet />

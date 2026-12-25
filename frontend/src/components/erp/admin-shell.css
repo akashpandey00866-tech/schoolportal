@@ -1,0 +1,15 @@
+/* Keep admin navigation in place while the workspace scrolls independently. */
+.erp-admin-shell {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.erp-admin-shell > header { flex-shrink: 0; }
+.erp-admin-body { min-height: 0; }
+.erp-admin-body > .erp-main { min-width: 0; min-height: 0; }
+
+@media (min-width: 1024px) {
+  .erp-admin-body > .erp-sidebar { height: 100%; flex-shrink: 0; }
+}

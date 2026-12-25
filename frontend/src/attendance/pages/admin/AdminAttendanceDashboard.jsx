@@ -24,7 +24,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
-import { useAttendance, useStudents, useTeachers, useClasses } from '../../../hooks/index.mjs';
+import { useAttendance, useStudents, useTeachers, useClasses, useSessions } from '../../../hooks/index.mjs';
 import { AttendanceSummaryCards } from '../../components/AttendanceSummaryCards';
 import AttendanceCharts from '../../components/AttendanceCharts';
 import AdminAttendanceInsights from '../../components/AdminAttendanceInsights';
@@ -72,6 +72,7 @@ export default function AdminAttendanceDashboard() {
   const studentsQuery = useStudents({ status: 'active', limit: 1000 });
   const teachersQuery = useTeachers({ status: 'active', limit: 1000 });
   const classesQuery = useClasses({ isActive: 'true' });
+  const sessionsQuery = useSessions();
   const { data: studentsRes } = studentsQuery;
   const { data: teachersRes } = teachersQuery;
   const { data: classesRes } = classesQuery;
@@ -80,10 +81,11 @@ export default function AdminAttendanceDashboard() {
   const studentsData = studentsRes?.data || [];
   const teachersData = teachersRes?.data || [];
   const classesData = classesRes?.data || [];
+  const sessionsData = sessionsQuery.data?.data || [];
   const identifier = value => String(value?._id || value?.id || value || '');
   const filteredAttendance = attendanceData.filter(item => (!analyticsFilters.fromDate || item.date >= analyticsFilters.fromDate) && (!analyticsFilters.toDate || item.date <= analyticsFilters.toDate) && (!analyticsFilters.classId || identifier(item.classId) === analyticsFilters.classId) && (!analyticsFilters.sectionId || identifier(item.sectionId) === analyticsFilters.sectionId) && (!analyticsFilters.sessionId || identifier(item.sessionId) === analyticsFilters.sessionId)).map(item => analyticsFilters.studentId ? { ...item, records: (item.records || []).filter(record => identifier(record.studentId) === analyticsFilters.studentId) } : item).filter(item => (item.records || []).length);
   const sectionOptions = [...new Map(attendanceData.filter(item => !analyticsFilters.classId || identifier(item.classId) === analyticsFilters.classId).filter(item => item.sectionId).map(item => [identifier(item.sectionId), item.sectionName || identifier(item.sectionId)])).entries()];
-  const sessionOptions = [...new Map(attendanceData.filter(item => item.sessionId).map(item => [identifier(item.sessionId), item.sessionId?.name || identifier(item.sessionId)])).entries()];
+  const sessionOptions = sessionsData.map(session => [identifier(session), session.name]);
 
   // Calculate today's attendance
   const today = new Date().toLocaleDateString('en-CA');
@@ -125,7 +127,7 @@ export default function AdminAttendanceDashboard() {
     classesData: classesData,
   };
 
-  const queries = [attendanceQuery, studentsQuery, teachersQuery, classesQuery];
+  const queries = [attendanceQuery, studentsQuery, teachersQuery, classesQuery, sessionsQuery];
   const isLoading = queries.some(query => query.isLoading);
   const queryError = queries.find(query => query.isError)?.error;
 
@@ -163,7 +165,7 @@ export default function AdminAttendanceDashboard() {
       <AttendanceSectionHeading eyebrow="Live register" title="Today's class attendance" description={`${todayAttendance.length} class records submitted today`} action={<Link to="/admin/attendance/mark" className="att-btn"><Calendar size={15} /> Mark attendance</Link>} />
       <div className="att-table-wrap"><table className="att-table"><thead><tr><th>Class</th><th>Section</th><th>Present</th><th>Absent</th><th>Late</th><th>Status</th></tr></thead><tbody>{todayAttendance.map(att => <tr key={att.id || att._id}><td><strong>{att.className || String(att.classId || '—')}</strong></td><td>{att.sectionName || '—'}</td><td>{(att.records || []).filter(r => r.status === 'PRESENT').length}</td><td>{(att.records || []).filter(r => r.status === 'ABSENT').length}</td><td>{(att.records || []).filter(r => r.status === 'LATE').length}</td><td><span className="att-badge">Submitted</span></td></tr>)}</tbody></table>{!todayAttendance.length && <div className="att-empty">No attendance submitted today.</div>}</div>
     </section>
-    <AdminAttendanceInsights documents={filteredAttendance} todayDocuments={todayAttendance} students={studentsData} teachers={teachersData} classes={classesData} />
+    <AdminAttendanceInsights documents={filteredAttendance} allDocuments={attendanceData} todayDocuments={todayAttendance} students={studentsData} teachers={teachersData} classes={classesData} />
     <div className="att-metrics">
       <AttendanceMetric label="Teachers" value={stats.totalTeachers} detail="Active staff" icon={Users} />
       <AttendanceMetric label="Classes" value={stats.totalClasses} detail="Active classes" icon={Building2} />

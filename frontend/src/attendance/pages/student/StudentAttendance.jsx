@@ -9,7 +9,7 @@ import { AttendanceExportButtons } from '../../components/AttendanceExportButton
 import { formatCurrency, formatDateForDisplay } from '../../../services/feeCalculation';
 import StatusBadge from '../../../components/StatusBadge';
 import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
 import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
 import AttendanceReportResults from '../../components/AttendanceReportResults';
 import AttendanceCharts from '../../components/AttendanceCharts';
@@ -209,7 +209,7 @@ export default function StudentAttendance() {
   }
 
   const statusColors = { PRESENT:'#16a34a', ABSENT:'#dc2626', LATE:'#f59e0b', LEAVE:'#7c3aed', HALF_DAY:'#2563eb', EXCUSED:'#64748b' };
-  const chartRecords = [...attendance].sort((a,b) => a.date.localeCompare(b.date)).map(item => ({ date: item.date.slice(8), value: 1, status: item.status }));
+  const chartRecords = [...attendance].sort((a,b) => a.date.localeCompare(b.date));
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
@@ -235,7 +235,7 @@ export default function StudentAttendance() {
       <AttendanceMetric label="Excused" value={summary.excusedDays} detail="Excused absences" icon={CheckCircle2}/>
     </div>
     <div className="att-two-col">
-      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your activity" title="Monthly attendance" description="Recorded attendance by day in your selected period."/><div className="att-chart">{chartRecords.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={chartRecords} margin={{left:-22,right:8}}><CartesianGrid vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><YAxis domain={[0,1]} ticks={[0,1]} tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><Tooltip formatter={(_,__,item) => [item.payload.status,'Status']}/><Bar dataKey="value" radius={[5,5,0,0]} isAnimationActive={false}>{chartRecords.map((item,index) => <Cell key={index} fill={statusColors[item.status] || '#94a3b8'}/>)}</Bar></BarChart></ResponsiveContainer> : <div className="att-empty">No attendance records for the selected filters.</div>}</div></section>
+      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your activity" title="Monthly attendance" description="Recorded attendance by day in your selected period."/>{chartRecords.length ? <div className="att-day-circles">{chartRecords.map((item,index) => <div className="att-day-circle-item" key={item.id || `${item.date}-${index}`} title={`${item.date}: ${item.status.replaceAll('_', ' ')}`}><span className="att-day-circle" style={{'--day-color':statusColors[item.status] || '#64748b'}}>{item.date.slice(8,10)}</span><small>{item.status.replaceAll('_', ' ')}</small></div>)}</div> : <div className="att-empty">No attendance records for the selected filters.</div>}</section>
       <section id="attendance-calendar" className="att-panel"><AttendanceSectionHeading eyebrow="Your calendar" title={monthLabel} description="A day-by-day view of your attendance."/><div className="att-calendar">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => <div className="att-calendar-head" key={day}>{day}</div>)}{Array.from({length:firstDay},(_,i) => <div key={`empty-${i}`}/>)}{Array.from({length:daysInMonth},(_,i) => { const day=i+1; const date=`${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const record=attendance.find(item => item.date===date); return <div key={day} className={`att-calendar-day ${date===todayDate?'is-today':''}`} title={record?.status || 'No record'}><span>{day}</span>{record && <span className="att-calendar-dot" style={{background:statusColors[record.status] || '#64748b'}}/>}</div>; })}</div><p className="att-chart-caption" style={{marginTop:14}}>Green · Present &nbsp; Red · Absent &nbsp; Amber · Late &nbsp; Purple · Leave</p></section>
     </div>
     <section id="attendance-history" className="att-panel"><AttendanceSectionHeading eyebrow="Your records" title="Attendance history" description="Review your day-wise attendance and remarks."/><div className="att-table-wrap att-history"><table className="att-table"><thead><tr><th>Date</th><th>Day</th><th>Status</th><th>Remarks</th></tr></thead><tbody>{attendance.map((a,index) => { const date=new Date(a.date+'T00:00:00'); return <tr key={a.id || index}><td data-label="Date"><strong>{date.toLocaleDateString('en-IN',{year:'numeric',month:'short',day:'numeric'})}</strong></td><td data-label="Day">{date.toLocaleDateString('en-IN',{weekday:'short'})}</td><td data-label="Status"><span className="att-badge" data-status={a.status} style={{color:statusColors[a.status] || '#64748b',background:(statusColors[a.status] || '#64748b')+'18'}}>{a.status}</span></td><td data-label="Remarks">{a.remarks || '—'}</td></tr>; })}</tbody></table>{!attendance.length && <div className="att-empty">No attendance records found for the selected filters.</div>}</div></section>

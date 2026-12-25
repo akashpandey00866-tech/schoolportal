@@ -724,6 +724,10 @@ async function getAttendance(req, res) {
       records = records.filter((record) => matchesTeacherAttendanceScope(record, teacherScope));
     }
 
+    if (sessionId) {
+      records = records.filter((record) => String(record.sessionId || '') === String(sessionId));
+    }
+
     if (studentId) {
       records = records.filter((a) => (a.records || []).some((r) => String(r.studentId) === String(studentId)));
     }

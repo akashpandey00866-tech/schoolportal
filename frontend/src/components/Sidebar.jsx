@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPortalFromPath } from './erp/portalRoutes';
@@ -22,7 +22,8 @@ import {
   CreditCard,
   Receipt,
   BarChart3,
-  X
+  X,
+  ChevronDown
 } from 'lucide-react';
 
 const PORTAL_TITLES = {
@@ -37,21 +38,25 @@ export default function Sidebar({ isOpen, onClose }) {
   const { user, activePortal, isSuperAdmin, isAccountsAdmin, switchPortal } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [openGroup, setOpenGroup] = useState(null);
   const isAccountsStaff = user?.role === 'accounts_staff';
   const portalKey = getPortalFromPath(location.pathname) || activePortal;
 
   const adminNav = [
     { name: 'Dashboard', path: '/admin', icon: LayoutDashboard },
+    { group: 'School management' },
     { name: 'Students', path: '/admin/students', icon: GraduationCap },
     { name: 'Teachers', path: '/admin/teachers', icon: Users },
     { name: 'Classes & Sections', path: '/admin/classes', icon: Building2 },
     { name: 'Subjects', path: '/admin/subjects', icon: BookOpen },
     { name: 'Academic Sessions', path: '/admin/sessions', icon: Calendar },
+    { group: 'Examinations & results' },
     { name: 'Examinations', path: '/admin/examinations', icon: ClipboardList },
     { name: 'Marks Management', path: '/admin/marks', icon: FileCheck2 },
     { name: 'Results Workflow', path: '/admin/results', icon: FileText },
     { name: 'Result Publication', path: '/admin/publication', icon: Award },
     { name: 'Promotion System', path: '/admin/promotions', icon: ArrowUpRight },
+    { group: 'Settings & administration' },
     { name: 'Users & Roles', path: '/admin/users', icon: UserCog },
     { name: 'School Settings', path: '/admin/settings', icon: Settings },
     { name: 'School Profile & Website Settings', path: '/admin/school-profile', icon: Building2 },
@@ -74,7 +79,6 @@ export default function Sidebar({ isOpen, onClose }) {
   ];
 
   const accountsNav = [
-    { group: 'Accounts dashboard' },
     { name: 'Financial Overview', path: '/accounts', icon: Wallet },
     { group: 'Fee management' },
     { name: 'Fee Structures', path: '/accounts/fee-structures', icon: FileCheck2 },
@@ -105,10 +109,12 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const teacherNav = [
     { name: 'Teacher Dashboard', path: '/teacher', icon: LayoutDashboard },
+    { group: 'Attendance management' },
     { name: 'Attendance Dashboard', path: '/teacher/attendance', icon: Calendar },
     { name: 'Mark Attendance', path: '/teacher/attendance/mark', icon: CheckCircle2 },
     { name: 'Attendance History', path: '/teacher/attendance/history', icon: History },
     { name: 'Attendance Reports', path: '/teacher/attendance/reports', icon: BarChart3 },
+    { group: 'Academics & results' },
     { name: 'Marks Entry Sheet', path: '/teacher/marks-entry', icon: ClipboardList },
     { name: 'Results & Submissions', path: '/teacher/results', icon: FileCheck2 },
     { name: 'Promotion Requests', path: '/teacher/promotions', icon: ArrowUpRight },
@@ -137,6 +143,33 @@ export default function Sidebar({ isOpen, onClose }) {
   else if (portalKey === 'result_publication') currentNav = publicationNav;
 
   const portal = PORTAL_TITLES[portalKey] || PORTAL_TITLES.admin;
+
+  // Keep standalone links visible and organize the remaining links under their headings.
+  const sections = [];
+  currentNav.forEach(item => {
+    if (item.group) sections.push({ name: item.group, items: [] });
+    else if (sections.length && sections[sections.length - 1].items) sections[sections.length - 1].items.push(item);
+    else sections.push({ item });
+  });
+  const currentFullPath = `${location.pathname}${location.search}`;
+  const matchingSection = sections.flatMap(section => (section.items || []).map(item => ({ section: section.name, item })))
+    .filter(({ item }) => item.path.includes('?') ? currentFullPath === item.path : location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
+    .sort((a, b) => b.item.path.length - a.item.path.length)[0]?.section || null;
+  useEffect(() => {
+    setOpenGroup(matchingSection);
+  }, [portalKey, location.pathname, location.search, matchingSection]);
+
+  const renderLink = item => {
+    const Icon = item.icon;
+    const hasQuery = item.path.includes('?');
+    return <NavLink key={item.path} to={item.path}
+      end={item.path === '/admin' || item.path === '/accounts' || item.path === '/teacher' || item.path === '/student' || item.path === '/publication'}
+      onClick={() => onClose && onClose()} className="erp-nav-link"
+      aria-current={(hasQuery ? currentFullPath === item.path : location.pathname === item.path) ? 'page' : false}>
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+      <span className="truncate" title={item.name}>{item.name}</span>
+    </NavLink>;
+  };
 
   return (
     <>
@@ -186,42 +219,13 @@ export default function Sidebar({ isOpen, onClose }) {
         </div>
 
         <nav className="erp-scroll flex-1 overflow-y-auto pb-4" aria-label="Main sections">
-          {currentNav.map((item, idx) => {
-            if (item.group) {
-              return (
-                <div key={`grp_${idx}`} className="erp-side-group">
-                  {item.group}
-                </div>
-              );
-            }
-            const Icon = item.icon;
-            const hasQuery = item.path.includes('?');
-            const fullCurrent = `${location.pathname}${location.search}`;
-
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                end={
-                  item.path === '/admin' ||
-                  item.path === '/accounts' ||
-                  item.path === '/teacher' ||
-                  item.path === '/student' ||
-                  item.path === '/publication'
-                }
-                onClick={() => onClose && onClose()}
-                className="erp-nav-link"
-                aria-current={
-                  (hasQuery ? fullCurrent === item.path : location.pathname === item.path)
-                    ? 'page'
-                    : undefined
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                <span className="truncate">{item.name}</span>
-              </NavLink>
-            );
-          })}
+          {sections.map(section => section.item ? renderLink(section.item) : <div className="erp-nav-section" key={section.name}>
+            <button type="button" className={`erp-side-group erp-side-group-toggle${matchingSection === section.name ? ' is-current' : ''}`}
+              aria-expanded={openGroup === section.name} onClick={() => setOpenGroup(openGroup === section.name ? null : section.name)}>
+              <span>{section.name}</span><ChevronDown size={15} aria-hidden="true" />
+            </button>
+            {openGroup === section.name && <div className="erp-nav-section-items">{section.items.map(renderLink)}</div>}
+          </div>)}
         </nav>
 
         <div
