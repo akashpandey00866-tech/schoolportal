@@ -1,8 +1,15 @@
 import React from 'react';
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
 import { ArrowUpRight } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 
 export function AttendanceHeader({ eyebrow, title, description, actions }) {
-  return <header className="att-header"><div><div className="att-eyebrow"><span />{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="att-header-actions">{actions}</div></header>;
+  const { user } = useAuth();
+  const name = user?.fullName || user?.name || 'Attendance';
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+  return <header className="att-header"><div className="att-mobile-identity"><span className="att-mobile-avatar" aria-hidden="true">{initials}</span><span><strong>{name}</strong><small>{eyebrow.split('/')[0].trim()}</small></span></div><div><div className="att-eyebrow"><span />{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="att-header-actions">{actions}</div></header>;
 }
 
 export function AttendanceMetric({ label, value, detail, icon: Icon, tone = 'blue' }) {

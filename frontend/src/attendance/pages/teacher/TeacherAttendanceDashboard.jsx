@@ -24,6 +24,7 @@ import { useTeacherDashboardStats, useTeacherAssignedClasses } from '../../hooks
 import { useAuth } from '../../../context/AuthContext';
 import { AttendanceSummaryCards } from '../../components/AttendanceSummaryCards';
 import AttendanceCharts from '../../components/AttendanceCharts';
+import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
 import { AttendanceCalendar } from '../../components/AttendanceCalendar';
 import { AttendanceTable } from '../../components/AttendanceTable';
 import { AttendanceExportButtons } from '../../components/AttendanceExportButtons';
@@ -56,213 +57,23 @@ export default function TeacherAttendanceDashboard() {
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <PageHeader
-        folio="01"
-        eyebrow="Teaching desk"
-        title="Attendance Dashboard"
-        description="Overview of attendance for your assigned classes and sections"
-        actions={
-          <>
-            <Link to="/teacher/attendance/history" className="erp-btn erp-btn-ghost">
-              <FileText className="w-3.5 h-3.5" />
-              <span>History</span>
-            </Link>
-            <Link to="/teacher/attendance/reports" className="erp-btn erp-btn-primary">
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Reports</span>
-            </Link>
-            <Link to="/teacher/attendance/mark" className="erp-btn erp-btn-primary">
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Mark Attendance</span>
-            </Link>
-          </>
-        }
-      />
-
-      {error && <InlineError>{error.message || 'Unable to load attendance dashboard.'}</InlineError>}
-
-      {/* Summary KPIs */}
-      <AttendanceSummaryCards attendance={(stats?.todayAttendance || []).flatMap(item => item.records || [])} layout="grid" showPercentage={true} />
-      <AttendanceCharts documents={stats?.todayAttendance || []} />
-
-      {/* Today's Classes Overview */}
-      <Card>
-        <CardHeader
-          title="Today's Classes &amp; Attendance"
-          actions={
-            stats?.todayAttendance?.length > 0 && (
-              <span className="erp-stat-label">{stats.todayAttendance.length} class(es) marked today</span>
-            )
-          }
-        />
-        {stats?.todayAttendance?.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="erp-table w-full">
-              <thead>
-                <tr>
-                  <th>Class / Section</th>
-                  <th>Subject</th>
-                  <th>Total Students</th>
-                  <th className="text-right">Present</th>
-                  <th className="text-right">Absent</th>
-                  <th className="text-right">Late</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.todayAttendance.map((att, idx) => (
-                  <tr key={idx}>
-                    <td>
-                      <p className="font-medium" style={{ color: 'var(--e-ink)' }}>
-                        {att.className || att.classId}
-                        {att.sectionName && <span className="text-slate-400 ml-1">- {att.sectionName}</span>}
-                      </p>
-                      <p className="text-xs" style={{ color: 'var(--e-ink-muted)' }}>{att.subjectName || att.subjectId || 'General'}</p>
-                    </td>
-                    <td>{att.subjectName || 'General'}</td>
-                    <td style={{ color: 'var(--e-ink-soft)' }}>{att.records?.length ?? 0}</td>
-                    <td className="text-right font-semibold" style={{ color: 'var(--e-positive)' }}>
-                      {att.records?.filter((r) => ['PRESENT', 'LATE', 'HALF_DAY'].includes(r.status)).length ?? 0}
-                    </td>
-                    <td className="text-right font-semibold" style={{ color: 'var(--e-negative)' }}>
-                      {att.records?.filter((r) => r.status === 'ABSENT').length ?? 0}
-                    </td>
-                    <td className="text-right font-semibold" style={{ color: 'var(--e-warning)' }}>
-                      {att.records?.filter((r) => r.status === 'LATE').length ?? 0}
-                    </td>
-                    <td>
-                      <Badge tone={att.records?.some((r) => r.status === 'ABSENT') ? 'warning' : 'positive'}>
-                        {att.records?.some((r) => r.status === 'ABSENT') ? 'Partial' : 'Complete'}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="p-8 text-center text-xs" style={{ color: 'var(--e-ink-muted)' }}>
-            <Calendar className="w-12 h-12 mx-auto mb-2" style={{ color: 'var(--e-ink-muted)' }} />
-            <p>No attendance marked for today's classes yet.</p>
-            <p className="text-xs mt-1">Click "Mark Attendance" to get started</p>
-          </div>
-        )}
-      </Card>
-
-      {/* Attendance Trends & Alerts */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="erp-icon-btn" style={{ background: 'var(--e-positive-soft)', color: 'var(--e-positive)' }}>
-              <TrendingUp className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="erp-stat-label">Avg Attendance</p>
-              <p className="erp-stat-value" style={{ color: 'var(--e-positive)' }}>{stats?.attendancePercentage ?? 0}%</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="erp-icon-btn" style={{ background: 'var(--e-warning-soft)', color: 'var(--e-warning)' }}>
-              <AlertTriangle className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="erp-stat-label">Pending Classes</p>
-              <p className="erp-stat-value" style={{ color: 'var(--e-warning)' }}>{stats?.pendingAttendance ?? 0}</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="erp-icon-btn" style={{ background: 'var(--e-negative-soft)', color: 'var(--e-negative)' }}>
-              <AlertCircle className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="erp-stat-label">Absent Today</p>
-              <p className="erp-stat-value" style={{ color: 'var(--e-negative)' }}>{stats?.todayAbsent ?? 0}</p>
-            </div>
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="erp-icon-btn" style={{ background: 'var(--e-positive-soft)', color: 'var(--e-positive)' }}>
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="erp-stat-label">Present Today</p>
-              <p className="erp-stat-value" style={{ color: 'var(--e-positive)' }}>{stats?.todayPresent ?? 0}</p>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Quick Actions */}
-      <Card className="p-4">
-        <h3 className="erp-section-title flex items-center gap-2 mb-3">
-          <Target className="w-4 h-4" style={{ color: 'var(--e-pine)' }} />
-          Quick Actions
-        </h3>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/teacher/attendance/mark" className="erp-btn erp-btn-primary">
-            <Calendar className="w-3.5 h-3.5" />
-            <span>Mark Attendance</span>
-          </Link>
-          <Link to="/teacher/attendance/history" className="erp-btn erp-btn-ghost">
-            <FileText className="w-3.5 h-3.5" />
-            <span>History</span>
-          </Link>
-          <Link to="/teacher/attendance/reports" className="erp-btn erp-btn-primary">
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Reports</span>
-          </Link>
-        </div>
-      </Card>
-
-      {/* Assigned Classes Quick View */}
-      {stats?.assignedClasses?.length > 0 && (
-        <Card>
-          <CardHeader title="Assigned Classes" />
-          <div className="overflow-x-auto">
-            <table className="erp-table w-full">
-              <thead>
-                <tr>
-                  <th>Class</th>
-                  <th>Section</th>
-                  <th>Subject</th>
-                  <th>Role</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.assignedClasses.slice(0, 10).map((ac, idx) => (
-                  <tr key={idx}>
-                    <td className="font-medium" style={{ color: 'var(--e-ink)' }}>{ac.className || ac.classId}</td>
-                    <td style={{ color: 'var(--e-ink-soft)' }}>{ac.sectionName || ac.sectionId || '&mdash;'}</td>
-                    <td style={{ color: 'var(--e-ink-soft)' }}>{ac.subjectName || ac.subjectId || '&mdash;'}</td>
-                    <td>
-                      <Badge tone={ac.isClassTeacher ? 'positive' : 'neutral'}>
-                        {ac.isClassTeacher ? 'Class Teacher' : 'Subject Teacher'}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      {/* Attendance Calendar */}
-      <Card className="p-4">
-        <h3 className="erp-section-title flex items-center gap-2 mb-4">
-          <Calendar className="w-4 h-4" style={{ color: 'var(--e-pine)' }} />
-          <span>Attendance Calendar - {new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' })}</span>
-        </h3>
-        <AttendanceCalendar attendance={stats?.todayAttendance || []} mode="view" />
-      </Card>
+  const today = stats?.todayAttendance || [];
+  return <div className="att-page">
+    <AttendanceHeader eyebrow="Teacher workspace / Attendance" title="Attendance Dashboard" description="Your assigned classes and today's attendance, at a glance." actions={<><Link to="/teacher/attendance/history" className="att-btn"><FileText size={16} /> History</Link><Link to="/teacher/attendance/reports" className="att-btn"><BarChart3 size={16} /> Reports</Link><Link to="/teacher/attendance/mark" className="att-btn att-btn-primary"><Calendar size={16} /> Mark Attendance</Link></>} />
+    {error && <div role="alert" className="att-banner">{error.message || 'Unable to load attendance dashboard.'}<button className="att-btn" onClick={() => refetch()}>Retry</button></div>}
+    <div className="att-metrics">
+      <AttendanceMetric label="Assigned classes" value={stats?.totalClasses ?? 0} detail="Your teaching schedule" icon={BookOpen} />
+      <AttendanceMetric label="Present today" value={stats?.todayPresent ?? 0} detail="Present, late and half day" icon={CheckCircle2} tone="green" />
+      <AttendanceMetric label="Absent today" value={stats?.todayAbsent ?? 0} detail="Marked absent" icon={AlertCircle} tone="red" />
+      <AttendanceMetric label="Attendance" value={`${stats?.attendancePercentage ?? 0}%`} detail="Across marked records" icon={TrendingUp} />
     </div>
-  );
+    <AttendanceCharts documents={today} />
+    <section className="att-panel"><AttendanceSectionHeading eyebrow="Today's register" title="Your classes" description="Attendance recorded for your assigned classes and sections." action={<span className="att-badge">{today.length} marked</span>} />
+      {today.length ? <div className="att-table-wrap"><table className="att-table"><thead><tr><th>Class / section</th><th>Students</th><th>Present</th><th>Absent</th><th>Late</th><th>Status</th></tr></thead><tbody>{today.map((att,idx) => <tr key={att.id || idx}><td><strong>{att.className || att.classId?.name || String(att.classId || 'Class')}</strong><small>{att.sectionName || att.sectionId?.name || 'General'}</small></td><td>{att.records?.length || 0}</td><td>{att.records?.filter(r => r.status === 'PRESENT').length || 0}</td><td>{att.records?.filter(r => r.status === 'ABSENT').length || 0}</td><td>{att.records?.filter(r => r.status === 'LATE').length || 0}</td><td><span className="att-badge">Submitted</span></td></tr>)}</tbody></table></div> : <div className="att-empty">No attendance marked for today's classes yet.</div>}
+    </section>
+    <div className="att-two-col">
+      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your teaching" title="Assigned classes" description="Classes and sections assigned to you." />{stats?.assignedClasses?.length ? <div className="att-table-wrap"><table className="att-table"><thead><tr><th>Class</th><th>Section</th><th>Subject</th></tr></thead><tbody>{stats.assignedClasses.map((ac,idx) => <tr key={idx}><td><strong>{ac.className || ac.classId}</strong></td><td>{ac.sectionName || ac.sectionId || '—'}</td><td>{ac.subjectName || ac.subjectId || 'General'}</td></tr>)}</tbody></table></div> : <div className="att-empty">No assigned classes found.</div>}</section>
+      <section className="att-panel"><AttendanceSectionHeading eyebrow="This month" title="Attendance calendar" description="Your recent attendance activity." /><AttendanceCalendar attendance={today} mode="view" /></section>
+    </div>
+  </div>;
 }

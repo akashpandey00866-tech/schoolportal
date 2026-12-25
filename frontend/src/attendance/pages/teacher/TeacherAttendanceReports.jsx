@@ -93,7 +93,8 @@ export default function TeacherAttendanceReports() {
       setSessions(seRes.data.data || []);
       setClasses((clRes.data.data || []).filter(item => !assignedRes || assigned.some(assignment => String(assignment.classId) === String(item.id))));
       setSubjects(suRes.data.data || []);
-      const activeSes = seRes.data.data?.find((s) => s.isActive) || seRes.data.data?.[0];
+      const activeSessions = (seRes.data.data || []).filter(s => s.isActive);
+      const activeSes = activeSessions.length === 1 ? activeSessions[0] : null;
       if (activeSes) {
         setFilters(f => ({ ...f, sessionId: activeSes.id }));
       }

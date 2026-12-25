@@ -108,7 +108,8 @@ export default function AdminAttendanceReports() {
       setSessions(seRes.data.data || []);
       setClasses(clRes.data.data || []);
       setSubjects(suRes.data.data || []);
-      const activeSes = seRes.data.data?.find((s) => s.isActive) || seRes.data.data?.[0];
+      const activeSessions = (seRes.data.data || []).filter(s => s.isActive);
+      const activeSes = activeSessions.length === 1 ? activeSessions[0] : null;
       if (activeSes) {
         setFilters((f) => ({ ...f, sessionId: activeSes.id }));
       }

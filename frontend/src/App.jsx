@@ -77,8 +77,9 @@ import StudentFeeDetails from './pages/student/StudentFeeDetails';
 import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
 import StudentAttendance from './attendance/pages/student/StudentAttendance';
 import './attendance/attendance-theme.css';
+import AttendanceMobileNav from './attendance/components/AttendanceMobileNav';
 
-const attendancePage = (page) => <div className="attendance-module">{page}</div>;
+const attendancePage = (page) => <div className="attendance-module">{page}<AttendanceMobileNav /></div>;
 
 // 404
 import NotFoundPage from './pages/NotFoundPage';

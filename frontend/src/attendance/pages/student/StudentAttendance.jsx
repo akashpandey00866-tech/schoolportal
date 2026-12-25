@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useState, useMemo } from 'react';
-import { Calendar, CheckCircle2, XCircle, AlertTriangle, MinusCircle, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Calendar, CheckCircle2, XCircle, AlertTriangle, MinusCircle, Download, ChevronLeft, ChevronRight, Clock, UserCheck } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { AttendanceCalendar } from '../../components/AttendanceCalendar';
@@ -8,7 +9,8 @@ import { AttendanceExportButtons } from '../../components/AttendanceExportButton
 import { formatCurrency, formatDateForDisplay } from '../../../services/feeCalculation';
 import StatusBadge from '../../../components/StatusBadge';
 import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
+import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
 import AttendanceReportResults from '../../components/AttendanceReportResults';
 import AttendanceCharts from '../../components/AttendanceCharts';
 
@@ -34,6 +36,11 @@ const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
 
 export default function StudentAttendance() {
   const { user } = useAuth();
+  const profile = useQuery({
+    queryKey: ['attendance', 'student-profile', user?.studentId || user?.id],
+    queryFn: async () => (await api.get('/students/me')).data.data,
+    enabled: user?.role === 'student',
+  });
   const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -201,239 +208,37 @@ export default function StudentAttendance() {
     );
   }
 
-  return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-indigo-600" />
-            <span>My Attendance</span>
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            View your attendance records, summaries, and calendar
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleExport}
-            disabled={loading || attendance.length === 0}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download className="w-3.5 h-3.5" /> Export Excel
-          </button>
-        </div>
-      </div>
+  const statusColors = { PRESENT:'#16a34a', ABSENT:'#dc2626', LATE:'#f59e0b', LEAVE:'#7c3aed', HALF_DAY:'#2563eb', EXCUSED:'#64748b' };
+  const chartRecords = [...attendance].sort((a,b) => a.date.localeCompare(b.date)).map(item => ({ date: item.date.slice(8), value: 1, status: item.status }));
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const todayDate = new Date().toLocaleDateString('en-CA');
 
-      {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-          <button type="button" onClick={fetchAttendance} className="ml-auto font-semibold underline">Retry</button>
-        </div>
-      )}
-
-      {/* Summary Cards */}
-      <AttendanceSummaryCards 
-        attendance={attendance}
-        layout="grid"
-        showPercentage={true}
-      />
-      {summary.totalDays > 0 && Number(summary.attendancePercentage) < 75 && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Your attendance is below 75% for the selected period.</div>}
-
-      <section className="erp-card p-4" aria-label="Attendance breakdown">
-        <h2 className="font-semibold text-slate-800">Attendance breakdown</h2>
-        {chartData.length ? (
-          <div className="h-64" role="img" aria-label={chartData.map(item => `${item.name}: ${item.value}`).join(', ')}>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart><Pie data={chartData} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%">
-                {chartData.map(item => <Cell key={item.name} fill={item.color} />)}
-              </Pie><Tooltip /><Legend /></PieChart>
-            </ResponsiveContainer>
-          </div>
-        ) : <p className="text-sm text-slate-500 mt-3">No attendance records for this period.</p>}
-      </section>
-      <AttendanceCharts documents={attendance.map(record => ({ date: record.date, records: [record] }))} />
-      <AttendanceReportResults report={{ records: attendance.map(({ date, status, remarks }) => ({ date, status, remarks })) }} />
-
-      {/* Additional Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs text-slate-500">Late</p>
-          <p className="text-xl font-bold text-amber-600 mt-1">{summary.lateDays}</p>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs text-slate-500">Leave</p>
-          <p className="text-xl font-bold text-purple-600 mt-1">{summary.leaveDays}</p>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs text-slate-500">Half Day</p>
-          <p className="text-xl font-bold text-blue-600 mt-1">{summary.halfDayDays}</p>
-        </div>
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-          <p className="text-xs text-slate-500">Excused</p>
-          <p className="text-xl font-bold text-slate-600 mt-1">{summary.excusedDays}</p>
-        </div>
-      </div>
-
-      {/* Month Navigation */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => handleMonthChange(-1)}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white min-w-[180px] text-center">
-              {currentMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' })}
-            </h2>
-            <button
-              onClick={() => handleMonthChange(1)}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {['month', 'lastMonth', 'week', 'today'].map(preset => (
-              <button
-                key={preset}
-                onClick={() => handleDateRangeChange(preset)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  filters.fromDate === (() => {
-                    const today = new Date();
-                    switch (preset) {
-                      case 'month': return new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
-                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth() - 1, 1).toLocaleDateString('en-CA');
-                      case 'week': return new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay()).toLocaleDateString('en-CA');
-                      case 'today': return today.toLocaleDateString('en-CA');
-                    }
-                  })() && filters.toDate === (() => {
-                    const today = new Date();
-                    switch (preset) {
-                      case 'month': return new Date(today.getFullYear(), today.getMonth() + 1, 0).toLocaleDateString('en-CA');
-                      case 'lastMonth': return new Date(today.getFullYear(), today.getMonth(), 0).toLocaleDateString('en-CA');
-                      case 'week': return today.toLocaleDateString('en-CA');
-                      case 'today': return today.toLocaleDateString('en-CA');
-                    }
-                  })() ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                } border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700`
-                }
-              >
-                {preset.charAt(0).toUpperCase() + preset.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Attendance Records */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {attendance.length === 0 ? (
-          <div className="p-10 text-center text-xs text-slate-400">
-            No attendance records found for the selected filters.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 uppercase text-[10px] border-b border-slate-100 dark:border-slate-800">
-                <tr>
-                  <th className="px-4 py-3 text-left">Date</th>
-                  <th className="px-4 py-3 text-left">Day</th>
-                  <th className="px-4 py-3 text-left">Status</th>
-                  <th className="px-4 py-3 text-left">Remarks</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {attendance.map((a, idx) => {
-                  const status = a.status || 'UNKNOWN';
-                  const dateObj = new Date(a.date + 'T00:00:00');
-                  const dayName = dateObj.toLocaleDateString('en-IN', { weekday: 'short' });
-                  const formattedDate = dateObj.toLocaleDateString('en-IN', {
-                    year: 'numeric', month: 'short', day: 'numeric'
-                  });
-                  return (
-                    <tr key={a.id || idx} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formattedDate}</td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{dayName}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-medium ${STATUS_COLORS[status] || 'bg-slate-100 text-slate-600'}`}>
-                          {status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[11px] max-w-xs truncate">{a.remarks || 'â€”'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-      {/* Calendar View (Monthly) */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-indigo-600" />
-          <span>Attendance Calendar - {currentMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' })}</span>
-        </h3>
-        <div className="grid grid-cols-7 gap-0.5 text-center text-[10px]">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-            <div key={day} className="py-2 font-medium text-slate-500 bg-slate-50 dark:bg-slate-800 rounded">{day}</div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 gap-0.5 mt-1">
-          {(() => {
-            const year = currentMonth.getFullYear();
-            const month = currentMonth.getMonth();
-            const firstDay = new Date(year, month, 1).getDay();
-            const daysInMonth = new Date(year, month + 1, 0).getDate();
-            const today = new Date();
-            const todayStr = today.toLocaleDateString('en-CA');
-            
-            const cells = [];
-            // Empty cells for days before 1st
-            for (let i = 0; i < firstDay; i++) {
-              cells.push(<div key={`empty-${i}`} className="aspect-square bg-slate-50 dark:bg-slate-800/50 rounded" />);
-            }
-            
-            for (let day = 1; day <= daysInMonth; day++) {
-              const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-              const dayAttendance = attendance.find(a => a.date === dateStr);
-              const isToday = dateStr === todayStr;
-              const status = dayAttendance?.status;
-              
-              let bgClass = 'bg-white dark:bg-slate-800';
-              let textClass = 'text-slate-900 dark:text-white';
-              let dotClass = '';
-              
-              if (isToday) {
-                bgClass = 'bg-indigo-100 dark:bg-indigo-900/30';
-                textClass = 'text-indigo-700 dark:text-indigo-300';
-              }
-              
-              if (status) {
-                if (status === 'PRESENT') dotClass = 'bg-emerald-500';
-                else if (status === 'LATE') dotClass = 'bg-amber-500';
-                else if (status === 'ABSENT') dotClass = 'bg-rose-500';
-                else if (status === 'LEAVE') dotClass = 'bg-purple-500';
-                else if (status === 'HALF_DAY') dotClass = 'bg-blue-500';
-                else if (status === 'EXCUSED') dotClass = 'bg-slate-500';
-              }
-              
-              cells.push(
-                <div key={day} className={`relative aspect-square p-1 rounded ${bgClass} ${isToday ? 'ring-2 ring-indigo-500' : ''} border border-slate-200 dark:border-slate-700`}>
-                  <span className={textClass}>{day}</span>
-                  {dotClass && <div className={`w-1.5 h-1.5 rounded-full mt-1 mx-auto ${dotClass}`} />}
-                </div>
-              );
-            }
-            
-            return cells;
-          })()}
-        </div>
-      </div>
+  return <div className="att-page">
+    <AttendanceHeader eyebrow="Student workspace / Attendance" title="My Attendance" description={`Your attendance at a glance, ${user?.fullName || 'student'}.`} actions={<button className="att-btn" onClick={handleExport} disabled={!attendance.length}><Download size={16} /> Export Excel</button>} />
+    {user?.role === 'student' && <section className="att-profile-strip" aria-label="Student enrollment details">{profile.isLoading ? <span>Loading enrollment details…</span> : profile.isError ? <span role="alert">Enrollment details could not be loaded. <button type="button" onClick={() => profile.refetch()}>Retry</button></span> : <>{[['Class', profile.data?.className], ['Section', profile.data?.sectionName], ['Session', profile.data?.sessionName], ['Enrollment', profile.data?.enrollmentNumber]].map(([label,value]) => <div key={label}><small>{label}</small><strong>{value || 'Not available'}</strong></div>)}</>}</section>}
+    {error && <div role="alert" className="att-banner">{error}<button className="att-btn" type="button" onClick={fetchAttendance}>Retry</button></div>}
+    <div className="att-toolbar"><div className="att-actions"><button className="att-btn" onClick={() => handleMonthChange(-1)} aria-label="Previous month"><ChevronLeft size={16}/></button><strong style={{fontSize:14,minWidth:130,textAlign:'center'}}>{monthLabel}</strong><button className="att-btn" onClick={() => handleMonthChange(1)} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="att-actions">{[['month','Month'],['lastMonth','Last month'],['week','Week'],['today','Today']].map(([preset,label]) => <button key={preset} className="att-btn" onClick={() => handleDateRangeChange(preset)}>{label}</button>)}</div></div>
+    {summary.totalDays > 0 && Number(summary.attendancePercentage) < 75 && <div role="status" className="att-banner"><AlertTriangle size={17}/>Your attendance is below 75% for the selected period.</div>}
+    <div className="att-student-hero">
+      <section className="att-score"><div><p>YOUR ATTENDANCE</p><h2>Showing up makes a difference.</h2></div><div><strong>{summary.attendancePercentage}%</strong><div className="att-score-bar"><span style={{width:`${Math.min(100, Number(summary.attendancePercentage))}%`}} /></div><small>{summary.totalDays} recorded days in the selected period</small></div></section>
+      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your breakdown" title="Attendance at a glance" description="A snapshot of your recorded statuses." />{chartData.length ? <div className="att-chart" role="img" aria-label={chartData.map(item => `${item.name}: ${item.value}`).join(', ')}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={chartData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={3} isAnimationActive={false}>{chartData.map(item => <Cell key={item.name} fill={item.color} stroke="none" />)}</Pie><Tooltip/><Legend iconType="circle" wrapperStyle={{fontSize:11}}/></PieChart></ResponsiveContainer></div> : <div className="att-empty">No attendance records for this period.</div>}</section>
     </div>
+    <div className="att-metrics">
+      <AttendanceMetric label="Present" value={summary.presentDays} detail="Days present" icon={UserCheck} tone="green"/>
+      <AttendanceMetric label="Absent" value={summary.absentDays} detail="Days absent" icon={XCircle} tone="red"/>
+      <AttendanceMetric label="Late" value={summary.lateDays} detail="Late arrivals" icon={Clock} tone="amber"/>
+      <AttendanceMetric label="Leave" value={summary.leaveDays} detail="Days on leave" icon={Calendar} tone="purple"/>
+      <AttendanceMetric label="Half day" value={summary.halfDayDays || 0} detail="Partial days" icon={MinusCircle}/>
+      <AttendanceMetric label="Excused" value={summary.excusedDays} detail="Excused absences" icon={CheckCircle2}/>
     </div>
-  );
+    <div className="att-two-col">
+      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your activity" title="Monthly attendance" description="Recorded attendance by day in your selected period."/><div className="att-chart">{chartRecords.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={chartRecords} margin={{left:-22,right:8}}><CartesianGrid vertical={false} stroke="#f1f5f9"/><XAxis dataKey="date" tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><YAxis domain={[0,1]} ticks={[0,1]} tick={{fontSize:10,fill:'#94a3b8'}} axisLine={false} tickLine={false}/><Tooltip formatter={(_,__,item) => [item.payload.status,'Status']}/><Bar dataKey="value" radius={[5,5,0,0]} isAnimationActive={false}>{chartRecords.map((item,index) => <Cell key={index} fill={statusColors[item.status] || '#94a3b8'}/>)}</Bar></BarChart></ResponsiveContainer> : <div className="att-empty">No attendance records for the selected filters.</div>}</div></section>
+      <section id="attendance-calendar" className="att-panel"><AttendanceSectionHeading eyebrow="Your calendar" title={monthLabel} description="A day-by-day view of your attendance."/><div className="att-calendar">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => <div className="att-calendar-head" key={day}>{day}</div>)}{Array.from({length:firstDay},(_,i) => <div key={`empty-${i}`}/>)}{Array.from({length:daysInMonth},(_,i) => { const day=i+1; const date=`${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const record=attendance.find(item => item.date===date); return <div key={day} className={`att-calendar-day ${date===todayDate?'is-today':''}`} title={record?.status || 'No record'}><span>{day}</span>{record && <span className="att-calendar-dot" style={{background:statusColors[record.status] || '#64748b'}}/>}</div>; })}</div><p className="att-chart-caption" style={{marginTop:14}}>Green · Present &nbsp; Red · Absent &nbsp; Amber · Late &nbsp; Purple · Leave</p></section>
+    </div>
+    <section id="attendance-history" className="att-panel"><AttendanceSectionHeading eyebrow="Your records" title="Attendance history" description="Review your day-wise attendance and remarks."/><div className="att-table-wrap att-history"><table className="att-table"><thead><tr><th>Date</th><th>Day</th><th>Status</th><th>Remarks</th></tr></thead><tbody>{attendance.map((a,index) => { const date=new Date(a.date+'T00:00:00'); return <tr key={a.id || index}><td data-label="Date"><strong>{date.toLocaleDateString('en-IN',{year:'numeric',month:'short',day:'numeric'})}</strong></td><td data-label="Day">{date.toLocaleDateString('en-IN',{weekday:'short'})}</td><td data-label="Status"><span className="att-badge" data-status={a.status} style={{color:statusColors[a.status] || '#64748b',background:(statusColors[a.status] || '#64748b')+'18'}}>{a.status}</span></td><td data-label="Remarks">{a.remarks || '—'}</td></tr>; })}</tbody></table>{!attendance.length && <div className="att-empty">No attendance records found for the selected filters.</div>}</div></section>
+    <AttendanceReportResults report={{ records: attendance.map(({ date, status, remarks }) => ({ date, status, remarks })) }} />
+  </div>;
 }
