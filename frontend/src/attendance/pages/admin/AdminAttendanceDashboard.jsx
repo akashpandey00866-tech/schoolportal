@@ -8,49 +8,17 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock,
-  ArrowRight,
-  TrendingUp,
-  Search,
-  Filter,
-  Download,
-  RefreshCw,
   FileText,
   BarChart3,
-  AlertTriangle,
-  Target,
-  Award,
-  TrendingDown,
   Building2,
-  BookOpen,
 } from 'lucide-react';
-import { useAuth } from '../../../context/AuthContext';
-import { useAttendance, useStudents, useTeachers, useClasses, useSessions } from '../../../hooks/index.mjs';
-import { AttendanceSummaryCards } from '../../components/AttendanceSummaryCards';
+import { useStudents, useTeachers, useClasses, useSessions } from '../../../hooks/index.mjs';
 import AttendanceCharts from '../../components/AttendanceCharts';
 import AdminAttendanceInsights from '../../components/AdminAttendanceInsights';
 import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
-import { AttendanceCalendar } from '../../components/AttendanceCalendar';
-import { AttendanceTable } from '../../components/AttendanceTable';
-import { AttendanceExportButtons } from '../../components/AttendanceExportButtons';
-import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel } from '../../../services/feeCalculation';
-import StatusBadge from '../../../components/StatusBadge';
-import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
-import {
-  PageHeader,
-  Card,
-  CardHeader,
-  StatCard,
-  EmptyState,
-  InlineError,
-  Spinner,
-  Badge,
-} from '../../../components/erp/ErpUI';
-
-const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
+import { Spinner } from '../../../components/erp/ErpUI';
 
 export default function AdminAttendanceDashboard() {
-  const { user } = useAuth();
-  const [error, setError] = useState('');
   const [analyticsFilters, setAnalyticsFilters] = useState({ fromDate: '', toDate: '', classId: '', sectionId: '', sessionId: '', studentId: '' });
 
   // Fetch data using React Query hooks

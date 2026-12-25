@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ChevronDown, GraduationCap, LogIn, Mail, MapPin, Menu, Phone, X } from 'lucide-react';
 import { PUBLIC_POLICY_LINKS, getPublicLegalDetails } from '../../config/legal';
+import PublicMobileNav from './PublicMobileNav';
 
 export const PUBLIC_THEMES = {
   classic: 'Classic Academic',
@@ -56,7 +57,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
     const legalLinks = policyLinks.filter((item) => ['privacy', 'terms'].includes(item.key));
 
     return (
-      <div className={`public-site theme-${themeKey} min-h-screen`}>
+      <div className={`public-site public-site--mobile-dock theme-${themeKey} min-h-screen`}>
         <header className="ps-header">
           <div className="ps-container">
             <div className="flex h-16 items-center justify-between gap-3">
@@ -81,16 +82,17 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
                   {name}
                 </span>
               </Link>
-
-              <Link
-                to="/login"
-                className="ps-btn ps-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 text-sm"
-              >
-                <LogIn size={16} strokeWidth={1.5} />
-                Login
-              </Link>
+              <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
+                {PRIMARY_LINKS.map(item => <Link key={item.key} to={item.to} className="ps-nav-link" aria-current={active === item.key ? 'page' : undefined}>{item.label}</Link>)}
+                <Link to="/notices" className="ps-nav-link">Notices</Link>
+              </nav>
+              <div className="flex shrink-0 items-center gap-2">
+                <Link to="/login" className="ps-btn ps-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 text-sm"><LogIn size={16} strokeWidth={1.5} />Login</Link>
+                <button type="button" className="grid h-11 w-11 place-items-center rounded-md lg:hidden" style={{ border: '1px solid var(--rule)', color: 'var(--ink)' }} onClick={() => setMenuOpen(value => !value)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen}>{menuOpen ? <X size={18} /> : <Menu size={18} />}</button>
+              </div>
             </div>
           </div>
+          {menuOpen && <div className="ps-mobile-menu lg:hidden"><nav className="ps-container flex flex-col py-3" aria-label="Mobile navigation">{NAV_LINKS.map(item => <Link key={item.key} to={item.to} className="flex min-h-[44px] items-center rounded-md px-2 py-2.5 text-[15px]" style={{ color: 'var(--ink)' }} aria-current={active === item.key ? 'page' : undefined}>{item.label}</Link>)}</nav></div>}
         </header>
 
         <main>{children}</main>
@@ -155,6 +157,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
             </div>
           </div>
         </footer>
+        <PublicMobileNav />
       </div>
     );
   }

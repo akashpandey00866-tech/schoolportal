@@ -12,42 +12,13 @@ import {
 } from 'lucide-react';
 import PublicLayout from '../components/public/PublicLayout';
 import { Folio, SectionHeading } from '../components/public/PublicUI';
-import { getApiBaseUrl } from '../config';
-
-const emptySite = { school: {}, classes: [], session: null };
+import { useLandingData } from '../hooks/useLandingData';
+import './landing.css';
 
 export default function LandingPage() {
-  const [site, setSite] = useState(emptySite);
-  const [announcements, setAnnouncements] = useState([]);
-  const [facilities, setFacilities] = useState([]);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [siteRes, announcementsRes, contentRes] = await Promise.all([
-          fetch(`${getApiBaseUrl()}/public`),
-          fetch(`${getApiBaseUrl()}/public/announcements`),
-          fetch(`${getApiBaseUrl()}/public-content`),
-        ]);
-
-        const [siteData, announcementsData, contentData] = await Promise.all([
-          siteRes.ok ? siteRes.json() : Promise.resolve({ data: emptySite }),
-          announcementsRes.ok ? announcementsRes.json() : Promise.resolve({ data: [] }),
-          contentRes.ok ? contentRes.json() : Promise.resolve({ data: [] }),
-        ]);
-
-        setSite(siteData.data || emptySite);
-        setAnnouncements(announcementsData.data || []);
-
-        const items = contentData.data || [];
-        setFacilities(items.filter((item) => item.type === 'facility' && item.published));
-      } catch (error) {
-        console.error('Failed to fetch landing page data:', error);
-      }
-    };
-
-    fetchData();
-  }, []);
+  const { site, announcements, facilities, gallery, loading, failedSources, retry } = useLandingData();
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [gallery]);
 
   const school = site.school || {};
   const name = school.schoolName || 'School';
@@ -68,9 +39,9 @@ export default function LandingPage() {
     ['Principal', school.principalName],
   ].filter(([, value]) => value);
 
-  const aboutSummary =
-    school.introduction ||
-    'The school office has not published an introduction yet. Verified profile details appear here when they are added.';
+  const aboutSummary = school.introduction || (failedSources.includes('/public')
+    ? 'The school profile could not be loaded.'
+    : 'The school office has not published an introduction yet. Verified profile details appear here when they are added.');
 
   const classSummary =
     classes.length > 0
@@ -78,7 +49,7 @@ export default function LandingPage() {
           .slice(0, 3)
           .map((item) => item.name)
           .join(', ')}${classes.length > 3 ? ', and more.' : '.'}`
-      : 'Class information appears here when the school office publishes it.';
+      : failedSources.includes('/public') ? 'Class information could not be loaded.' : 'Class information appears here when the school office publishes it.';
 
   const facilitySummary =
     facilities.length > 0
@@ -86,16 +57,16 @@ export default function LandingPage() {
           .slice(0, 3)
           .map((item) => item.title)
           .join(', ')}${facilities.length > 3 ? ', and more.' : '.'}`
-      : 'Facilities appear here when the school office publishes them.';
+      : failedSources.includes('/public-content') ? 'Facilities could not be loaded.' : 'Facilities appear here when the school office publishes them.';
 
   const noticeSummary =
     latestNotices.length > 0
       ? `${latestNotices.length} recent ${latestNotices.length === 1 ? 'notice' : 'notices'} · Latest: ${latestNotices[0].title}`
-      : 'Announcements appear here when the school office publishes them.';
+      : failedSources.includes('/public/announcements') ? 'Announcements could not be loaded.' : 'Announcements appear here when the school office publishes them.';
 
   const contactSummary =
     [school.address, school.phone, school.email].filter(Boolean).join(' · ') ||
-    'Contact details appear here when the school office publishes them.';
+    (failedSources.includes('/public') ? 'Contact details could not be loaded.' : 'Contact details appear here when the school office publishes them.');
 
   const highlights = [
     {
@@ -150,110 +121,67 @@ export default function LandingPage() {
 
   return (
     <PublicLayout school={school} active="home" minimal>
-      {/* Hero */}
-      <section style={{ borderBottom: '1px solid var(--rule)' }}>
-        <div className="ps-container py-12 sm:py-16 lg:py-24">
-          <div className="grid items-center gap-10 lg:grid-cols-[1.25fr_.75fr] lg:gap-16">
-            <div className="ps-rise min-w-0">
-              <Folio>School portal</Folio>
-              <h1 className="ps-title mt-5 sm:mt-6">{school.tagline || name}</h1>
-              <p className="ps-lede mt-5 sm:mt-6">
-                School information, notices and admissions, with one secure sign-in.
-              </p>
-              <div className="mt-7 sm:mt-8">
-                <Link
-                  to="/login"
-                  className="ps-btn ps-btn-primary min-h-[44px] w-full sm:w-auto"
-                >
-                  <LogIn size={17} strokeWidth={1.5} />
-                  Login
-                </Link>
-              </div>
+      {!loading && failedSources.length > 0 && <div className="ps-container pt-5"><div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3 text-sm" style={{ borderColor: 'var(--rule)', background: 'var(--paper-raised)', color: 'var(--ink)' }}><span>Some school information could not be loaded.</span><button type="button" className="ps-btn ps-btn-ghost ps-btn-sm" onClick={retry}>Try again</button></div></div>}
+      {/* Adapted from the centred 21st education hero using school-published data. */}
+      <section className="landing-hero" aria-labelledby="landing-title">
+        <div className="ps-container">
+          <div className="landing-intro">
+            <Folio>Welcome to our school</Folio>
+            <h1 id="landing-title" className="landing-title">{name}</h1>
+            <p className="landing-lede">{school.tagline || 'School information, notices and admissions, with one secure sign-in.'}</p>
+            <div className="landing-actions">
+              <Link to="/admissions" className="ps-btn ps-btn-primary"><FileText size={17} strokeWidth={1.5} /> Admission enquiry</Link>
+              <Link to="/login" className="ps-btn ps-btn-ghost"><LogIn size={17} strokeWidth={1.5} /> Student / staff login</Link>
             </div>
-
-            <aside className="ps-card min-w-0 p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <p className="ps-small">School record</p>
-                <span className="ps-folio shrink-0" aria-hidden="true">
-                  Folio 01
-                </span>
-              </div>
-              <p className="mt-2 break-words text-lg font-medium" style={{ color: 'var(--ink)' }}>
-                {name}
-              </p>
-
-              {metrics.length > 0 ? (
-                <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-5">
-                  {metrics.map((metric) => (
-                    <div key={metric.label} className="min-w-0">
-                      <p className="ps-figure break-words">{metric.value}</p>
-                      <p className="ps-figlabel">{metric.label}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : record.length > 0 ? (
-                <dl className="mt-5 space-y-3">
-                  {record.map(([label, value]) => (
-                    <div key={label} className="flex items-baseline justify-between gap-4">
-                      <dt className="shrink-0 text-[13px]" style={{ color: 'var(--ink-muted)' }}>
-                        {label}
-                      </dt>
-                      <dd
-                        className="min-w-0 break-words text-right text-[14px] font-medium"
-                        style={{ color: 'var(--ink)' }}
-                      >
-                        {value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              ) : (
-                <p className="mt-5 text-sm leading-6" style={{ color: 'var(--ink-soft)' }}>
-                  The school office has not published profile details yet.
-                </p>
-              )}
-            </aside>
+          </div>
+          <div className={`landing-overview${gallery.length && !imageFailed ? ' has-photo' : ''}`}>
+            {gallery.length > 0 && !imageFailed && <Link to="/gallery" className="landing-photo" aria-label="View school gallery"><img src={gallery[0].imageUrl} alt={gallery[0].title || 'Photograph published by the school'} onError={() => setImageFailed(true)} /><span>View school gallery <ArrowRight size={16} /></span></Link>}
+            <div className="landing-overview-content">
+              <div className="landing-overview-head"><div><span className="ps-small">School at a glance</span><h2>{name}</h2></div><GraduationCap size={24} strokeWidth={1.4} aria-hidden="true" /></div>
+              {loading ? <div className="landing-overview-skeleton" role="status" aria-label="Loading school information">{[1, 2, 3].map(row => <div className="ps-skeleton h-5 w-full" key={row} />)}</div> : metrics.length > 0 ? <div className="landing-metrics">{metrics.map(metric => <div key={metric.label}><strong>{metric.value}</strong><span>{metric.label}</span></div>)}</div> : record.length > 0 ? <dl className="landing-record">{record.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <p className="landing-empty">{failedSources.includes('/public') ? 'The school profile could not be loaded.' : 'The school office has not published profile details yet.'}</p>}
+              <div className="landing-shortcuts"><Link to="/academics">Academics <ArrowRight size={15} /></Link><Link to="/notices">Notice board <ArrowRight size={15} /></Link><Link to="/contact">Contact <ArrowRight size={15} /></Link></div>
+            </div>
           </div>
         </div>
       </section>
 
       {/* Key highlights */}
-      <section className="ps-section">
+      <section className="ps-section landing-highlights">
         <div className="ps-container">
           <SectionHeading
             index="01"
             title="Key highlights"
             lede="A quick overview of the school and its published information."
           />
-          <div className="mt-8 grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-5 sm:mt-10">
-            {highlights.map((item) => {
+          <div className="landing-highlights-list mt-8 grid gap-4 md:grid-cols-2 lg:gap-5 sm:mt-10">
+            {loading ? <div className="ps-card p-6 md:col-span-2" role="status" aria-label="Loading school highlights"><div className="ps-skeleton h-5 w-1/3" /><div className="ps-skeleton mt-4 h-4 w-full" /><div className="ps-skeleton mt-3 h-4 w-2/3" /></div> : highlights.map((item) => {
               const Icon = item.icon;
               return (
                 <article
                   key={item.key}
-                  className="ps-card flex h-full min-w-0 flex-col p-5 sm:p-6"
+                  className="ps-card landing-highlight flex h-full min-w-0 flex-col p-5 sm:p-6"
                 >
                   <span
-                    className="grid h-10 w-10 shrink-0 place-items-center rounded-lg"
+                    className="landing-highlight-icon grid h-10 w-10 shrink-0 place-items-center rounded-lg"
                     style={{ background: 'var(--paper-deep)', color: 'var(--pine)' }}
                   >
                     <Icon size={19} strokeWidth={1.5} />
                   </span>
                   <h3
-                    className="mt-4 break-words text-lg font-medium"
+                    className="landing-highlight-title mt-4 break-words text-lg font-medium"
                     style={{ color: 'var(--ink)' }}
                   >
                     {item.title}
                   </h3>
                   <p
-                    className="mt-2 line-clamp-3 break-words text-[15px] leading-7"
+                    className="landing-highlight-description mt-2 break-words text-[15px] leading-7"
                     style={{ color: 'var(--ink-soft)' }}
                   >
                     {item.body}
                   </p>
                   <Link
                     to={item.to}
-                    className="mt-auto inline-flex min-h-[44px] w-fit items-center gap-2 pt-3 text-sm font-medium"
+                    className="landing-highlight-link mt-auto inline-flex min-h-[44px] w-fit items-center gap-2 pt-3 text-sm font-medium"
                     style={{ color: 'var(--pine)' }}
                   >
                     {item.linkLabel}

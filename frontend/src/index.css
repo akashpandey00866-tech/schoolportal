@@ -1686,67 +1686,12 @@ img {
 .dark .erp .dark\:bg-slate-900\/90,
 .dark .erp .dark\:bg-slate-900\/95 { background-color: color-mix(in srgb, var(--e-surface) 95%, transparent) !important; }
 
-/* =====================================================================
-   MOBILE DASHBOARD THEME (Student, Teacher & Admin - excludes .att-page)
-   Reference: Plum/Purple (#3B0A45 -> #5E1675), Gold (#FACC15), Pastel Cards
-   ===================================================================== */
+/* Keep compact mobile spacing consistent with the existing ERP theme. */
 @media (max-width: 768px) {
-  .erp .erp-main {
-    background: linear-gradient(180deg, #F7F5FA 0%, #FFFFFF 100%) !important;
-    padding: 14px !important;
-  }
-
-  .erp .erp-main > :not(.att-page) {
-    --e-pine: #4A1158;
-    --e-pine-deep: #3B0A45;
-  }
-
-  .erp .erp-main > :not(.att-page) .rounded-xl,
-  .erp .erp-main > :not(.att-page) .rounded-2xl {
-    border-radius: 20px !important;
-    box-shadow: 0 8px 24px -8px rgba(59, 10, 69, 0.1) !important;
-  }
-
-  .erp .erp-main > :not(.att-page) .bg-indigo-600,
-  .erp .erp-main > :not(.att-page) .bg-blue-600 {
-    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%) !important;
-    border-color: transparent !important;
-    color: #FFFFFF !important;
-    border-radius: 14px !important;
-  }
-
-  .erp .erp-main > :not(.att-page) .bg-amber-50,
-  .erp .erp-main > :not(.att-page) .bg-amber-100 {
-    background-color: #FEF08A !important;
-    color: #3B0A45 !important;
-  }
-
-  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 1).bg-white {
-    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%) !important;
-    color: #FFFFFF !important;
-    border-color: transparent !important;
-  }
-  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 1).bg-white * {
-    color: #FFFFFF !important;
-  }
-  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 2).bg-white {
-    background-color: #E0F7F4 !important;
-    border-color: #CCFBF1 !important;
-  }
-  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 3).bg-white {
-    background-color: #FCE7F3 !important;
-    border-color: #FBCFE8 !important;
-  }
-  .erp .erp-main > :not(.att-page) .grid > div:nth-child(4n + 4).bg-white {
-    background-color: #F3E8FF !important;
-    border-color: #E9D5FF !important;
-  }
+  .erp .erp-main { padding: 14px !important; }
 }
 
-/* =====================================================================
-   MOBILE APP-STYLE FLOATING BOTTOM DOCK & PROFILE SHEET (<= 1023px)
-   Matches reference: Plum pill dock (#3B0A45 -> #5E1675) + Gold FAB
-   ===================================================================== */
+/* Mobile navigation and profile. */
 @media (max-width: 1023px) {
   .mobile-app-dock {
     position: fixed;
@@ -1760,8 +1705,8 @@ img {
     height: 64px;
     padding: 0 10px;
     border-radius: 9999px;
-    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%);
-    box-shadow: 0 14px 32px -6px rgba(59, 10, 69, 0.45);
+    background: #17453A;
+    box-shadow: 0 4px 14px rgba(15, 47, 40, 0.18);
   }
 
   .mobile-dock-item {
@@ -1781,8 +1726,7 @@ img {
   }
 
   .mobile-dock-item.is-active {
-    color: #FACC15;
-    transform: translateY(-1px);
+    color: #F6E7C2;
   }
 
   .mobile-dock-center {
@@ -1793,10 +1737,10 @@ img {
     height: 54px;
     margin-top: -28px;
     border-radius: 9999px;
-    background: linear-gradient(135deg, #FACC15 0%, #F59E0B 100%);
-    color: #3B0A45;
-    border: 4px solid #F7F5FA;
-    box-shadow: 0 10px 20px -4px rgba(245, 158, 11, 0.55);
+    background: #F3EBD9;
+    color: #0F2F28;
+    border: 4px solid var(--e-paper);
+    box-shadow: 0 3px 8px rgba(15, 47, 40, 0.18);
     text-decoration: none;
     transition: transform 0.15s ease;
   }
@@ -1806,11 +1750,11 @@ img {
   }
 
   .mobile-profile-sheet {
-    background: #FFFFFF;
-    border-top-left-radius: 28px;
-    border-top-right-radius: 28px;
+    background: var(--e-surface);
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
     padding: 16px 20px 28px;
-    box-shadow: 0 -10px 30px rgba(59, 10, 69, 0.22);
+    box-shadow: 0 -4px 16px rgba(15, 47, 40, 0.16);
   }
 
   .mobile-profile-avatar {
@@ -1819,10 +1763,23 @@ img {
     width: 52px;
     height: 52px;
     border-radius: 9999px;
-    background: linear-gradient(135deg, #3B0A45 0%, #5E1675 100%);
-    color: #FACC15;
+    background: #17453A;
+    color: #F7F3EA;
     font-weight: 700;
     font-size: 18px;
     flex-shrink: 0;
   }
 }
+
+/* Keep mobile navigation clear of content and avoid two overlapping docks. */
+@media (max-width: 1023px) {
+  .erp .erp-main { padding-bottom: calc(100px + env(safe-area-inset-bottom)) !important; }
+  .mobile-app-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .erp:has(.attendance-module) .mobile-app-dock { display: none; }
+  .erp .erp-main:has(.attendance-module) { background: #080d10 !important; }
+}
+
+/* Loading placeholders for public information. */
+.ps-skeleton { background: var(--paper-deep); border-radius: 4px; }

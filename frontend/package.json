@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:attendance-browser": "node scripts/attendance-browser-check.mjs"
+    "test:attendance-browser": "node scripts/attendance-browser-check.mjs",
+    "test:attendance-unit": "node --test tests/auditRecordLabel.test.mjs",
+    "test:pdf": "node --test tests/pdfDownloads.test.mjs",
+    "test:pdf-browser": "node --test tests/pdfBrowser.test.mjs",
+    "test:public-ui": "node --test tests/publicLanding.test.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",

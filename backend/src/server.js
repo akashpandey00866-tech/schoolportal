@@ -12,46 +12,11 @@ if (process.env.NODE_ENV !== 'production') {
 const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./config/database');
 const { isUsingLiveFirebase } = require('./config/firebase');
 const requestContextMiddleware = require('./middleware/requestContextMiddleware');
+const errorHandler = require('./middleware/errorHandler');
 const { mongoSanitizeMiddleware } = require('./middleware/sanitizeMiddleware');
-const { requirePortalAccess } = require('./middleware/portalMiddleware');
 const { responseCacheMiddleware, clearCache } = require('./middleware/responseCacheMiddleware');
 
-// Import routes
-const authRoutes = require('./routes/authRoutes');
-const studentRoutes = require('./routes/studentRoutes');
-const teacherRoutes = require('./routes/teacherRoutes');
-const classRoutes = require('./routes/classRoutes');
-const sectionRoutes = require('./routes/sectionRoutes');
-const subjectRoutes = require('./routes/subjectRoutes');
-const sessionRoutes = require('./routes/sessionRoutes');
-const examRoutes = require('./routes/examRoutes');
-const marksRoutes = require('./routes/marksRoutes');
-const resultRoutes = require('./routes/resultRoutes');
-const promotionRoutes = require('./routes/promotionRoutes');
-const userRoutes = require('./routes/userRoutes');
-const adminUserRoutes = require('./routes/adminUserRoutes');
-const settingsRoutes = require('./routes/settingsRoutes');
-const auditRoutes = require('./routes/auditRoutes');
-const dashboardRoutes = require('./routes/dashboardRoutes');
-const attendanceRoutes = require('./routes/attendanceRoutes');
-const notificationRoutes = require('./routes/notificationRoutes');
-const photoRoutes = require('./routes/photoRoutes');
-
-// Accounts Department Routes
-const accountsDashboardRoutes = require('./routes/accountsDashboardRoutes');
-const feeStructureRoutes = require('./routes/feeStructureRoutes');
-const studentFeeRoutes = require('./routes/studentFeeRoutes');
-const feePaymentRoutes = require('./routes/feePaymentRoutes');
-const expenseRoutes = require('./routes/expenseRoutes');
-const salaryRoutes = require('./routes/salaryRoutes');
-const discountRoutes = require('./routes/discountRoutes');
-const transactionRoutes = require('./routes/transactionRoutes');
-const accountsReportRoutes = require('./routes/accountsReportRoutes');
-const razorpayRoutes = require('./routes/razorpayRoutes');
-const cacheRoutes = require('./routes/cacheRoutes');
-const publicSiteRoutes = require('./routes/publicSiteRoutes');
-const publicAnnouncementRoutes = require('./routes/publicAnnouncementRoutes');
-const publicContentRoutes = require('./routes/publicContentRoutes');
+const registerApiRoutes = require('./routes/registerApiRoutes');
 
 const app = express();
 
@@ -270,70 +235,7 @@ function curatedPublicCache(req, res, next) {
   return longCacheMiddleware(req, res, next);
 }
 
-// API Routes
-app.use('/api/auth', authRoutes);
-// Only curated school identity, active class choices, and admission enquiries
-// are public. All operational ERP routes below remain authenticated.
-app.use(
-  '/api/public',
-  (req, res, next) => (req.path === '/admissions' ? admissionLimiter(req, res, next) : next()),
-  curatedPublicCache,
-  publicSiteRoutes
-);
-app.use(
-  '/api/public-content',
-  (req, res, next) => {
-    const isPublicRead = req.method === 'GET' && (req.path === '/' || req.path === '/announcements');
-    return isPublicRead ? curatedPublicCache(req, res, next) : next();
-  },
-  publicAnnouncementRoutes,
-  publicContentRoutes
-);
-
-// Academic Routes - shared between admin and teacher portals (role middleware handles scoping)
-app.use('/api/students', studentRoutes);
-app.use('/api/teachers', teacherRoutes);
-app.use('/api/classes', classRoutes);
-app.use('/api/sections', sectionRoutes);
-app.use('/api/subjects', subjectRoutes);
-app.use('/api/sessions', sessionRoutes);
-app.use('/api/examinations', examRoutes);
-app.use('/api/marks', marksRoutes);
-app.use('/api/results', resultRoutes);
-app.use('/api/promotions', promotionRoutes);
-app.use('/api/users', userRoutes);
-app.use('/api/admin/users', adminUserRoutes);
-app.use('/api/settings', settingsRoutes);
-app.use('/api/audit-logs', auditRoutes);
-app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/attendance', attendanceRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/api/photo', photoRoutes);
-
-// Accounts Department API Routes
-// Portal middleware applied at route level (after authenticate)
-app.use('/api/accounts/dashboard', accountsDashboardRoutes);
-app.use('/api/accounts/fee-structures', feeStructureRoutes);
-app.use('/api/accounts/expenses', expenseRoutes);
-app.use('/api/accounts/salaries', salaryRoutes);
-app.use('/api/accounts/discounts', discountRoutes);
-app.use('/api/accounts/transactions', transactionRoutes);
-app.use('/api/accounts/reports', accountsReportRoutes);
-
-// Student-facing accounts routes - accessible to students with ownership checks
-app.use('/api/accounts/student-fees', studentFeeRoutes);
-app.use('/api/accounts/fee-payments', feePaymentRoutes);
-app.use('/api/accounts/razorpay', razorpayRoutes);
-
-// Result Publication Portal Routes - exclusive to admin/super_admin (portal middleware enforces)
-app.use('/api/publication', requirePortalAccess('result_publication'), notificationRoutes);
-
-// Cache Management Routes (super_admin only)
-app.use('/api/cache', cacheRoutes);
-
-// Razorpay Webhook (uses raw body captured above)
-const { handleWebhook } = require('./controllers/razorpayController');
-app.post('/api/webhooks/razorpay', handleWebhook);
+registerApiRoutes(app, { admissionLimiter, curatedPublicCache });
 
 // 404 handler
 app.use((req, res) => {
@@ -343,20 +245,7 @@ app.use((req, res) => {
   });
 });
 
-// Centralized Error Handler
-app.use((err, req, res, next) => {
-  console.error('[Unhandled Error]:', err.message || err);
-  if (config.nodeEnv === 'development') {
-    console.error(err.stack);
-  }
-  const statusCode = err.statusCode || 500;
-  res.status(statusCode).json({
-    success: false,
-    message: config.isProduction ? 'Internal Server Error' : (err.message || 'Internal Server Error'),
-    errorCode: err.errorCode || undefined
-    // Stack traces are never returned to clients - logged server-side only
-  });
-});
+app.use(errorHandler);
 
 const PORT = config.port;
 

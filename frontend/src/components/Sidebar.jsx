@@ -315,13 +315,13 @@ export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
             <div className="flex items-center gap-3.5">
               <div className="mobile-profile-avatar">{initials || 'U'}</div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-base font-bold text-[#3B0A45]">{displayName}</p>
+                <p className="truncate text-base font-bold" style={{ color: 'var(--e-ink)' }}>{displayName}</p>
                 <p className="truncate text-xs text-slate-500">{user?.email || ''}</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#FEF08A] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#3B0A45]">
+                  <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide" style={{ background: 'var(--e-brass-soft)', color: 'var(--e-brass-ink)' }}>
                     {roleLabel}
                   </span>
-                  <span className="rounded-full bg-[#F3E8FF] px-2.5 py-0.5 text-[10px] font-medium text-[#5E1675]">
+                  <span className="rounded-full px-2.5 py-0.5 text-[10px] font-medium" style={{ background: 'var(--e-pine-soft)', color: 'var(--e-ink)' }}>
                     {portal.label}
                   </span>
                 </div>
@@ -343,7 +343,8 @@ export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
                   setProfileOpen(false);
                   if (onOpenMenu) onOpenMenu();
                 }}
-                className="flex items-center justify-center gap-2 rounded-2xl border border-[#E9D5FF] bg-[#F7F5FA] px-4 py-3 text-xs font-semibold text-[#3B0A45]"
+                className="flex items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xs font-semibold"
+                style={{ borderColor: 'var(--e-rule-strong)', background: 'var(--e-surface-2)', color: 'var(--e-ink)' }}
               >
                 <Menu className="h-4 w-4" />
                 All Menu
@@ -351,7 +352,8 @@ export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#3B0A45] to-[#5E1675] px-4 py-3 text-xs font-semibold text-white"
+                className="flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-xs font-semibold"
+                style={{ background: 'var(--e-pine-deep)', color: 'var(--e-on-pine)' }}
               >
                 <LogOut className="h-4 w-4" />
                 Sign Out

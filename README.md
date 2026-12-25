@@ -1,5 +1,8 @@
 # Complete School Management & Result Publication Portal
 
+For the current code layout, refactoring boundaries and isolated test commands,
+see [Architecture](docs/ARCHITECTURE.md).
+
 A production-grade, multi-portal School Management and Result Publication System designed for modern educational institutions. Engineered with Node.js/Express, Firebase Cloud Firestore, React (Vite), and Tailwind CSS.
 
 ---
