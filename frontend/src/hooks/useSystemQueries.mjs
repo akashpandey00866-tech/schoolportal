@@ -452,7 +452,7 @@ export function useRazorpayConfig() {
 export function useCreateRazorpayOrder() {
   return useMutation({
     mutationFn: async (data) => {
-      const res = await api.post('/accounts/razorpay/order', data);
+      const res = await api.post('/accounts/razorpay/orders', data);
       if (!res.data.success) throw new Error(res.data.message || 'Failed to create Razorpay order');
       return res.data.data;
     },

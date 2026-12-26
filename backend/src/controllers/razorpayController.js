@@ -12,8 +12,10 @@ const {
   verifyPaymentSignature,
   verifyWebhookSignature,
   refundRazorpayPayment,
+  fetchRazorpayRefunds,
   fetchRazorpayPayment,
   fetchRazorpayOrder,
+  fetchRazorpayOrderPayments,
 } = require('../services/razorpayService');
 const {
   generateReceiptNumberAsync,
@@ -31,6 +33,7 @@ async function getRazorpayConfigStatus(req, res) {
       configured: isRazorpayConfigured(),
       keyId: isRazorpayConfigured() ? config.razorpay.keyId : null,
       mode: config.razorpay.keyId?.startsWith('rzp_live_') ? 'live' : 'test',
+      developmentLiveGateway: !config.isProduction && config.razorpay.mode === 'live',
     },
   });
 }
@@ -42,7 +45,10 @@ async function getRazorpayConfigStatus(req, res) {
 async function createOrder(req, res) {
   try {
     const user = req.user;
-    const { studentFeeId, amount } = req.body;
+    const { studentFeeId, amount, confirmDevelopmentLivePayment } = req.body;
+    if (!config.isProduction && config.razorpay.mode === 'live' && confirmDevelopmentLivePayment !== true) {
+      return res.status(400).json({ success: false, message: 'Confirm that this development environment will charge real money and update its connected fee records.', errorCode: 'LIVE_DEVELOPMENT_CONFIRMATION_REQUIRED' });
+    }
     if (!studentFeeId) {
       return res.status(400).json({ success: false, message: 'studentFeeId is required.' });
     }
@@ -546,7 +552,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       );
 
       return { duplicate: false, payment: paymentDoc.toJSON(), receipt: receiptDoc.toJSON() };
-    });
+    }, { requireTransaction: true });
   }
 
   // Local fallback transaction
@@ -801,7 +807,7 @@ async function handleWebhook(req, res) {
 
     const event = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
     const eventName = event?.event;
-    eventId = event?.id; // Razorpay event ID for idempotency
+    eventId = String(req.headers['x-razorpay-event-id'] || event?.id || '').trim().slice(0, 200) || null;
     const paymentEntity = event?.payload?.payment?.entity;
 
     // Replay protection: record the event and only skip retries after successful
@@ -879,16 +885,19 @@ async function handleWebhook(req, res) {
           studentName = paymentDoc.studentName || '';
           studentEnrollment = paymentDoc.studentEnrollment || '';
           
-          // Update payment status
-          if (isMongoConnected()) {
+          // A failed attempt does not mean the order failed if another attempt
+          // is authorized or captured. Ask Razorpay before updating the intent.
+          const attempts = (await fetchRazorpayOrderPayments(orderId)).filter(attempt => attempt.order_id === orderId);
+          const allFailed = attempts.length > 0 && attempts.every(attempt => attempt.status === 'failed');
+          if (allFailed && isMongoConnected()) {
             await FeePayment.updateOne(
-              { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
+              { razorpayOrderId: orderId, status: { $in: ['CREATED', 'PENDING', 'FAILED'] } },
               { $set: { status: 'FAILED', remarks: `${errCode}: ${errDesc}` } }
             );
-          } else {
+          } else if (allFailed) {
             const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
             for (const d of snap.docs) {
-              if (d.data().status !== 'COMPLETED') {
+              if (['CREATED', 'PENDING', 'FAILED'].includes(d.data().status)) {
                 await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
                   status: 'FAILED',
                   remarks: `${errCode}: ${errDesc}`,
@@ -983,34 +992,84 @@ async function processRefund(req, res) {
 
     const paymentDoc = await FeePayment.findById(paymentId);
     if (!paymentDoc) return res.status(404).json({ success: false, message: 'Payment not found.' });
+    if (paymentDoc.status === 'REFUNDED') {
+      return res.json({ success: true, message: 'Refund already recorded.', data: { id: paymentDoc.refundId }, duplicate: true });
+    }
     if (paymentDoc.status !== 'COMPLETED' || !paymentDoc.razorpayPaymentId) {
       return res.status(400).json({ success: false, message: 'Only completed Razorpay payments can be refunded here.' });
     }
 
-    const refund = await refundRazorpayPayment({
-      paymentId: paymentDoc.razorpayPaymentId,
-      amountInRupees: paymentDoc.gatewayAmountPaise != null ? paiseToRupees(paymentDoc.gatewayAmountPaise) : paymentDoc.amount,
-      notes: { reason, refundedBy: req.user.uid },
-    });
-
+    // Do not send money if the database cannot atomically record the result.
     await withMongoTransaction(async (session) => {
-      const opts = session ? { session } : {};
-      const sf = await StudentFee.findById(paymentDoc.studentFeeId, null, opts);
-      const prev = { status: paymentDoc.status, paidAmount: sf?.paidAmount };
-      paymentDoc.status = 'REFUNDED';
-      paymentDoc.refundId = refund.id;
-      paymentDoc.refundedAmount = paymentDoc.gatewayAmountPaise != null ? paiseToRupees(paymentDoc.gatewayAmountPaise) : paymentDoc.amount;
-      paymentDoc.cancellationReason = reason;
-      await paymentDoc.save(opts);
+      const fee = await StudentFee.findById(paymentDoc.studentFeeId).session(session);
+      const receiptDoc = await FeeReceipt.findOne({ paymentId: paymentDoc._id }).session(session);
+      if (!fee || !receiptDoc) throw settlementError('Payment fee or receipt is missing. Refund requires manual review.', 'REFUND_RECORD_MISSING', 409);
+    }, { requireTransaction: true });
+
+    const receipt = `fee_${paymentDoc._id}`;
+    const claim = await FeePayment.findOneAndUpdate(
+      { _id: paymentDoc._id, status: 'COMPLETED', 'refundOperation.receipt': { $exists: false } },
+      { $set: { refundOperation: { receipt, reason: String(reason).trim().slice(0, 512), requestedBy: String(req.user.uid || ''), requestedAt: new Date() } } },
+      { new: true }
+    );
+    let refund;
+    if (claim) {
+      try {
+        refund = await refundRazorpayPayment({
+          paymentId: paymentDoc.razorpayPaymentId,
+          amountInRupees: paymentDoc.gatewayAmountPaise != null ? paiseToRupees(paymentDoc.gatewayAmountPaise) : paymentDoc.amount,
+          receipt,
+          notes: { reason: claim.refundOperation.reason, refundedBy: claim.refundOperation.requestedBy },
+        });
+      } catch (_) {
+        // A timeout can occur after Razorpay accepted the request. Never send a
+        // second refund automatically; a later request checks the provider.
+        return res.status(202).json({ success: false, message: 'Refund status is uncertain. Check the same request again or contact an administrator; do not create another refund.', errorCode: 'REFUND_PENDING_RECONCILIATION' });
+      }
+    } else {
+      const latest = await FeePayment.findById(paymentId);
+      if (latest?.status === 'REFUNDED') return res.json({ success: true, message: 'Refund already recorded.', data: { id: latest.refundId }, duplicate: true });
+      if (!latest?.refundOperation?.receipt) return res.status(409).json({ success: false, message: 'Payment changed. Refresh and check its status.' });
+      try {
+        const refunds = await fetchRazorpayRefunds(paymentDoc.razorpayPaymentId);
+        refund = refunds.find(item => item.receipt === latest.refundOperation.receipt);
+      } catch (_) {
+        return res.status(503).json({ success: false, message: 'Could not check the existing refund. Do not initiate another refund.', errorCode: 'REFUND_PENDING_RECONCILIATION' });
+      }
+      if (!refund) return res.status(202).json({ success: false, message: 'Refund is awaiting provider confirmation. Do not initiate another refund; contact an administrator.', errorCode: 'REFUND_PENDING_RECONCILIATION' });
+    }
+
+    const expectedRefundPaise = paymentDoc.gatewayAmountPaise != null ? paymentDoc.gatewayAmountPaise : rupeesToPaise(paymentDoc.amount, 'refundAmount', { allowZero: false });
+    if (!refund?.id || refund.payment_id !== paymentDoc.razorpayPaymentId || refund.receipt !== receipt || refund.amount !== expectedRefundPaise || refund.currency !== 'INR') {
+      return res.status(409).json({ success: false, message: 'Refund details require manual review. Do not initiate another refund.', errorCode: 'REFUND_DETAILS_MISMATCH' });
+    }
+    if (refund.status !== 'processed') {
+      return res.status(202).json({ success: false, message: 'Refund has not been processed yet. Check again or contact an administrator.', errorCode: 'REFUND_PENDING_RECONCILIATION' });
+    }
+
+    const duplicate = await withMongoTransaction(async (session) => {
+      const opts = { session };
+      const current = await FeePayment.findById(paymentDoc._id, null, opts);
+      if (current?.status === 'REFUNDED') return true;
+      if (!current || current.status !== 'COMPLETED' || current.refundOperation?.receipt !== receipt) throw settlementError('Refund state changed. Manual review required.', 'REFUND_STATE_MISMATCH', 409);
+      const sf = await StudentFee.findById(current.studentFeeId, null, opts);
+      if (!sf) throw settlementError('Student fee not found. Refund requires manual review.', 'REFUND_FEE_MISSING', 409);
+      const prev = { status: current.status, paidAmount: sf.paidAmount };
+      current.status = 'REFUNDED';
+      current.refundId = refund.id;
+      current.refundedAmount = paiseToRupees(expectedRefundPaise);
+      current.cancellationReason = current.refundOperation.reason;
+      await current.save(opts);
 
       if (sf) {
-        sf.paidAmount = Math.max(0, sf.paidAmount - paymentDoc.amount);
+        sf.paidAmount = Math.max(0, sf.paidAmount - current.amount);
         sf.pendingBalance = Math.max(0, sf.netPayable - sf.paidAmount);
         sf.status = sf.paidAmount > 0 ? 'PARTIAL' : 'PENDING';
         await sf.save(opts);
       }
 
-      await FeeReceipt.updateOne({ paymentId: paymentDoc._id }, { $set: { status: 'REFUNDED' } }, opts);
+      const receiptUpdate = await FeeReceipt.updateOne({ paymentId: paymentDoc._id }, { $set: { status: 'REFUNDED' } }, opts);
+      if (receiptUpdate.matchedCount !== 1) throw settlementError('Receipt not found. Refund requires manual review.', 'REFUND_RECEIPT_MISSING', 409);
 
       await FinancialTransaction.create(
         [
@@ -1023,12 +1082,12 @@ async function processRefund(req, res) {
             receiptNumber: paymentDoc.receiptNumber,
             studentId: paymentDoc.studentId,
             studentFeeId: paymentDoc.studentFeeId,
-            amount: paymentDoc.refundedAmount,
+            amount: current.refundedAmount,
             paymentMethod: 'razorpay',
             paymentDate: new Date().toISOString().split('T')[0],
             gatewayOrderId: paymentDoc.razorpayOrderId,
             gatewayPaymentId: refund.id,
-            remarks: reason,
+            remarks: current.refundOperation.reason,
             status: 'REFUNDED',
             processedBy: req.user._id || null,
           },
@@ -1046,13 +1105,14 @@ async function processRefund(req, res) {
           recordReference: paymentDoc.receiptNumber,
           previousValues: prev,
           newValues: { status: 'REFUNDED', refundId: refund.id },
-          reason,
+          reason: current.refundOperation.reason,
         },
         { session, strict: true }
       );
-    });
+      return false;
+    }, { requireTransaction: true });
 
-    return res.json({ success: true, message: 'Refund processed successfully.', data: refund });
+    return res.json({ success: true, message: duplicate ? 'Refund already recorded.' : 'Refund processed successfully.', data: refund, duplicate });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
   }
@@ -1131,27 +1191,27 @@ async function reconcilePayment(req, res) {
     let paymentEntity = null;
 
     if (!paymentId) {
-      // Try to fetch order from Razorpay to get associated payment
+      // The order entity does not include payments; use the order-payments API.
       try {
-        const orderEntity = await fetchRazorpayOrder(orderId);
-        // Razorpay order may have payments array or we need to fetch payments for order
-        if (orderEntity && orderEntity.payments && orderEntity.payments.length > 0) {
-          // Check for captured/authorized payments first (successful)
-          const capturedPayment = orderEntity.payments.find(p => p.status === 'captured' || p.status === 'authorized');
-          if (capturedPayment) {
-            paymentId = capturedPayment.id;
-            paymentEntity = capturedPayment;
-          } else {
-            // Check for failed payments
-            const failedPayment = orderEntity.payments.find(p => p.status === 'failed');
-            if (failedPayment) {
-              paymentId = failedPayment.id;
-              paymentEntity = failedPayment;
-            }
-          }
-        }
+        const payments = await fetchRazorpayOrderPayments(orderId);
+        const candidate = payments.find(p => p.order_id === orderId && p.status === 'captured') ||
+          payments.find(p => p.order_id === orderId && p.status === 'authorized') ||
+          payments.find(p => p.order_id === orderId && ['created', 'pending'].includes(p.status)) ||
+          payments.find(p => p.order_id === orderId && p.status === 'failed');
+        if (candidate) paymentId = candidate.id;
       } catch (err) {
-        console.warn('[Reconcile] Could not fetch order from Razorpay:', err.message);
+        const providerStatus = Number(err.statusCode || err.status || err.response?.status);
+        console.warn('[Reconcile] Could not fetch order payments from Razorpay. Provider status:', Number.isInteger(providerStatus) && providerStatus > 0 ? providerStatus : 'unavailable');
+        if (providerStatus === 429) {
+          return res.status(503).json({ success: false, message: 'Razorpay is temporarily rate limiting requests. Wait a few minutes before checking again; do not pay again.', errorCode: 'RAZORPAY_RATE_LIMITED' });
+        }
+        if (providerStatus === 401 || providerStatus === 403) {
+          return res.status(503).json({ success: false, message: 'Razorpay could not authenticate this request. Ask the administrator to check the configured API keys and mode.', errorCode: 'RAZORPAY_AUTH_UNAVAILABLE' });
+        }
+        if (providerStatus === 400 || providerStatus === 404) {
+          return res.status(503).json({ success: false, message: 'Razorpay could not retrieve this order. Ask the administrator to check the order ID and the matching Razorpay account and mode; do not pay again.', errorCode: 'RAZORPAY_ORDER_UNAVAILABLE' });
+        }
+        return res.status(503).json({ success: false, message: 'Payment status could not be checked with Razorpay. Wait and try again; do not pay again.', errorCode: 'RECONCILE_RAZORPAY_UNAVAILABLE' });
       }
     }
 
@@ -1160,7 +1220,9 @@ async function reconcilePayment(req, res) {
       try {
         paymentEntity = await fetchRazorpayPayment(paymentId);
       } catch (err) {
-        console.warn('[Reconcile] Could not fetch payment from Razorpay:', err.message);
+        const providerStatus = Number(err.statusCode || err.status || err.response?.status);
+        console.warn('[Reconcile] Could not fetch payment from Razorpay. Provider status:', Number.isInteger(providerStatus) && providerStatus > 0 ? providerStatus : 'unavailable');
+        return res.status(503).json({ success: false, message: 'Payment details could not be checked with Razorpay. Wait and try again; do not pay again.', errorCode: 'RECONCILE_RAZORPAY_UNAVAILABLE' });
       }
     }
 
@@ -1195,7 +1257,12 @@ async function reconcilePayment(req, res) {
           });
         }
       } catch (err) {
-        console.warn('[Reconcile] Could not fetch order status from Razorpay:', err.message);
+        const providerStatus = Number(err.statusCode || err.status || err.response?.status);
+        console.warn('[Reconcile] Could not fetch order status from Razorpay. Provider status:', Number.isInteger(providerStatus) && providerStatus > 0 ? providerStatus : 'unavailable');
+        if (providerStatus === 400 || providerStatus === 404) {
+          return res.status(503).json({ success: false, message: 'Razorpay could not find this order with the configured account and mode. Ask the administrator to verify the order in the matching Razorpay dashboard; do not pay again.', errorCode: 'RAZORPAY_ORDER_UNAVAILABLE' });
+        }
+        return res.status(503).json({ success: false, message: 'Razorpay order status is temporarily unavailable. Wait and try again; do not pay again.', errorCode: 'RECONCILE_RAZORPAY_UNAVAILABLE' });
       }
     }
 
@@ -1233,13 +1300,13 @@ async function reconcilePayment(req, res) {
         // Update local record to FAILED if not already completed
         if (isMongoConnected()) {
           await FeePayment.updateOne(
-            { razorpayOrderId: orderId, status: { $ne: 'COMPLETED' } },
+            { razorpayOrderId: orderId, status: { $in: ['CREATED', 'PENDING', 'FAILED'] } },
             { $set: { status: 'FAILED', remarks: `Payment failed: ${paymentEntity.error_description || 'Unknown error'}` } }
           );
         } else {
           const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', orderId).get();
           for (const d of snap.docs) {
-            if (d.data().status !== 'COMPLETED') {
+            if (['CREATED', 'PENDING', 'FAILED'].includes(d.data().status)) {
               await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(d.id).update({
                 status: 'FAILED',
                 remarks: `Payment failed: ${paymentEntity.error_description || 'Unknown error'}`,
@@ -1285,7 +1352,10 @@ async function reconcilePayment(req, res) {
     });
   } catch (error) {
     console.error('[Reconcile Payment Error]:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
+    if (error.errorCode === 'PAYMENT_TRANSACTION_UNAVAILABLE') {
+      return res.status(503).json({ success: false, message: 'Payment confirmation needs a MongoDB replica set. Contact the administrator; do not pay again.', errorCode: error.errorCode });
+    }
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error), errorCode: error.errorCode });
   }
 }
 

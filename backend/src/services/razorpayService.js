@@ -9,41 +9,31 @@ function isRazorpayConfigured() {
   const hasKeys = Boolean(config.razorpay.keyId && config.razorpay.keySecret);
   if (!hasKeys) return false;
 
-  // In test mode, always consider configured (mock client will be used)
-  if (process.env.NODE_ENV === 'test') return true;
+  // Isolated tests inject their own deterministic gateway client.
+  if (process.env.NODE_ENV === 'test' && global.__MOCK_RAZORPAY_CLIENT) return true;
 
-  // If mock client is available (development mode), consider configured
-  if (global.__MOCK_RAZORPAY_CLIENT) return true;
+  const keyId = config.razorpay.keyId;
+  const keySecret = config.razorpay.keySecret;
+  const mode = config.razorpay.mode;
+  if (!['test', 'live'].includes(mode)) return false;
+  if (mode === 'test' && !keyId.startsWith('rzp_test_')) return false;
+  if (mode === 'live' && !keyId.startsWith('rzp_live_')) return false;
 
-  // In development mode, allow placeholder keys for local development
-  if (!config.isProduction) {
-    return true;
-  }
+  // Local test keys may be placeholders; live keys are validated in every environment.
+  if (!config.isProduction && mode === 'test') return true;
 
   // Validate that keys look like real Razorpay keys (not placeholder values)
   // Real Razorpay test keys: rzp_test_ followed by 14+ chars
   // Real Razorpay live keys: rzp_live_ followed by 14+ chars
-  const keyId = config.razorpay.keyId;
-  const keySecret = config.razorpay.keySecret;
   const isValidKeyFormat = /^rzp_(test|live)_[a-zA-Z0-9]{14,}$/.test(keyId) &&
                            keySecret.length >= 16;
   if (!isValidKeyFormat) return false;
 
-  const isLiveKey = keyId.startsWith('rzp_live_');
-  const wantsLive = config.razorpay.mode === 'live';
-  // Prevent accidental live charges when RAZORPAY_MODE !== 'live', or test keys in live mode
-  if (isLiveKey && !wantsLive) return false;
-  if (wantsLive && (!config.isProduction || !isLiveKey)) return false;
   return true;
 }
 
 function getRazorpayClient() {
   if (process.env.NODE_ENV === 'test' && global.__MOCK_RAZORPAY_CLIENT) {
-    return global.__MOCK_RAZORPAY_CLIENT;
-  }
-  // Only use mock client when Razorpay is NOT configured (no real credentials)
-  // This allows real credentials to work in development mode
-  if (!isRazorpayConfigured() && global.__MOCK_RAZORPAY_CLIENT) {
     return global.__MOCK_RAZORPAY_CLIENT;
   }
   if (!isRazorpayConfigured()) {
@@ -115,7 +105,7 @@ async function createRazorpayOrder({ amountInRupees, amountInPaise: suppliedPais
   });
 }
 
-async function refundRazorpayPayment({ paymentId, amountInRupees, notes = {} }) {
+async function refundRazorpayPayment({ paymentId, amountInRupees, receipt, notes = {} }) {
   const client = getRazorpayClient();
   if (!client) {
     const err = new Error('Razorpay credentials are not configured.');
@@ -131,8 +121,21 @@ async function refundRazorpayPayment({ paymentId, amountInRupees, notes = {} }) 
   const amountInPaise = rupeesToPaise(amountInRupees, 'refundAmount', { allowZero: false });
   return client.payments.refund(paymentId, {
     amount: amountInPaise,
+    receipt,
     notes,
   });
+}
+
+async function fetchRazorpayRefunds(paymentId) {
+  const client = getRazorpayClient();
+  if (!client) {
+    const err = new Error('Razorpay credentials are not configured.');
+    err.statusCode = 503;
+    throw err;
+  }
+  const response = await client.payments.fetchMultipleRefund(paymentId, { count: 100 });
+  if (!response || !Array.isArray(response.items)) throw new Error('Invalid refund list from Razorpay.');
+  return response.items;
 }
 
 /**
@@ -164,6 +167,24 @@ async function fetchRazorpayOrder(orderId) {
   return client.orders.fetch(orderId);
 }
 
+async function fetchRazorpayOrderPayments(orderId) {
+  const client = getRazorpayClient();
+  if (!client) {
+    const err = new Error('Razorpay credentials are not configured.');
+    err.statusCode = 503;
+    err.errorCode = 'RAZORPAY_NOT_CONFIGURED';
+    throw err;
+  }
+  const response = await client.orders.fetchPayments(orderId);
+  if (!response || !Array.isArray(response.items)) {
+    const err = new Error('Razorpay returned an invalid order payment list.');
+    err.statusCode = 502;
+    err.errorCode = 'RAZORPAY_PROVIDER_FETCH_FAILED';
+    throw err;
+  }
+  return response.items;
+}
+
 module.exports = {
   isRazorpayConfigured,
   getRazorpayClient,
@@ -171,6 +192,8 @@ module.exports = {
   verifyWebhookSignature,
   createRazorpayOrder,
   refundRazorpayPayment,
+  fetchRazorpayRefunds,
   fetchRazorpayPayment,
   fetchRazorpayOrder,
+  fetchRazorpayOrderPayments,
 };

@@ -12,7 +12,9 @@ import {
 import api from '../../services/api';
 import { isFeatureEnabled } from '../../config';
 import { useAuth } from '../../context/AuthContext';
-import { payFeeWithRazorpay } from '../../services/razorpayCheckout';
+import { payFeeWithRazorpay, reconcilePayment } from '../../services/razorpayCheckout';
+import { paymentDisplayStatus } from '../../services/paymentStatus.mjs';
+import { queryClient } from '../../queryClient.mjs';
 import { downloadReceiptPDF } from '../../services/receiptPdfService';
 import StatusBadge from '../../components/StatusBadge';
 import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, getPaymentStatusLabel, formatPaymentTimestamp, formatOrderCreatedTimestamp, getPaymentStatusStyles } from '../../services/feeCalculation';
@@ -28,22 +30,29 @@ export default function StudentOnlinePayments() {
   const [payments, setPayments] = useState([]);
   const [schoolSettings, setSchoolSettings] = useState({});
   const [razorpayStatus, setRazorpayStatus] = useState({ configured: false, mode: 'test' });
+  const [confirmDevelopmentLivePayment, setConfirmDevelopmentLivePayment] = useState(false);
 
   const [selectedFeeId, setSelectedFeeId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [loading, setLoading] = useState(true);
   const [paymentState, setPaymentState] = useState('idle'); // idle | processing | success | failed
   const [statusMessage, setStatusMessage] = useState('');
+  const [checkingOrder, setCheckingOrder] = useState('');
+  const [pendingOrder, setPendingOrder] = useState('');
+  const [canCheckPending, setCanCheckPending] = useState(true);
+  const [historyUnavailable, setHistoryUnavailable] = useState(false);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentPages, setPaymentPages] = useState(1);
   const [error, setError] = useState('');
 
-  const loadData = async () => {
+  const loadData = async (page = paymentPage) => {
     try {
       setLoading(true);
       setError('');
       const [meRes, feeRes, payRes, setRes, rzpRes] = await Promise.allSettled([
         api.get('/auth/me'),
         api.get('/accounts/student-fees'),
-        api.get('/accounts/fee-payments'),
+        api.get('/accounts/fee-payments', { params: { page } }),
         api.get('/settings'),
         razorpayEnabled
           ? api.get('/accounts/razorpay/config')
@@ -74,8 +83,13 @@ export default function StudentOnlinePayments() {
 
       if (payRes.status === 'fulfilled' && payRes.value.data?.success) {
         setPayments(payRes.value.data.data || []);
+        setPaymentPage(page);
+        setPaymentPages(Math.max(1, payRes.value.data.pagination?.totalPages || 1));
+        setHistoryUnavailable(false);
       } else if (payRes.status === 'rejected' || !payRes.value.data?.success) {
         console.warn('[StudentOnlinePayments] Failed to load payments:', payRes.reason || payRes.value.data?.message);
+        setError('Payment history could not be loaded. Please refresh before paying again.');
+        setHistoryUnavailable(true);
       }
 
       if (setRes.status === 'fulfilled' && setRes.value.data?.success) {
@@ -111,16 +125,15 @@ export default function StudentOnlinePayments() {
     setSelectedFeeId(feeId);
     const found = fees.find((f) => f.id === feeId);
     setPayAmount(found ? String(found.pendingBalance || 0) : '');
-    setPaymentState('idle');
-    setStatusMessage('');
+    if (!pendingOrder) { setPaymentState('idle'); setStatusMessage(''); }
   };
 
   const handlePayNow = async (e) => {
     e.preventDefault();
-    if (!razorpayEnabled || !selectedFee || paymentState === 'processing' || !razorpayStatus.configured) return;
+    if (!razorpayEnabled || !selectedFee || paymentState === 'processing' || pendingOrder || historyUnavailable || !razorpayStatus.configured || (razorpayStatus.developmentLiveGateway && !confirmDevelopmentLivePayment)) return;
 
     const amt = Number(payAmount);
-    if (!Number.isFinite(amt) || amt <= 0 || amt > Number(selectedFee.pendingBalance || 0)) {
+    if (!/^\d+(?:\.\d{1,2})?$/.test(String(payAmount).trim()) || !Number.isFinite(amt) || amt < 1 || amt > Number(selectedFee.pendingBalance || 0)) {
       setPaymentState('failed');
       setStatusMessage(`Enter a valid amount between ₹1 and ${fmt(selectedFee.pendingBalance)}.`);
       return;
@@ -137,14 +150,24 @@ export default function StudentOnlinePayments() {
     await payFeeWithRazorpay({
       studentFeeId: selectedFee.id,
       amount: amt,
+      confirmDevelopmentLivePayment,
       studentName: profile?.fullName || user?.fullName || user?.name,
       email: profile?.email || user?.email,
       contact: validContact,
       onSuccess: async (paymentData, receiptData) => {
+        setPendingOrder('');
         setPaymentState('success');
         setStatusMessage(
           `Payment verified! Receipt ${receiptData?.receiptNumber || paymentData?.receiptNumber || ''} generated.`
         );
+        await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard'] }), queryClient.invalidateQueries({ queryKey: ['fees'] })]);
+        await loadData(1);
+      },
+      onPending: async ({ orderId, message, allowCheck = true }) => {
+        setPendingOrder(orderId);
+        setCanCheckPending(allowCheck);
+        setPaymentState('pending');
+        setStatusMessage(message);
         await loadData();
       },
       onError: (err) => {
@@ -152,6 +175,27 @@ export default function StudentOnlinePayments() {
         setStatusMessage(err?.response?.data?.message || err?.message || 'Payment was not completed.');
       },
     });
+  };
+
+  const checkOrder = async (orderId) => {
+    if (!orderId || checkingOrder) return;
+    setCheckingOrder(orderId);
+    try {
+      const result = await reconcilePayment(orderId);
+      if (result.success) {
+        setPendingOrder(''); setPaymentState('success'); setStatusMessage(result.message || 'Payment verified.');
+        await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard'] }), queryClient.invalidateQueries({ queryKey: ['fees'] })]);
+        await loadData();
+      } else {
+        if (result.errorCode === 'RECONCILE_PAYMENT_FAILED') setPendingOrder('');
+        setPaymentState(result.errorCode === 'RECONCILE_PAYMENT_FAILED' ? 'failed' : 'pending');
+        setStatusMessage(`${result.message || 'Payment is still pending.'} Verify the status before paying again.`);
+        await loadData();
+      }
+    } catch (err) {
+      setPaymentState('pending');
+      setStatusMessage('Payment status could not be checked. Do not pay again; retry or contact the school.');
+    } finally { setCheckingOrder(''); }
   };
 
   if (loading) {
@@ -225,6 +269,12 @@ export default function StudentOnlinePayments() {
             <span>{statusMessage}</span>
           </div>
         )}
+        {razorpayEnabled && razorpayStatus.configured && razorpayStatus.mode === 'test' && (
+          <div role="status" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            Test mode: payments are simulated and no real money is transferred. Use only test student and fee records; successful test payments can update this application's fee records.
+          </div>
+        )}
+        {paymentState === 'pending' && <div role="status" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">{statusMessage}{pendingOrder && canCheckPending && <button type="button" className="ml-2 underline font-semibold" disabled={Boolean(checkingOrder)} onClick={() => checkOrder(pendingOrder)}>Check payment status</button>}</div>}
         {paymentState === 'success' && (
           <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -244,6 +294,10 @@ export default function StudentOnlinePayments() {
           </div>
         ) : (
           <form onSubmit={handlePayNow} className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+            {razorpayStatus.developmentLiveGateway && <label className="sm:col-span-4 flex gap-2 items-start rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              <input type="checkbox" checked={confirmDevelopmentLivePayment} onChange={e => setConfirmDevelopmentLivePayment(e.target.checked)} />
+              <span>I understand this development server uses live payments. Real money will be charged and the connected database's fee records will be updated.</span>
+            </label>}
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1" htmlFor="payment-fee-select">
                 Select Pending Fee Record
@@ -273,7 +327,7 @@ export default function StudentOnlinePayments() {
                 name="amount"
                 min="1"
                 max={selectedFee?.pendingBalance || 0}
-                step="1"
+                step="0.01"
                 required
                 value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value)}
@@ -284,7 +338,7 @@ export default function StudentOnlinePayments() {
             <div>
               <button
                 type="submit"
-                disabled={!razorpayEnabled || !razorpayStatus.configured || !selectedFee || selectedFee.pendingBalance <= 0 || paymentState === 'processing'}
+                disabled={!razorpayEnabled || !razorpayStatus.configured || !selectedFee || selectedFee.pendingBalance <= 0 || paymentState === 'processing' || Boolean(pendingOrder) || historyUnavailable || (razorpayStatus.developmentLiveGateway && !confirmDevelopmentLivePayment)}
                 className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition"
               >
                 <CreditCard className="w-3.5 h-3.5" />
@@ -327,11 +381,11 @@ export default function StudentOnlinePayments() {
                 {payments.map((p) => {
                   // Use paymentTimestamp for actual payment completion time
                   // Use createdAt for order creation time
-                  const paymentDateTime = formatPaymentTimestamp(p.paymentTimestamp, p.createdAt);
+                  const paymentDateTime = p.paymentTimestamp ? formatPaymentTimestamp(p.paymentTimestamp) : '—';
                   const orderCreatedTime = formatOrderCreatedTimestamp(p.createdAt);
                   
                   // Determine display status
-                  const displayStatus = getPaymentStatusLabel(p.status);
+                  const displayStatus = paymentDisplayStatus(p.status);
                   
                   return (
                     <tr key={p.id}>
@@ -350,13 +404,15 @@ export default function StudentOnlinePayments() {
                         <StatusBadge status={displayStatus} />
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {displayStatus === 'SUCCESS' ? (
+                        {displayStatus === 'SUCCESSFUL' ? (
                           <button
                             onClick={() => downloadReceiptPDF(p, schoolSettings, null)}
                             className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
                           >
                             <Download className="w-3.5 h-3.5" /> PDF
                           </button>
+                        ) : p.razorpayOrderId && ['PENDING', 'FAILED'].includes(displayStatus) && (p.razorpayOrderId !== pendingOrder || canCheckPending) ? (
+                          <button type="button" disabled={Boolean(checkingOrder)} onClick={() => checkOrder(p.razorpayOrderId)} className="text-indigo-600 hover:underline">{checkingOrder === p.razorpayOrderId ? 'Checking…' : 'Check status'}</button>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -368,6 +424,11 @@ export default function StudentOnlinePayments() {
             </table>
           </div>
         )}
+      </div>
+      <div className="flex items-center justify-end gap-3 text-sm">
+        <button type="button" disabled={loading || paymentPage <= 1} onClick={() => loadData(paymentPage - 1)}>Previous</button>
+        <span>Page {paymentPage} of {paymentPages}</span>
+        <button type="button" disabled={loading || paymentPage >= paymentPages} onClick={() => loadData(paymentPage + 1)}>Next</button>
       </div>
     </div>
   </div>

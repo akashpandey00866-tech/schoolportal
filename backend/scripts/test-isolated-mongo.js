@@ -1,4 +1,4 @@
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,10 +11,13 @@ async function main() {
   let mongo;
   try {
     fs.mkdirSync(path.join(tempDir, 'database'));
-    mongo = await MongoMemoryServer.create({ instance: { ip: '127.0.0.1', dbPath: path.join(tempDir, 'database') } });
+    const razorpay = process.argv.includes('--razorpay');
+    mongo = razorpay
+      ? await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' }, instanceOpts: [{ ip: '127.0.0.1', dbPath: path.join(tempDir, 'database') }] })
+      : await MongoMemoryServer.create({ instance: { ip: '127.0.0.1', dbPath: path.join(tempDir, 'database') } });
     const all = process.argv.includes('--all');
     const ci = process.argv.includes('--ci');
-    const tests = all || ci
+    const tests = razorpay ? ['tests/razorpay_mongo.test.js'] : all || ci
       ? require('../package.json').scripts[ci ? 'test:ci-mongo' : 'test'].replace(/^node --test(?:\s+--test-concurrency=1)?\s+/, '').split(/\s+/)
       : ['tests/attendance_classid.test.js', 'tests/sections_marks_rbac.test.js', 'tests/attendance_safety.test.js'];
     const child = spawn(process.execPath, ['--test', '--test-concurrency=1', ...tests], {

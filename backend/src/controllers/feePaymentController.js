@@ -391,6 +391,13 @@ async function getAllFeePayments(req, res) {
         if (fromDate) filter.paymentDate.$gte = fromDate;
         if (toDate) filter.paymentDate.$lte = toDate;
       }
+      if (search) {
+        const escaped = String(search).trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (escaped) {
+          const pattern = new RegExp(escaped, 'i');
+          filter.$and = [{ $or: [{ receiptNumber: pattern }, { studentName: pattern }, { studentEnrollment: pattern }, { razorpayOrderId: pattern }, { razorpayPaymentId: pattern }] }];
+        }
+      }
       
       const totalDocs = await FeePayment.countDocuments(filter);
       let docs = await FeePayment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
@@ -412,15 +419,6 @@ async function getAllFeePayments(req, res) {
         sectionName: r.sectionId ? sectionMap.get(String(r.sectionId)) : ''
       }));
 
-      if (search) {
-        const s = search.toLowerCase();
-        records = records.filter(
-          (r) =>
-            (r.receiptNumber && r.receiptNumber.toLowerCase().includes(s)) ||
-            (r.studentName && r.studentName.toLowerCase().includes(s)) ||
-            (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(s))
-        );
-      }
       return res.json({ 
         success: true, 
         data: records,
@@ -444,13 +442,14 @@ async function getAllFeePayments(req, res) {
     if (fromDate) q = q.where('paymentDate', '>=', fromDate);
     if (toDate) q = q.where('paymentDate', '<=', toDate);
 
-    // Get total count
-    const totalSnap = await q.get();
-    const totalDocs = totalSnap.size;
-
     // For local Firestore emulation, offset() is not supported - fetch all and paginate in memory
     const allSnap = await q.orderBy('createdAt', 'desc').get();
     let records = allSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (search) {
+      const needle = String(search).trim().slice(0, 100).toLowerCase();
+      records = records.filter(r => [r.receiptNumber, r.studentName, r.studentEnrollment, r.razorpayOrderId, r.razorpayPaymentId].some(value => String(value || '').toLowerCase().includes(needle)));
+    }
+    const totalDocs = records.length;
     records = records.slice(skip, skip + limitNum);
 
     // Populate class and section names for local mode (Firestore)
@@ -477,15 +476,6 @@ async function getAllFeePayments(req, res) {
         }
       }
 
-      if (search) {
-        const searchLower = search.toLowerCase();
-        records = records.filter(
-          (r) =>
-            (r.receiptNumber && r.receiptNumber.toLowerCase().includes(searchLower)) ||
-            (r.studentName && r.studentName.toLowerCase().includes(searchLower)) ||
-            (r.studentEnrollment && r.studentEnrollment.toLowerCase().includes(searchLower))
-        );
-      }
     }
 
     records.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));

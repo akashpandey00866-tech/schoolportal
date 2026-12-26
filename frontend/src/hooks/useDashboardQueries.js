@@ -25,6 +25,8 @@ export function useAdminDashboardStats(filters = {}) {
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   });
 }
 

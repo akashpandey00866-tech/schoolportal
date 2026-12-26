@@ -4,11 +4,6 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const config = require('./config/env');
 
-// Development mock setup (must be loaded before services that use Razorpay)
-if (process.env.NODE_ENV !== 'production') {
-  require('./dev-mock-setup');
-}
-
 const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./config/database');
 const { isUsingLiveFirebase } = require('./config/firebase');
 const requestContextMiddleware = require('./middleware/requestContextMiddleware');

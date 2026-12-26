@@ -3,6 +3,7 @@ import { Badge } from './erp/ErpUI';
 
 const STATUS_TONES = {
   SUCCESS: 'positive',
+  SUCCESSFUL: 'positive',
   COMPLETED: 'positive',
   PUBLISHED: 'positive',
   ACTIVE: 'positive',

@@ -119,7 +119,7 @@ function getDatabaseStatus() {
  * Helper to execute multi-document atomic operations using Mongoose ClientSession
  * when backed by a MongoDB replica set / Atlas, falling back cleanly if standalone.
  */
-async function withMongoTransaction(workFn) {
+async function withMongoTransaction(workFn, { requireTransaction = false } = {}) {
   if (!isMongoConnected()) {
     throw new Error('MongoDB is not connected.');
   }
@@ -139,6 +139,12 @@ async function withMongoTransaction(workFn) {
       (err.message.includes('Transaction numbers are only allowed on a replica set member') ||
         err.message.includes('transactions are not supported'))
     ) {
+      if (requireTransaction) {
+        const unavailable = new Error('Payment settlement requires MongoDB transactions.');
+        unavailable.statusCode = 503;
+        unavailable.errorCode = 'PAYMENT_TRANSACTION_UNAVAILABLE';
+        throw unavailable;
+      }
       return workFn(null);
     }
     throw err;

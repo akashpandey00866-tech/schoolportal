@@ -55,8 +55,12 @@ before(async () => {
         return order;
       },
       fetch: async (orderId) => {
-        return mockOrders.get(orderId) || null;
+        const order = mockOrders.get(orderId);
+        if (!order) return null;
+        const { payments, ...entity } = order;
+        return entity;
       },
+      fetchPayments: async (orderId) => ({ entity: 'collection', items: mockOrders.get(orderId)?.payments || [] }),
     },
     payments: {
       refund: async (paymentId, opts) => ({
@@ -725,6 +729,28 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     assert.strictEqual(body.errorCode, 'RECONCILE_PAYMENT_PENDING');
   });
 
+  test('Reconcile explains provider authentication and rate limit errors without settling', async () => {
+    await resetFeeBalance(targetFeeId, phase2InitialPending);
+    const orderResponse = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({ studentFeeId: targetFeeId, amount: 50 }),
+    });
+    const orderId = (await orderResponse.json()).data.orderId;
+    const original = global.__MOCK_RAZORPAY_CLIENT.orders.fetchPayments;
+    try {
+      for (const [status, code] of [[400, 'RAZORPAY_ORDER_UNAVAILABLE'], [401, 'RAZORPAY_AUTH_UNAVAILABLE'], [429, 'RAZORPAY_RATE_LIMITED']]) {
+        global.__MOCK_RAZORPAY_CLIENT.orders.fetchPayments = async () => { throw { statusCode: status }; };
+        const result = await fetch(`${baseUrl}/api/accounts/razorpay/reconcile/${orderId}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${student1Token}` },
+        });
+        assert.equal(result.status, 503);
+        assert.equal((await result.json()).errorCode, code);
+      }
+    } finally { global.__MOCK_RAZORPAY_CLIENT.orders.fetchPayments = original; }
+    const fee = await (await fetch(`${baseUrl}/api/accounts/student-fees/${targetFeeId}`, { headers: { Authorization: `Bearer ${student1Token}` } })).json();
+    assert.equal(fee.data.pendingBalance, phase2InitialPending);
+  });
+
   test('Order creation rejects invalid minor-unit and non-scalar amounts', async () => {
     for (const amount of [10.999, -5, 'abc', null, '']) {
       const res = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
@@ -737,6 +763,19 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
       assert.strictEqual(body.success, false);
       assert.strictEqual(body.errorCode, 'INVALID_MONETARY_VALUE');
     }
+  });
+
+  test('development live payment requires explicit confirmation', async () => {
+    const previousMode = config.razorpay.mode;
+    config.razorpay.mode = 'live';
+    try {
+      const response = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+        body: JSON.stringify({ studentFeeId: targetFeeId, amount: 10 }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).errorCode, 'LIVE_DEVELOPMENT_CONFIRMATION_REQUIRED');
+    } finally { config.razorpay.mode = previousMode; }
   });
 
   test('Authorized-only payment is not settled by verify or webhook', async () => {

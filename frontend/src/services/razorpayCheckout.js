@@ -30,8 +30,10 @@ export async function payFeeWithRazorpay({
   studentName,
   email,
   contact,
+  confirmDevelopmentLivePayment,
   onSuccess,
   onError,
+  onPending,
 }) {
   try {
     if (!isFeatureEnabled('enableRazorpay')) {
@@ -45,6 +47,7 @@ export async function payFeeWithRazorpay({
 
     const orderRes = await api.post('/accounts/razorpay/orders', {
       studentFeeId,
+      ...(confirmDevelopmentLivePayment ? { confirmDevelopmentLivePayment: true } : {}),
       ...(amount !== undefined ? { amount: Number(amount) } : {}),
     });
 
@@ -72,6 +75,7 @@ export async function payFeeWithRazorpay({
       throw new Error('Backend did not return a valid Razorpay Key ID. Checkout cannot proceed.');
     }
 
+    let handled = false;
     const options = {
       key: keyId,
       amount: orderAmount,
@@ -86,6 +90,7 @@ export async function payFeeWithRazorpay({
       },
       theme: { color: '#4f46e5' },
       handler: async (response) => {
+        handled = true;
         try {
           const verifyRes = await api.post('/accounts/razorpay/verify', {
             razorpay_order_id: response.razorpay_order_id,
@@ -98,18 +103,23 @@ export async function payFeeWithRazorpay({
             onError && onError(new Error(verifyRes.data?.message || 'Payment verification failed.'));
           }
         } catch (err) {
-          onError && onError(err);
+          if (err.response?.data?.errorCode === 'RAZORPAY_INVALID_SIGNATURE') {
+            onPending && onPending({ orderId, allowCheck: false, message: 'Payment signature verification failed. Do not pay again; contact the school with your order ID.' });
+          } else {
+            onPending && onPending({ orderId, message: 'Payment confirmation is pending. Do not pay again; check the order status.' });
+          }
         }
       },
       modal: {
         ondismiss: () => {
-          onError && onError(new Error('Payment cancelled before completion.'));
+          if (!handled) onPending && onPending({ orderId, message: 'Checkout closed before confirmation. Check the payment status before trying again.' });
         },
       },
     };
 
     const rzp = new window.Razorpay(options);
     rzp.on('payment.failed', (resp) => {
+      handled = true;
       onError && onError(new Error(resp?.error?.description || 'Payment failed at gateway.'));
     });
     rzp.open();

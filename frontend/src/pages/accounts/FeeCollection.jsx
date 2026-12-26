@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Search, CreditCard, Download, CheckCircle, AlertCircle, Filter, X, ChevronDown, Plus } from 'lucide-react';
 import api from '../../services/api';
+import { paymentDisplayStatus } from '../../services/paymentStatus.mjs';
 import { downloadReceiptPDF } from '../../services/receiptPdfService';
 import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, PAYMENT_METHOD_LABELS } from '../../services/feeCalculation';
 import {
@@ -15,10 +17,8 @@ import {
 
 const PAYMENT_METHOD_OPTIONS = Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ value, label }));
 const PAYMENT_STATUS_OPTIONS = [
-  { value: 'PAID', label: 'Paid' },
-  { value: 'PARTIAL', label: 'Partial' },
+  { value: 'SUCCESSFUL', label: 'Successful' },
   { value: 'PENDING', label: 'Pending' },
-  { value: 'OVERDUE', label: 'Overdue' },
   { value: 'FAILED', label: 'Failed' },
 ];
 
@@ -32,6 +32,7 @@ const DATE_RANGE_OPTIONS = [
 ];
 
 export default function FeeCollection() {
+  const location = useLocation();
   const [step, setStep] = useState(1);
   const [studentSearch, setStudentSearch] = useState('');
   const [studentFees, setStudentFees] = useState([]);
@@ -122,13 +123,7 @@ export default function FeeCollection() {
       result = result.filter(p => String(p.studentFeeId || '') === String(filters.feeStructureId));
     }
     if (filters.paymentStatus) {
-      if (filters.paymentStatus === 'PAID') {
-        result = result.filter(p => p.status === 'COMPLETED');
-      } else if (filters.paymentStatus === 'FAILED') {
-        result = result.filter(p => p.status === 'FAILED');
-      } else {
-        result = result.filter(p => p.status === filters.paymentStatus);
-      }
+      result = result.filter(p => paymentDisplayStatus(p.status) === filters.paymentStatus);
     }
     if (filters.paymentMethod) {
       result = result.filter(p => p.paymentMethod === filters.paymentMethod);
@@ -507,11 +502,15 @@ export default function FeeCollection() {
       {/* Payment History Table */}
       <Card>
         <CardHeader
-          title={`Payment History (${filteredPayments.length})`}
+          title={`Recent Payment History (${filteredPayments.length})`}
           actions={
             <label htmlFor="fee-page-size" className="sr-only">Items per page</label>
           }
         />
+        <p className="px-4 pb-3 text-sm" style={{ color: 'var(--e-ink-muted)' }}>
+          This view filters the latest 100 payments. For older payments and full search, open{' '}
+          <Link className="underline" to={location.pathname.startsWith('/admin/') ? '/admin/accounts/receipts' : '/accounts/receipts'}>Fee Receipts</Link>.
+        </p>
         <div className="overflow-x-auto">
           <table className="erp-table w-full">
             <thead>
@@ -586,7 +585,7 @@ export default function FeeCollection() {
                         p.status === 'COMPLETED' ? 'positive' :
                         p.status === 'FAILED' ? 'negative' : 'warning'
                       }>
-                        {p.status}
+                        {paymentDisplayStatus(p.status)}
                       </Badge>
                     </td>
                     <td className="text-right">

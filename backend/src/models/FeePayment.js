@@ -49,6 +49,12 @@ const feePaymentSchema = new mongoose.Schema(
     cancelledAt: { type: String, default: null },
     refundId: { type: String, default: null },
     refundedAmount: { type: Number, default: 0 },
+    refundOperation: {
+      receipt: { type: String },
+      reason: { type: String },
+      requestedBy: { type: String },
+      requestedAt: { type: Date },
+    },
     // Actual payment completion timestamp (for Razorpay: payment capture time; for manual: verification time)
     paymentTimestamp: { type: String, default: null },
   },
