@@ -196,7 +196,7 @@ export default function LandingPage() {
         <button type="button" onClick={() => setZoom(0.85)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
         <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
       </div>
-      <style>{`.landing-page-zoom { zoom: ${zoom}; }`}</style>
+      <style>{`.landing-page-zoom { zoom: ${zoom}; } .landing-highlight-title { font-family: 'Dancing Script', 'Fraunces', cursive; font-size: 1.35rem; }`}</style>
     </PublicLayout>
   );
 }
