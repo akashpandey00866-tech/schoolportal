@@ -310,49 +310,49 @@ export default function StudentDashboard({ view = 'overview' }) {
             </div>
           )}
 
-      {/* Overview metrics */}
-      {showOverview && <section aria-label="Account overview" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Card padded className="flex flex-col justify-between">
+      {/* Overview metrics: minimum 3 cards horizontally on mobile & desktop */}
+      {showOverview && <section aria-label="Account overview" className="grid grid-cols-3 gap-2 sm:gap-3">
+        <Card className="flex flex-col justify-between p-2.5 sm:p-4">
           <div>
-            <div className="flex items-center justify-between">
-              <span className="erp-stat-label">Fee summary</span>
-              <Wallet className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} />
+            <div className="flex items-center justify-between gap-1">
+              <span className="erp-stat-label text-[10px] sm:text-xs">Fee summary</span>
+              <Wallet className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-brass-ink)' }} />
             </div>
-            <p className="erp-stat-value">
-              {dashboardLoading ? 'Loading…' : dashboardError || !dashboardData?.feeSummary ? 'Fee summary unavailable' : totalPending > 0 ? `${fmt(totalPending)} due` : totalPayable > 0 ? 'All fees settled' : 'No fees assigned'}
+            <p className="erp-stat-value text-xs sm:text-lg">
+              {dashboardLoading ? 'Loading…' : dashboardError || !dashboardData?.feeSummary ? 'Unavailable' : totalPending > 0 ? `${fmt(totalPending)} due` : totalPayable > 0 ? 'Settled' : 'No fees'}
             </p>
-            <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-              {!dashboardLoading && !dashboardError && dashboardData?.feeSummary && <>Paid {fmt(totalPaid)} of {fmt(totalPayable)}</>}
+            <p className="mt-0.5 text-[10px] sm:text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+              {!dashboardLoading && !dashboardError && dashboardData?.feeSummary && <>Paid {fmt(totalPaid)} / {fmt(totalPayable)}</>}
             </p>
           </div>
           <div
-            className="mt-3 flex items-center justify-between gap-2 pt-2.5"
+            className="mt-2 flex flex-wrap items-center justify-between gap-1 pt-2"
             style={{ borderTop: '1px solid var(--e-rule)' }}
           >
-            <Link to="/student/fees" className="text-[11px] font-medium hover:underline" style={{ color: 'var(--e-brass-ink)' }}>
-              Fee details →
+            <Link to="/student/fees" className="text-[10px] sm:text-[11px] font-medium hover:underline" style={{ color: 'var(--e-brass-ink)' }}>
+              Details →
             </Link>
-            <Link to="/student/online-payments" className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>
-              <CreditCard className="h-3 w-3" /> Pay online
+            <Link to="/student/online-payments" className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>
+              <CreditCard className="h-3 w-3" /> Pay
             </Link>
           </div>
         </Card>
 
-        <Card padded>
-          <div className="flex items-center justify-between">
-            <span className="erp-stat-label">Attendance record</span>
-            <Calendar className="h-4 w-4" style={{ color: 'var(--e-pine)' }} />
+        <Card className="p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1">
+            <span className="erp-stat-label text-[10px] sm:text-xs">Attendance</span>
+            <Calendar className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-pine)' }} />
           </div>
-          <p className="erp-stat-value">{attendanceLoading ? 'Loading…' : attendanceError || !studentId ? 'Attendance unavailable' : attendancePct !== null ? `${attendancePct}%` : 'No records'}</p>
-          <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-            {attendanceError ? <button type="button" onClick={() => refetchAttendance()}>Retry</button> : !attendanceLoading && studentId && (safeAttendance.length > 0 ? `${presentDays} / ${safeAttendance.length} records present` : 'Attendance tracking pending')}
+          <p className="erp-stat-value text-xs sm:text-lg">{attendanceLoading ? 'Loading…' : attendanceError || !studentId ? 'Unavailable' : attendancePct !== null ? `${attendancePct}%` : 'No records'}</p>
+          <p className="mt-0.5 text-[10px] sm:text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+            {attendanceError ? <button type="button" onClick={() => refetchAttendance()}>Retry</button> : !attendanceLoading && studentId && (safeAttendance.length > 0 ? `${presentDays}/${safeAttendance.length} present` : 'Pending')}
           </p>
-          <div className="mt-3">
+          <div className="mt-2">
             {!attendanceError && !attendanceLoading && studentId && <Badge tone={dataTone(attendancePct)}>
               {attendancePct === null ? 'Pending' : Number(attendancePct) >= 75 ? 'On track' : 'Watch'}
             </Badge>}
           </div>
-          <Link to="/student/attendance" className="mt-3 inline-block text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View attendance →</Link>
+          <Link to="/student/attendance" className="mt-2 inline-block text-[10px] sm:text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View →</Link>
         </Card>
 
         <Card padded>
