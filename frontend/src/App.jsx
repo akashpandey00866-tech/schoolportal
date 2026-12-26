@@ -91,7 +91,7 @@ const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function PortalLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(0.8);
   const { isAuthenticated, loading } = useAuth();
   const { pathname } = useLocation();
   const isAdminPage = pathname === '/admin' || pathname.startsWith('/admin/');
@@ -134,7 +134,7 @@ function PortalLayout() {
         style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}
       >
         <button type="button" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))} aria-label="Minimize view" className="px-1.5 font-bold">−</button>
-        <button type="button" onClick={() => setZoom(1)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
+        <button type="button" onClick={() => setZoom(0.8)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
         <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
       </div>
     </div>
