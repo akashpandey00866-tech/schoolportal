@@ -128,8 +128,7 @@ export function AttendanceCalendar({
           </div>
         ))}
         
-        <div className="grid grid-cols-7 gap-0.5 mt-1">
-          {/* Empty cells for days before 1st */}
+        {/* Empty cells for days before 1st */}
           {[...Array(firstDay)].map((_, i) => (
             <div key={`empty-${i}`} className="aspect-square bg-slate-50 dark:bg-slate-800/50 rounded" />
           ))}
