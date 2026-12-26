@@ -10,6 +10,7 @@ import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute'
 import ActivityTracker from './components/ActivityTracker';
 import { PORTAL_HOME_PATHS, getAllowedPortals } from './components/erp/portalRoutes';
 import './components/erp/admin-shell.css';
+import './components/erp/mobile-layout.css';
 
 // Auth Pages
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));

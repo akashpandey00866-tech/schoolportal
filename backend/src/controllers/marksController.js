@@ -117,7 +117,7 @@ async function getMarks(req, res) {
     let assignments = null;
     if (req.user.role === 'teacher' && !req.user.isOwner) {
       if (isMongoConnected()) {
-        const teacher = await Teacher.findById(req.user.teacherId).select('assignedClasses').lean();
+        const teacher = await Teacher.findById(req.user.teacherId).select('assignedClasses');
         assignments = teacher?.assignedClasses || [];
       } else {
         const teacher = await db.collection(COLLECTIONS.TEACHERS).doc(req.user.teacherId).get();

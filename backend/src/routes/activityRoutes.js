@@ -44,6 +44,10 @@ router.post('/events', eventLimiter, (req, res, next) => {
     if (isMongoConnected()) {
       // Ensure TTL protection is in place before retaining personal activity data.
       await ActivityEvent.init();
+      const indexes = await ActivityEvent.collection.indexes();
+      if (!indexes.some(index => index.key?.expiresAt === 1 && index.expireAfterSeconds === 0)) {
+        return res.status(503).json({ success: false, message: 'Activity retention index is unavailable.' });
+      }
       await ActivityEvent.create(event);
     } else {
       const old = await db.collection('activityEvents').get();

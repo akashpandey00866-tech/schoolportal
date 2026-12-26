@@ -48,7 +48,8 @@ export default function ActivityPage() {
     <div className="space-y-6">
       <PageHeader folio="Security · Activity" eyebrow="Owner controls" title="Activity & IP controls" description="Review accepted page views and click categories for the last seven days. Refreshes every 15 seconds while open." actions={<button type="button" className="erp-btn erp-btn-ghost" onClick={load} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>} />
       <div className="erp-note erp-note-info" role="status">IP blocking applies to backend API requests, not the public static website or a network firewall. Shared IPs may belong to many users. Counts are approximate and do not identify anonymous people.</div>
-      {data && (!data.enabled || import.meta.env.VITE_ACTIVITY_TRACKING_ENABLED !== 'true') && <div className="erp-note erp-note-warning" role="status">Activity tracking is not fully enabled. Both frontend and backend settings must be enabled after privacy review; IP controls remain available.</div>}
+      {data && !data.enabled && <div className="erp-note erp-note-warning" role="status">Backend activity tracking is off. Enable ACTIVITY_TRACKING_ENABLED and restart the backend. Existing IP controls remain available.</div>}
+      {data && import.meta.env.VITE_ACTIVITY_TRACKING_ENABLED !== 'true' && <div className="erp-note erp-note-warning" role="status">Browser activity tracking is off. Enable VITE_ACTIVITY_TRACKING_ENABLED and restart or rebuild the frontend.</div>}
       {data?.enabled && data.retentionReady === false && <div className="erp-note erp-note-danger" role="alert">Seven-day retention index is not available yet. Activity events cannot be safely retained until the index is verified.</div>}
       {notice && <div role="status" className="erp-note erp-note-info">{notice}</div>}
       {error && <InlineError>{error} <button type="button" onClick={load}>Retry</button></InlineError>}

@@ -13,8 +13,9 @@ async function main() {
     fs.mkdirSync(path.join(tempDir, 'database'));
     mongo = await MongoMemoryServer.create({ instance: { ip: '127.0.0.1', dbPath: path.join(tempDir, 'database') } });
     const all = process.argv.includes('--all');
-    const tests = all
-      ? require('../package.json').scripts.test.replace(/^node --test\s+/, '').split(/\s+/)
+    const ci = process.argv.includes('--ci');
+    const tests = all || ci
+      ? require('../package.json').scripts[ci ? 'test:ci-mongo' : 'test'].replace(/^node --test(?:\s+--test-concurrency=1)?\s+/, '').split(/\s+/)
       : ['tests/attendance_classid.test.js', 'tests/sections_marks_rbac.test.js', 'tests/attendance_safety.test.js'];
     const child = spawn(process.execPath, ['--test', '--test-concurrency=1', ...tests], {
       cwd: require('node:path').resolve(__dirname, '..'),

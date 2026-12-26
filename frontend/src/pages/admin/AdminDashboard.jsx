@@ -172,7 +172,7 @@ export default function AdminDashboard() {
     : filterOpts.sections || [];
 
   return (
-    <div className="space-y-6">
+    <div className="admin-dashboard space-y-6">
       <PageHeader
         folio="Administration · Overview"
         eyebrow="Master dashboard"
@@ -197,23 +197,23 @@ export default function AdminDashboard() {
       />
 
       <Card padded>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="admin-dashboard__filters flex flex-wrap items-center gap-2.5">
           <span className="erp-inline-label inline-flex items-center gap-1.5">
             <Filter className="h-3.5 w-3.5" /> Filter
           </span>
-          <select name="sessionId" value={filters.sessionId} onChange={handleFilterChange} className="erp-input !w-auto">
+          <select aria-label="Filter by session" name="sessionId" value={filters.sessionId} onChange={handleFilterChange} className="erp-input !w-auto">
             <option value="">All sessions</option>
             {(filterOpts.sessions || []).map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
-          <select name="classId" value={filters.classId} onChange={handleFilterChange} className="erp-input !w-auto">
+          <select aria-label="Filter by class" name="classId" value={filters.classId} onChange={handleFilterChange} className="erp-input !w-auto">
             <option value="">All classes</option>
             {(filterOpts.classes || []).map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
-          <select name="sectionId" value={filters.sectionId} onChange={handleFilterChange} className="erp-input !w-auto">
+          <select aria-label="Filter by section" name="sectionId" value={filters.sectionId} onChange={handleFilterChange} className="erp-input !w-auto">
             <option value="">All sections</option>
             {availableSections.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>

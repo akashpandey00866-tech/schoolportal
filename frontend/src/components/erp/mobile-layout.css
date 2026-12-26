@@ -1,0 +1,16 @@
+/* Keep portal controls legible and let wide data tables scroll independently. */
+@media (max-width: 768px) {
+  .erp .erp-main > * { min-width: 0; }
+  .erp .erp-table-wrap { max-width: 100%; }
+  .erp .erp-card { min-width: 0; }
+  .erp .erp-stat-card, .erp .erp-stat-value { min-width: 0; overflow-wrap: anywhere; }
+  .erp .erp-main input, .erp .erp-main select, .erp .erp-main textarea { max-width: 100%; font-size: 16px; }
+  .erp .admin-dashboard__filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp .admin-dashboard__filters .erp-inline-label { grid-column: 1 / -1; }
+  .erp .admin-dashboard__filters .erp-input { width: 100% !important; min-width: 0; max-width: 100%; font-size: 16px; }
+  .erp .admin-dashboard__filters .erp-btn { min-height: 44px; justify-content: center; }
+  .erp .admin-dashboard .erp-card-head, .erp .admin-dashboard .erp-card-body { padding: 14px; }
+}
+@media (max-width: 340px) {
+  .erp .admin-dashboard__filters { grid-template-columns: minmax(0, 1fr); }
+}
