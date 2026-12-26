@@ -165,7 +165,6 @@ export function AttendanceCalendar({
               </div>
             );
           })}
-        </div>
         
         {/* Legend */}
         {showLegend && (
