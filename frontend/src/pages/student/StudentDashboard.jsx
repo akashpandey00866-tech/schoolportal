@@ -355,16 +355,16 @@ export default function StudentDashboard({ view = 'overview' }) {
           <Link to="/student/attendance" className="mt-2 inline-block text-[10px] sm:text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View →</Link>
         </Card>
 
-        <Card padded>
-          <div className="flex items-center justify-between">
-            <span className="erp-stat-label">Notifications</span>
-            <Bell className="h-4 w-4" style={{ color: 'var(--e-warning)' }} />
+        <Card className="p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1">
+            <span className="erp-stat-label text-[10px] sm:text-xs">Notifications</span>
+            <Bell className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-warning)' }} />
           </div>
-          <p className="erp-stat-value">{notificationsLoading ? 'Loading…' : notificationsError ? 'Notifications unavailable' : `${unreadCount} unread`}</p>
-          <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-            {notificationsError ? <button type="button" onClick={() => refetchNotifications()}>Retry</button> : !notificationsLoading && `${safeNotifications.length} recent notification(s)`}
+          <p className="erp-stat-value text-xs sm:text-lg">{notificationsLoading ? 'Loading…' : notificationsError ? 'Unavailable' : `${unreadCount} unread`}</p>
+          <p className="mt-0.5 text-[10px] sm:text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
+            {notificationsError ? <button type="button" onClick={() => refetchNotifications()}>Retry</button> : !notificationsLoading && `${safeNotifications.length} recent`}
           </p>
-          <Link to="/student/notifications" className="mt-3 inline-block text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View notifications →</Link>
+          <Link to="/student/notifications" className="mt-2 inline-block text-[10px] sm:text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View →</Link>
         </Card>
       </section>}
 
