@@ -91,10 +91,13 @@ const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function PortalLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
   const { isAuthenticated, loading } = useAuth();
   const { pathname } = useLocation();
   const isAdminPage = pathname === '/admin' || pathname.startsWith('/admin/');
   const isStudentPage = pathname === '/student' || pathname.startsWith('/student/');
+  const isTeacherPage = pathname === '/teacher' || pathname.startsWith('/teacher/');
+  const hideSidebar = isStudentPage || isTeacherPage;
 
   if (loading) {
     return (
@@ -113,17 +116,26 @@ function PortalLayout() {
 
   return (
     <div className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
-      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={isStudentPage} />
+      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={hideSidebar} />
       <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
-        {!isStudentPage && <Sidebar
+        {!hideSidebar && <Sidebar
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           onOpenMenu={() => setSidebarOpen(true)}
         />}
-        <main id="workspace" className={`erp-main min-h-0 min-w-0 flex-1 overflow-y-auto ${isStudentPage && pathname !== '/student/attendance' ? 'pb-6' : 'pb-24 lg:pb-0'}`}>
+        <main id="workspace" style={{ zoom }} className={`erp-main min-h-0 min-w-0 flex-1 overflow-y-auto ${hideSidebar && pathname !== '/student/attendance' && pathname !== '/teacher/attendance/mark' ? 'pb-6' : 'pb-24 lg:pb-0'}`}>
           {isStudentPage && pathname !== '/student' && <Link to="/student" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Student dashboard</Link>}
+          {isTeacherPage && pathname !== '/teacher' && <Link to="/teacher" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Teacher dashboard</Link>}
           <Outlet />
         </main>
+      </div>
+      <div
+        className="fixed bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-md backdrop-blur"
+        style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}
+      >
+        <button type="button" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))} aria-label="Minimize view" className="px-1.5 font-bold">−</button>
+        <button type="button" onClick={() => setZoom(1)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
+        <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
       </div>
     </div>
   );
