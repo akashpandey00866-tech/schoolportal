@@ -169,17 +169,11 @@ export default function LandingPage() {
                     <Icon size={19} strokeWidth={1.5} />
                   </span>
                   <h3
-                    className="landing-highlight-title mt-4 break-words text-lg font-medium"
+                    className="landing-highlight-title mt-3 break-words text-base font-medium sm:text-lg"
                     style={{ color: 'var(--ink)' }}
                   >
                     {item.title}
                   </h3>
-                  <p
-                    className="landing-highlight-description mt-2 line-clamp-2 break-words text-xs leading-5 sm:text-sm sm:leading-6"
-                    style={{ color: 'var(--ink-soft)' }}
-                  >
-                    {item.body}
-                  </p>
                   <Link
                     to={item.to}
                     className="landing-highlight-link mt-auto inline-flex min-h-[44px] w-fit items-center gap-2 pt-3 text-sm font-medium"
