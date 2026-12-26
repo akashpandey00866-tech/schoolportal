@@ -156,7 +156,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
               </div>
             </div>
           </div>
-        </footer>}}
+        </footer>}
         <PublicMobileNav />
       </div>
     );
