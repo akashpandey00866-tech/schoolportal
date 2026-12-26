@@ -189,7 +189,7 @@ async function logAudit(req, payload, options = {}) {
 }
 
 async function recordSecurityEvent(req, { action, status = 'DENIED', module = 'security', reason = '', details = {}, userId = null }) {
-  return recordAudit(req, {
+  const result = await recordAudit(req, {
     action,
     status,
     module,
@@ -198,6 +198,21 @@ async function recordSecurityEvent(req, { action, status = 'DENIED', module = 's
     reason,
     details,
   });
+  try {
+    const { normalizeIp } = require('../utils/clientIp');
+    const ip = normalizeIp(req?.ip);
+    const signal = require('./securitySignals').observe(action, ip);
+    if (signal) {
+      await recordAudit(req, {
+        action: 'SUSPICIOUS_ACTIVITY', module: 'security', entityType: 'security_event',
+        status: 'SUCCESS', reason: 'Repeated security events require review.',
+        details: { ...signal, severity: 'medium' },
+      });
+    }
+  } catch (error) {
+    console.error('[SecuritySignals] Could not record alert:', error.message);
+  }
+  return result;
 }
 
 module.exports = {
