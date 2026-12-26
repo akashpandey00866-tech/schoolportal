@@ -15,7 +15,7 @@ router.get('/me', requireStudentOrAccounts, studentController.getMyProfile);
 
 // View students: Admin, Teachers (scoped to assigned classes) - Accounts users excluded
 router.get('/', requireRoles('super_admin', 'admin', 'teacher'), studentController.getStudents);
-router.get('/:id', studentController.getStudentById);
+router.get('/:id', requireRoles('admin', 'teacher', 'student'), studentController.getStudentById);
 
 // Admin only actions
 router.post('/', requireAdmin, createStudentLimiter, studentController.createStudent);

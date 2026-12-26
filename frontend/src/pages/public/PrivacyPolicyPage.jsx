@@ -60,6 +60,14 @@ export default function PrivacyPolicyPage() {
             <strong>Technical data:</strong> basic server logs and security information
             needed to operate and protect the portal.
           </li>
+          <li>
+            <strong>Optional activity monitoring:</strong> if enabled by the School, the
+            portal records IP address, broad device type, visited page, general click
+            category, and account name, ID and role when signed in. Activity events are retained
+            for seven days; form entries, passwords, query strings and button text are not
+            recorded. IP access-control actions are kept in security audit logs under the
+            School's separate audit retention policy.
+          </li>
         </LegalList>
         <p>
           We do not ask for sensitive identity documents, financial account credentials or

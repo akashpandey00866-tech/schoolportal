@@ -108,3 +108,79 @@ test('mobile portal navigation and profile use the shared theme', async () => {
   assert.equal(await dialog.count(), 0);
   await page.close();
 });
+
+test('student dashboard shows complete fee summary, newest result and half-day attendance', async () => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  const user = { id: 'student-user', studentId: 'student-1', role: 'student', fullName: 'Test Student' };
+  await page.addInitScript(value => { localStorage.setItem('token', 'test-token'); localStorage.setItem('user', JSON.stringify(value)); localStorage.setItem('active_portal', 'student'); }, user);
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === '/api/dashboard/stats' ? { feeSummary: { totalPayable: 5000, totalPaid: 1000, pendingBalance: 4000 } }
+      : path === '/api/students/me' ? { id: 'student-1', fullName: 'Test Student', className: '10' }
+      : path === '/api/results' ? [
+        { id: 'old', publishedAt: '2025-01-01', percentage: 40, overallStatus: 'PASS' },
+        { id: 'new', publishedAt: '2026-01-01', percentage: 95, overallStatus: 'PASS' },
+      ] : path === '/api/attendance' ? [{ status: 'HALF_DAY' }, { status: 'ABSENT' }] : [];
+    const payload = path === '/api/auth/me' ? { success: true, user } : { success: true, data };
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+  });
+  await page.goto(`${baseUrl}/student`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('95%').waitFor();
+  assert.equal(await page.getByText('₹4,000 due').count(), 1);
+  assert.equal(await page.getByText('50.0%').count(), 1);
+  assert.equal(await page.getByText('1 / 2 records present').count(), 1);
+  await page.close();
+});
+
+test('admin dashboard applies filters only on request and reports invalid dates', async () => {
+  const page = await browser.newPage();
+  const user = { id: 'admin', role: 'super_admin', isOwner: true, fullName: 'Admin' };
+  await page.addInitScript(value => { localStorage.setItem('token', 'test-token'); localStorage.setItem('user', JSON.stringify(value)); localStorage.setItem('active_portal', 'admin'); }, user);
+  const calls = [];
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/dashboard/stats') calls.push(url.search);
+    const data = url.pathname === '/api/dashboard/stats' ? { filterOptions: { sessions: [{ id: 's1', name: 'Session 1' }], classes: [], sections: [] } } : [];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(url.pathname === '/api/auth/me' ? { success: true, user } : { success: true, data }) });
+  });
+  await page.goto(`${baseUrl}/admin`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'School at a glance' }).waitFor();
+  await page.locator('select[name="sessionId"]').selectOption('s1');
+  assert.equal(calls.length, 1);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('select[name="sessionId"]')?.value === 's1');
+  await page.waitForTimeout(300);
+  assert.ok(calls.some((call) => call.includes('sessionId=s1')));
+  await page.getByLabel('From date').fill('2026-12-31');
+  await page.getByLabel('To date').fill('2026-01-01');
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('alert').getByText('From date must be on or before to date.').waitFor();
+  await page.close();
+});
+
+test('owner can inspect activity and block or unblock an IP on mobile', async () => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  const user = { id: 'owner', role: 'super_admin', isOwner: true, fullName: 'Owner' };
+  await page.addInitScript(value => { localStorage.setItem('token', 'test-token'); localStorage.setItem('user', JSON.stringify(value)); localStorage.setItem('active_portal', 'admin'); }, user);
+  let blocked = false;
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.route('http://127.0.0.1:5099/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === '/api/activity/blocks') blocked = method === 'POST';
+    const activity = { enabled: true, retentionDays: 7, totals: { views: 2, clicks: 3 }, byIp: [{ ip: '203.0.113.5', events: 5 }], byAction: [{ page: '/student', action: 'save', count: 3 }], events: [{ id: 'event-1', ip: '203.0.113.5', type: 'click', page: '/student', role: 'student', action: 'save', device: 'mobile' }], blocked: blocked ? [{ ip: '203.0.113.5', reason: 'test' }] : [] };
+    const payload = url.pathname === '/api/auth/me' ? { success: true, user } : { success: true, data: url.pathname === '/api/activity/summary' ? activity : [] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+  });
+  await page.goto(`${baseUrl}/admin/activity`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'Activity & IP controls' }).waitFor();
+  await page.getByText('/student · save: 3').waitFor();
+  await page.getByRole('button', { name: 'Block', exact: true }).click();
+  await page.getByText('IP blocked for API requests.').waitFor();
+  assert.equal(blocked, true);
+  await page.getByRole('button', { name: 'Unblock', exact: true }).first().click();
+  await page.getByText('IP unblocked for API requests.').waitFor();
+  assert.equal(blocked, false);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.close();
+});

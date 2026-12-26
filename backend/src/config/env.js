@@ -5,7 +5,11 @@ const crypto = require('crypto');
 
 const envPath = path.resolve(__dirname, '../../.env');
 const initiallyPresentEnvKeys = new Set(Object.keys(process.env));
-dotenv.config({ path: envPath });
+// Test processes must never silently inherit credentials or a database URI from
+// the developer's real .env. Integration tests pass their isolated URI explicitly.
+if (String(process.env.NODE_ENV || '').toLowerCase() !== 'test') {
+  dotenv.config({ path: envPath });
+}
 
 /**
  * backend/.env has historically accumulated repeated configuration blocks.
@@ -61,6 +65,13 @@ const isProduction = nodeEnv === 'production';
 
 // Validate critical production configuration at startup
 if (isProduction) {
+  const emulatorVariables = ['FIREBASE_AUTH_EMULATOR_HOST', 'FIRESTORE_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST', 'STORAGE_EMULATOR_HOST'];
+  if (emulatorVariables.some((key) => String(process.env[key] || '').trim())) {
+    throw new Error('[Config] Firebase emulator endpoints are not allowed in production');
+  }
+  if (!String(process.env.OWNER_EMAIL || '').trim()) {
+    throw new Error('[Config] Production requires an explicit OWNER_EMAIL');
+  }
   if (!process.env.JWT_SECRET && !(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PRIVATE_KEY)) {
     throw new Error('[Config] Production requires JWT_SECRET or Firebase Admin credentials (FIREBASE_PROJECT_ID + FIREBASE_PRIVATE_KEY)');
   }
@@ -70,7 +81,7 @@ if (isProduction) {
   if (!process.env.MONGODB_URI || process.env.MONGODB_URI.trim() === '') {
     throw new Error('[Config] Production requires MONGODB_URI to be set');
   }
-  if (process.env.RAZORPAY_MODE === 'live' && (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)) {
+  if (String(process.env.RAZORPAY_MODE || '').trim().toLowerCase() === 'live' && (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET)) {
     throw new Error('[Config] Razorpay live mode requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET');
   }
   if (!process.env.FIREBASE_SERVICE_ACCOUNT_PATH && (!process.env.FIREBASE_PROJECT_ID || !process.env.FIREBASE_PRIVATE_KEY || !process.env.FIREBASE_CLIENT_EMAIL)) {
@@ -139,7 +150,7 @@ const config = {
     keyId: process.env.RAZORPAY_KEY_ID || '',
     keySecret: process.env.RAZORPAY_KEY_SECRET || '',
     webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
-    mode: (process.env.RAZORPAY_MODE || 'test').toLowerCase(),
+    mode: (process.env.RAZORPAY_MODE || 'test').trim().toLowerCase(),
   },
 
   // Primary email delivery configuration (Resend HTTPS API for production)

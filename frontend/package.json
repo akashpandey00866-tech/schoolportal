@@ -11,7 +11,9 @@
     "test:attendance-unit": "node --test tests/auditRecordLabel.test.mjs",
     "test:pdf": "node --test tests/pdfDownloads.test.mjs",
     "test:pdf-browser": "node --test tests/pdfBrowser.test.mjs",
-    "test:public-ui": "node --test tests/publicLanding.test.mjs"
+    "test:public-ui": "node --test tests/publicLanding.test.mjs",
+    "test:activity": "node --test tests/activityTracker.test.mjs",
+    "test:secure-context": "node --test tests/secureProduction.test.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -7,83 +7,85 @@ import { ThemeProvider } from './context/ThemeContext';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute';
+import ActivityTracker from './components/ActivityTracker';
 import { PORTAL_HOME_PATHS, getAllowedPortals } from './components/erp/portalRoutes';
 import './components/erp/admin-shell.css';
 
 // Auth Pages
-import LoginPage from './pages/auth/LoginPage';
-import OwnerSetupPage from './pages/auth/OwnerSetupPage';
-import ResetPasswordPage from './pages/auth/ResetPasswordPage';
+const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
+const OwnerSetupPage = lazy(() => import('./pages/auth/OwnerSetupPage'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
 import LandingPage from './pages/LandingPage';
 
 // Public Pages
-import AboutPage from './pages/public/AboutPage';
-import AcademicsPage from './pages/public/AcademicsPage';
-import FacilitiesPage from './pages/public/FacilitiesPage';
-import GalleryPage from './pages/public/GalleryPage';
-import NoticesPage from './pages/public/NoticesPage';
-import AdmissionsPage from './pages/public/AdmissionsPage';
-import ContactPage from './pages/public/ContactPage';
-import PrivacyPolicyPage from './pages/public/PrivacyPolicyPage';
-import TermsPage from './pages/public/TermsPage';
-import RefundPolicyPage from './pages/public/RefundPolicyPage';
-import FeeStructurePage from './pages/public/FeeStructurePage';
+const AboutPage = lazy(() => import('./pages/public/AboutPage'));
+const AcademicsPage = lazy(() => import('./pages/public/AcademicsPage'));
+const FacilitiesPage = lazy(() => import('./pages/public/FacilitiesPage'));
+const GalleryPage = lazy(() => import('./pages/public/GalleryPage'));
+const NoticesPage = lazy(() => import('./pages/public/NoticesPage'));
+const AdmissionsPage = lazy(() => import('./pages/public/AdmissionsPage'));
+const ContactPage = lazy(() => import('./pages/public/ContactPage'));
+const PrivacyPolicyPage = lazy(() => import('./pages/public/PrivacyPolicyPage'));
+const TermsPage = lazy(() => import('./pages/public/TermsPage'));
+const RefundPolicyPage = lazy(() => import('./pages/public/RefundPolicyPage'));
+const FeeStructurePage = lazy(() => import('./pages/public/FeeStructurePage'));
 
 // Admin Pages
-import AdminDashboard from './pages/admin/AdminDashboard';
-import StudentsManagement from './pages/admin/StudentsManagement';
-import TeachersManagement from './pages/admin/TeachersManagement';
-import ClassesManagement from './pages/admin/ClassesManagement';
-import SubjectsManagement from './pages/admin/SubjectsManagement';
-import SessionsManagement from './pages/admin/SessionsManagement';
-import ExamsManagement from './pages/admin/ExamsManagement';
-import MarksOverview from './pages/admin/MarksOverview';
-import ResultsManagement from './pages/admin/ResultsManagement';
-import ResultPublicationPortal from './pages/admin/ResultPublicationPortal';
-import PromotionsManagement from './pages/admin/PromotionsManagement';
-import UsersManagement from './pages/admin/UsersManagement';
-import SchoolSettings from './pages/admin/SchoolSettings';
-import PublicWebsiteManagement from './pages/admin/PublicWebsiteManagement';
-import SchoolProfileWebsiteSettings from './pages/admin/SchoolProfileWebsiteSettings';
-import AuditLogsPage from './pages/admin/AuditLogsPage';
-import AdminAttendanceDashboard from './attendance/pages/admin/AdminAttendanceDashboard';
-import AdminAttendanceReports from './attendance/pages/admin/AdminAttendanceReports';
-import AdminAttendanceHistory from './attendance/pages/admin/AdminAttendanceHistory';
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const StudentsManagement = lazy(() => import('./pages/admin/StudentsManagement'));
+const TeachersManagement = lazy(() => import('./pages/admin/TeachersManagement'));
+const ClassesManagement = lazy(() => import('./pages/admin/ClassesManagement'));
+const SubjectsManagement = lazy(() => import('./pages/admin/SubjectsManagement'));
+const SessionsManagement = lazy(() => import('./pages/admin/SessionsManagement'));
+const ExamsManagement = lazy(() => import('./pages/admin/ExamsManagement'));
+const MarksOverview = lazy(() => import('./pages/admin/MarksOverview'));
+const ResultsManagement = lazy(() => import('./pages/admin/ResultsManagement'));
+const ResultPublicationPortal = lazy(() => import('./pages/admin/ResultPublicationPortal'));
+const PromotionsManagement = lazy(() => import('./pages/admin/PromotionsManagement'));
+const UsersManagement = lazy(() => import('./pages/admin/UsersManagement'));
+const SchoolSettings = lazy(() => import('./pages/admin/SchoolSettings'));
+const PublicWebsiteManagement = lazy(() => import('./pages/admin/PublicWebsiteManagement'));
+const SchoolProfileWebsiteSettings = lazy(() => import('./pages/admin/SchoolProfileWebsiteSettings'));
+const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
+const ActivityPage = lazy(() => import('./pages/admin/ActivityPage'));
+const AdminAttendanceDashboard = lazy(() => import('./attendance/pages/admin/AdminAttendanceDashboard'));
+const AdminAttendanceReports = lazy(() => import('./attendance/pages/admin/AdminAttendanceReports'));
+const AdminAttendanceHistory = lazy(() => import('./attendance/pages/admin/AdminAttendanceHistory'));
 
 // Accounts Pages
-import AccountsDashboard from './pages/accounts/AccountsDashboard.jsx';
-import ExpenseManagement from './pages/accounts/ExpenseManagement.jsx';
-import FeeCollection from './pages/accounts/FeeCollection.jsx';
-import FeeReceipts from './pages/accounts/FeeReceipts.jsx';
-import FeeStructures from './pages/accounts/FeeStructures.jsx';
-import SalaryManagement from './pages/accounts/SalaryManagement.jsx';
-import StudentFees from './pages/accounts/StudentFees.jsx';
-import DiscountManagement from './pages/accounts/DiscountManagement.jsx';
-import Reports from './pages/accounts/Reports.jsx';
+const AccountsDashboard = lazy(() => import('./pages/accounts/AccountsDashboard.jsx'));
+const ExpenseManagement = lazy(() => import('./pages/accounts/ExpenseManagement.jsx'));
+const FeeCollection = lazy(() => import('./pages/accounts/FeeCollection.jsx'));
+const FeeReceipts = lazy(() => import('./pages/accounts/FeeReceipts.jsx'));
+const FeeStructures = lazy(() => import('./pages/accounts/FeeStructures.jsx'));
+const SalaryManagement = lazy(() => import('./pages/accounts/SalaryManagement.jsx'));
+const StudentFees = lazy(() => import('./pages/accounts/StudentFees.jsx'));
+const DiscountManagement = lazy(() => import('./pages/accounts/DiscountManagement.jsx'));
+const Reports = lazy(() => import('./pages/accounts/Reports.jsx'));
 
 // Teacher Pages
-import TeacherDashboard from './pages/teacher/TeacherDashboard';
-import MarksEntrySheet from './pages/teacher/MarksEntrySheet';
-import TeacherResultsReview from './pages/teacher/TeacherResultsReview';
-import TeacherPromotionRequest from './pages/teacher/TeacherPromotionRequest';
-import TeacherAttendanceDashboard from './attendance/pages/teacher/TeacherAttendanceDashboard';
-import TeacherAttendanceMark from './attendance/pages/teacher/TeacherAttendanceMark';
-import TeacherAttendanceHistory from './attendance/pages/teacher/TeacherAttendanceHistory';
-import TeacherAttendanceReports from './attendance/pages/teacher/TeacherAttendanceReports';
+const TeacherDashboard = lazy(() => import('./pages/teacher/TeacherDashboard'));
+const MarksEntrySheet = lazy(() => import('./pages/teacher/MarksEntrySheet'));
+const TeacherResultsReview = lazy(() => import('./pages/teacher/TeacherResultsReview'));
+const TeacherPromotionRequest = lazy(() => import('./pages/teacher/TeacherPromotionRequest'));
+const TeacherAttendanceDashboard = lazy(() => import('./attendance/pages/teacher/TeacherAttendanceDashboard'));
+const TeacherAttendanceMark = lazy(() => import('./attendance/pages/teacher/TeacherAttendanceMark'));
+const TeacherAttendanceHistory = lazy(() => import('./attendance/pages/teacher/TeacherAttendanceHistory'));
+const TeacherAttendanceReports = lazy(() => import('./attendance/pages/teacher/TeacherAttendanceReports'));
 
 // Student Pages
-import StudentDashboard from './pages/student/StudentDashboard';
-import StudentHistory from './pages/student/StudentHistory';
-import StudentFeeDetails from './pages/student/StudentFeeDetails';
-import StudentOnlinePayments from './pages/student/StudentOnlinePayments';
-import StudentAttendance from './attendance/pages/student/StudentAttendance';
+const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'));
+const StudentHistory = lazy(() => import('./pages/student/StudentHistory'));
+const StudentFeeDetails = lazy(() => import('./pages/student/StudentFeeDetails'));
+const StudentOnlinePayments = lazy(() => import('./pages/student/StudentOnlinePayments'));
+const StudentAttendance = lazy(() => import('./attendance/pages/student/StudentAttendance'));
 import './attendance/attendance-theme.css';
 import AttendanceMobileNav from './attendance/components/AttendanceMobileNav';
 
 const attendancePage = (page) => <div className="attendance-module">{page}<AttendanceMobileNav /></div>;
 
 // 404
-import NotFoundPage from './pages/NotFoundPage';
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function PortalLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -142,6 +144,8 @@ export default function App() {
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
+          <ActivityTracker />
+          <Suspense fallback={<div role="status" aria-live="polite" className="erp grid min-h-screen place-items-center">Loading...</div>}>
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />} />
@@ -183,6 +187,7 @@ export default function App() {
                 <Route path="public-website" element={<PublicWebsiteManagement />} />
                 <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
+                <Route path="activity" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><ActivityPage /></ProtectedRoute>} />
                 <Route path="attendance" element={attendancePage(<AdminAttendanceDashboard />)} />
                 <Route path="attendance/mark" element={attendancePage(<TeacherAttendanceMark />)} />
                 <Route path="attendance/reports" element={attendancePage(<AdminAttendanceReports />)} />
@@ -262,6 +267,7 @@ export default function App() {
             {/* 404 Fallback */}
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
+          </Suspense>
         </BrowserRouter>
       </AuthProvider>
     </ThemeProvider>

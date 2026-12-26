@@ -82,7 +82,7 @@ if (liveFirebaseAllowed && projectId && (serviceAccount || emulatorHost)) {
 
 if (!isUsingLiveFirebase) {
   console.log('[Database] Running in zero-setup mode with file-persisted local Firestore emulation.');
-  console.log(`[Database] Super Admin is configured as: ${config.ownerEmail}`);
+  console.log('[Database] Super Admin identity is configured.');
   dbInstance = localDb;
   
   // Create an auth wrapper for local emulation mode

@@ -12,7 +12,7 @@ import { useTeacherDashboardStats } from '../../hooks/index.mjs';
 import { PageHeader, StatCard, Card } from '../../components/erp/ErpUI';
 
 export default function TeacherDashboard() {
-  const { data: stats, isLoading: loading } = useTeacherDashboardStats();
+  const { data: stats, isLoading: loading, isError, error, refetch, isFetching } = useTeacherDashboardStats();
 
   if (loading) {
     return (
@@ -27,11 +27,20 @@ export default function TeacherDashboard() {
     );
   }
 
+  if (isError && !stats) {
+    return (
+      <div role="alert" className="erp-note erp-note-danger">
+        <p>{error?.response?.data?.message || 'Unable to load the teacher dashboard. Please check your connection and try again.'}</p>
+        <button type="button" className="erp-btn" onClick={() => refetch()} disabled={isFetching}>Retry</button>
+      </div>
+    );
+  }
+
   const statCards = [
     { title: 'Assigned classes', value: stats?.assignedClassesCount ?? 0, icon: BookOpen, accent: 'pine', link: '/teacher/marks-entry' },
     { title: 'Assigned students', value: stats?.assignedStudentsCount ?? 0, icon: FileCheck2, accent: 'positive', link: '/teacher/marks-entry' },
-    { title: 'Submitted to admin', value: stats?.submittedResults ?? 0, icon: Clock, accent: 'warning', link: '/teacher/results' },
-    { title: 'Rejected / needs fix', value: stats?.rejectedResults ?? 0, icon: AlertTriangle, accent: 'negative', link: '/teacher/results' },
+    { title: 'Submitted to admin', value: stats?.activeSessionName ? (stats.submittedResults ?? 0) : '—', icon: Clock, accent: 'warning', link: '/teacher/results' },
+    { title: 'Rejected / needs fix', value: stats?.activeSessionName ? (stats.rejectedResults ?? 0) : '—', icon: AlertTriangle, accent: 'negative', link: '/teacher/results' },
   ];
 
   const quickActions = [
@@ -78,6 +87,9 @@ export default function TeacherDashboard() {
           </Link>
         }
       />
+
+      {isError && <div role="alert" className="erp-note erp-note-danger">Could not refresh dashboard data. Showing previously loaded values. <button type="button" onClick={() => refetch()}>Retry</button></div>}
+      {!stats?.activeSessionName && <div role="status" className="erp-note">No active academic session is configured. Result counts are unavailable; contact your administrator.</div>}
 
       {stats?.rejectedResults > 0 && (
         <div

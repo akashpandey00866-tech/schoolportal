@@ -5,10 +5,21 @@ import { queryClient } from './queryClient.mjs';
 import App from './App.jsx';
 import './index.css';
 
+// Do not render login or portal forms in a non-secure production context.
+// Browsers treat localhost as a secure context, preserving local preview.
+const insecureProduction = import.meta.env.PROD && window.isSecureContext === false;
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
+    {insecureProduction ? (
+      <main role="alert" style={{ padding: '2rem', fontFamily: 'sans-serif', maxWidth: '40rem', margin: 'auto' }}>
+        <h1>Secure connection required</h1>
+        <p>Open this website using its HTTPS address before signing in or entering information.</p>
+      </main>
+    ) : (
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    )}
   </React.StrictMode>
 );

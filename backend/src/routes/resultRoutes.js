@@ -2,13 +2,14 @@ const express = require('express');
 const router = express.Router();
 const resultController = require('../controllers/resultController');
 const authenticate = require('../middleware/authMiddleware');
-const { requireAdmin, requireTeacherOrAdmin } = require('../middleware/roleMiddleware');
+const { requireAdmin, requireTeacherOrAdmin, requireRoles } = require('../middleware/roleMiddleware');
 
 router.use(authenticate);
 
 // List results (students can only see published, teachers/admins see workflow)
-router.get('/', resultController.getResults);
-router.get('/:id', resultController.getResultById);
+const requireAcademicRead = requireRoles('admin', 'teacher', 'student');
+router.get('/', requireAcademicRead, resultController.getResults);
+router.get('/:id', requireAcademicRead, resultController.getResultById);
 router.get('/:id/history', requireAdmin, resultController.getResultHistory);
 
 // Teacher actions: calculate, draft, submit

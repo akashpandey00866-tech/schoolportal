@@ -15,17 +15,22 @@ const {
   assignClassRanks,
 } = require('../services/calculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
+const { findStudentsByIds, studentMatchesScope, effectiveSectionId } = require('../services/studentMembershipService');
 
-async function getTeacherClassIds(user) {
+async function getTeacherAssignments(user) {
   if (!user.teacherId) return [];
   if (isMongoConnected()) {
     const t = await Teacher.findById(user.teacherId);
-    return (t?.assignedClasses || []).map((ac) => String(ac.classId));
+    return t?.assignedClasses || [];
   }
   const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
   if (!tSnap.exists) return [];
-  return (tSnap.data().assignedClasses || []).map((ac) => String(ac.classId));
+  return tSnap.data().assignedClasses || [];
 }
+const scopeId = (v) => v == null ? '' : String(v._id || v.id || v);
+const matchesAssignment = (assignments, classId, sectionId) => assignments.some((a) =>
+  scopeId(a.classId) === scopeId(classId) && (!a.sectionId || scopeId(a.sectionId) === scopeId(sectionId))
+);
 
 async function recordResultHistoryEntry(
   resultId,
@@ -97,6 +102,7 @@ async function getResults(req, res) {
 
     if (isMongoConnected()) {
       const filter = {};
+      let teacherAssignments = null;
       if (req.user.role === 'student' && !req.user.isOwner) {
         if (!req.user.studentId) {
           return res.status(403).json({ success: false, message: 'Student profile not linked.' });
@@ -104,7 +110,8 @@ async function getResults(req, res) {
         filter.studentId = req.user.studentId;
         filter.workflowStatus = 'PUBLISHED';
       } else if (req.user.role === 'teacher' && !req.user.isOwner) {
-        const allowedClasses = await getTeacherClassIds(req.user);
+        teacherAssignments = await getTeacherAssignments(req.user);
+        const allowedClasses = teacherAssignments.map((a) => scopeId(a.classId));
         if (classId && !allowedClasses.includes(String(classId))) {
           return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
         }
@@ -122,7 +129,7 @@ async function getResults(req, res) {
       }
 
       const docs = await Result.find(filter);
-      const results = docs.map((d) => d.toJSON());
+      const results = docs.map((d) => d.toJSON()).filter((r) => !teacherAssignments || matchesAssignment(teacherAssignments, r.classId, r.sectionId));
       results.sort((a, b) => {
         const rA = parseInt(a.rollNumber, 10);
         const rB = parseInt(b.rollNumber, 10);
@@ -152,8 +159,8 @@ async function getResults(req, res) {
     let results = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
     if (req.user.role === 'teacher' && !req.user.isOwner) {
-      const allowedClasses = await getTeacherClassIds(req.user);
-      results = results.filter((r) => allowedClasses.includes(String(r.classId)));
+      const assignments = await getTeacherAssignments(req.user);
+      results = results.filter((r) => matchesAssignment(assignments, r.classId, r.sectionId));
     }
 
     results.sort((a, b) => {
@@ -203,8 +210,8 @@ async function getResultById(req, res) {
     }
 
     if (req.user.role === 'teacher' && !req.user.isOwner) {
-      const allowedClasses = await getTeacherClassIds(req.user);
-      if (!allowedClasses.includes(String(result.classId))) {
+      const assignments = await getTeacherAssignments(req.user);
+      if (!matchesAssignment(assignments, result.classId, result.sectionId)) {
         return res.status(403).json({ success: false, message: 'Forbidden: Result belongs to an unassigned class.' });
       }
     }
@@ -226,9 +233,10 @@ async function calculateResults(req, res) {
       });
     }
 
+    let assignments = null;
     if (req.user.role === 'teacher' && !req.user.isOwner) {
-      const allowed = await getTeacherClassIds(req.user);
-      if (!allowed.includes(String(classId))) {
+      assignments = await getTeacherAssignments(req.user);
+      if (!assignments.some((a) => scopeId(a.classId) === scopeId(classId)) || (sectionId && !matchesAssignment(assignments, classId, sectionId))) {
         return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
       }
     }
@@ -276,6 +284,10 @@ async function calculateResults(req, res) {
       if (settingsSnap.exists) schoolSettings = settingsSnap.data();
     }
 
+    if (assignments) {
+      students = students.filter((s) => matchesAssignment(assignments, classId, s.sectionId || s.currentSectionId));
+      allMarks = allMarks.filter((m) => matchesAssignment(assignments, classId, m.sectionId));
+    }
     if (students.length === 0) {
       return res.status(404).json({ success: false, message: 'No students found in the specified class/section.' });
     }
@@ -349,11 +361,15 @@ async function saveDraftResults(req, res) {
     }
 
     if (req.user.role === 'teacher' && !req.user.isOwner) {
-      const allowed = await getTeacherClassIds(req.user);
+      const assignments = await getTeacherAssignments(req.user);
+      const studentMap = await findStudentsByIds(results.map((r) => r.studentId));
       for (const r of results) {
-        if (!allowed.includes(String(r.classId))) {
-          return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
+        const student = studentMap.get(scopeId(r.studentId));
+        if (!student || !studentMatchesScope(student, { classId: r.classId, sectionId: r.sectionId }) ||
+            !matchesAssignment(assignments, r.classId, effectiveSectionId(student))) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Student is outside your assigned class or section.' });
         }
+        r.sectionId = effectiveSectionId(student) || null;
       }
     }
 
@@ -458,13 +474,26 @@ async function submitResults(req, res) {
     }
 
     const now = new Date().toISOString();
+    const assignments = req.user.role === 'teacher' && !req.user.isOwner
+      ? await getTeacherAssignments(req.user) : null;
 
     if (isMongoConnected()) {
+      if (assignments) {
+        const selected = await Result.find({ _id: { $in: resultIds } }).select('classId sectionId');
+        if (selected.some((doc) => !matchesAssignment(assignments, doc.classId, doc.sectionId))) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Result belongs to an unassigned class.' });
+        }
+      }
       let submittedCount = 0;
       await withMongoTransaction(async (session) => {
         for (const id of resultIds) {
           const doc = await Result.findById(id, null, session ? { session } : {});
           if (!doc) continue;
+          if (assignments && !matchesAssignment(assignments, doc.classId, doc.sectionId)) {
+            const error = new Error('Forbidden: Result belongs to an unassigned class.');
+            error.statusCode = 403;
+            throw error;
+          }
           const prevStatus = doc.workflowStatus || 'DRAFT';
           if (!['DRAFT', 'REJECTED'].includes(prevStatus)) continue;
 
@@ -506,13 +535,23 @@ async function submitResults(req, res) {
     }
 
     const batch = db.batch();
+    const records = [];
     for (const id of resultIds) {
       const docRef = db.collection(COLLECTIONS.RESULTS).doc(id);
       const snap = await docRef.get();
       if (!snap.exists) continue;
 
       const current = snap.data();
+      if (assignments && !matchesAssignment(assignments, current.classId, current.sectionId)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Result belongs to an unassigned class.' });
+      }
+      records.push({ id, docRef, current });
+    }
+    let submittedCount = 0;
+    for (const { id, docRef, current } of records) {
       const prevStatus = current.workflowStatus || 'DRAFT';
+      if (!['DRAFT', 'REJECTED'].includes(prevStatus)) continue;
+      submittedCount++;
 
       batch.update(docRef, {
         workflowStatus: 'SUBMITTED',
@@ -536,15 +575,15 @@ async function submitResults(req, res) {
       action: 'SUBMIT_RESULTS',
       module: 'results',
       entityType: 'result',
-      newValues: { resultCount: resultIds.length },
+      newValues: { resultCount: submittedCount },
     });
 
     return res.json({
       success: true,
-      message: `Submitted ${resultIds.length} result(s) to Admin for review.`,
+      message: `Submitted ${submittedCount} result(s) to Admin for review.`,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
   }
 }
 

@@ -64,6 +64,7 @@ async function main() {
         JWT_SECRET: isSet('JWT_SECRET'),
         CORS_ORIGIN: isSet('CORS_ORIGIN'),
         APP_BASE_URL: isSet('APP_BASE_URL'),
+        ACTIVITY_TRACKING_ENABLED: isSet('ACTIVITY_TRACKING_ENABLED'),
       },
       mongodb: {
         MONGODB_URI: isSet('MONGODB_URI'),
@@ -156,10 +157,32 @@ async function main() {
     missingForProduction.push('JWT_SECRET (or FIREBASE_PROJECT_ID + FIREBASE_PRIVATE_KEY)');
   }
   if (!isSet('CORS_ORIGIN')) missingForProduction.push('CORS_ORIGIN');
+  else {
+    const origins = String(process.env.CORS_ORIGIN).split(',').map((value) => value.trim()).filter(Boolean);
+    if (!origins.length || origins.some((origin) => {
+      try { return new URL(origin).protocol !== 'https:'; } catch (_) { return true; }
+    })) missingForProduction.push('CORS_ORIGIN must contain only valid HTTPS origins');
+  }
+  if (!isSet('OWNER_EMAIL')) missingForProduction.push('OWNER_EMAIL');
+  if (!isSet('APP_BASE_URL')) missingForProduction.push('APP_BASE_URL');
+  else {
+    try {
+      if (new URL(config.appBaseUrl).protocol !== 'https:') missingForProduction.push('APP_BASE_URL must use HTTPS');
+    } catch (_) {
+      missingForProduction.push('APP_BASE_URL must be a valid HTTPS URL');
+    }
+  }
+  if (effectiveProvider === 'brevo' && !brevoConfigured) missingForProduction.push('BREVO_API_KEY + EMAIL_FROM');
+  if (effectiveProvider === 'resend' && !resendConfigured) missingForProduction.push('RESEND_API_KEY + EMAIL_FROM');
   if (!isSet('MONGODB_URI')) missingForProduction.push('MONGODB_URI');
   if (String(config.razorpay.mode) === 'live' && (!isSet('RAZORPAY_KEY_ID') || !isSet('RAZORPAY_KEY_SECRET'))) {
     missingForProduction.push('RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (RAZORPAY_MODE=live)');
   }
+  if (String(config.razorpay.mode) === 'live' && !isSet('RAZORPAY_WEBHOOK_SECRET')) {
+    missingForProduction.push('RAZORPAY_WEBHOOK_SECRET (RAZORPAY_MODE=live)');
+  }
+  if (!['test', 'live'].includes(config.razorpay.mode)) missingForProduction.push('RAZORPAY_MODE must be test or live');
+  if (/staging|stage|test/i.test(config.mongodb.dbName)) report.warnings.push('DATABASE_NAME_LOOKS_NON_PRODUCTION_VERIFY_TARGET');
   if (
     !isSet('FIREBASE_SERVICE_ACCOUNT_PATH') &&
     (!isSet('FIREBASE_PROJECT_ID') || !isSet('FIREBASE_CLIENT_EMAIL') || !isSet('FIREBASE_PRIVATE_KEY'))
@@ -197,6 +220,8 @@ async function main() {
     const Marks = require('../src/models/Marks');
     const { User } = require('../src/models/User');
     const AuditLog = require('../src/models/AuditLog');
+    const NotificationRead = require('../src/models/NotificationRead');
+    const ActivityEvent = require('../src/models/ActivityEvent');
 
     const mongo = {
       configured: true,
@@ -253,6 +278,8 @@ async function main() {
           marks: Marks,
           attendances: Attendance,
           auditlogs: AuditLog,
+          notificationreads: NotificationRead,
+          ...(process.env.ACTIVITY_TRACKING_ENABLED === 'true' ? { activityevents: ActivityEvent } : {}),
         };
         for (const [key, Model] of Object.entries(models)) {
           const collectionName = Model.collection.collectionName;
@@ -263,14 +290,22 @@ async function main() {
               expectedIndexCount: Model.schema.indexes().length,
               missing: [],
             };
+            if (key === 'notificationreads') {
+              mongo.missingIndexes.push({ collection: collectionName, key: { notificationId: 1, userId: 1 }, unique: true, reason: 'collection_missing' });
+            }
+            if (key === 'activityevents') {
+              mongo.missingIndexes.push({ collection: collectionName, key: { expiresAt: 1 }, expireAfterSeconds: 0, reason: 'collection_missing' });
+            }
             continue;
           }
           const existing = await db.collection(collectionName).indexes();
-          const existingKeys = new Set(existing.map((idx) => JSON.stringify(idx.key)));
           const missing = [];
           for (const [keySpec, options] of Model.schema.indexes()) {
-            if (!existingKeys.has(JSON.stringify(keySpec))) {
-              const opt = options || {};
+            const opt = options || {};
+            const matching = existing.find((idx) => JSON.stringify(idx.key) === JSON.stringify(keySpec) &&
+              (!opt.unique || idx.unique === true) && (!opt.sparse || idx.sparse === true) &&
+              (opt.expireAfterSeconds === undefined || idx.expireAfterSeconds === opt.expireAfterSeconds));
+            if (!matching) {
               missing.push({
                 key: keySpec,
                 name: opt.name || null,

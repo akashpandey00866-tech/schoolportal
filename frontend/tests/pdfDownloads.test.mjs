@@ -14,7 +14,10 @@ test('marksheet uses recorded values without fabricating missing results', () =>
   const doc = createMarksheetPDF({ studentName: 'Sample Student', enrollmentNumber: 'TEST-001', subjectResults: [{ subjectName: 'Mathematics', obtainedTotal: 0, maxTotal: 100 }], grandTotalObtained: 0, grandTotalMax: 100 }, {});
   const pdf = doc.output();
   for (const value of ['Sample Student', 'TEST-001', 'Mathematics', 'Not available', '0 / 100']) assert.ok(pdf.includes(value), `Missing ${value}`);
-  for (const invented of ['2025-2026', 'Class 10', 'A1', 'Promoted to next academic level', 'PASSED']) assert.ok(!pdf.includes(invented), `Unexpected ${invented}`);
+  for (const invented of ['2025-2026', 'Class 10', 'Promoted to next academic level', 'PASSED']) assert.ok(!pdf.includes(invented), `Unexpected ${invented}`);
+  // Match displayed PDF text, not random hexadecimal document IDs that can
+  // coincidentally contain the substring "A1".
+  assert.ok(!pdf.includes('(A1)'), 'Unexpected A1 grade');
 });
 
 test('marksheet paginates a long subject list', () => {

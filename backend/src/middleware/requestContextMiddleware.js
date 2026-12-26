@@ -9,13 +9,9 @@ function requestContext(req, res, next) {
   req.requestId = typeof incomingId === 'string' && incomingId.trim() ? incomingId.trim() : uuidv4();
   res.setHeader('X-Request-Id', req.requestId);
 
-  const forwarded = req.headers['x-forwarded-for'];
-  const rawIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : null) ||
-      req.ip ||
-      req.socket?.remoteAddress ||
-      'unknown';
+  // Express resolves req.ip using the configured trust proxy boundary. Never
+  // trust a client-supplied X-Forwarded-For header directly.
+  const rawIp = req.ip || req.socket?.remoteAddress || 'unknown';
 
   req.clientIp = String(rawIp).replace(/^::ffff:/, '');
   req.userAgent = String(req.headers['user-agent'] || 'unknown').slice(0, 300);

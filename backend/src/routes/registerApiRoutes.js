@@ -33,6 +33,7 @@ const transactionRoutes = require('./transactionRoutes');
 const accountsReportRoutes = require('./accountsReportRoutes');
 const razorpayRoutes = require('./razorpayRoutes');
 const cacheRoutes = require('./cacheRoutes');
+const activityRoutes = require('./activityRoutes');
 const publicSiteRoutes = require('./publicSiteRoutes');
 const publicAnnouncementRoutes = require('./publicAnnouncementRoutes');
 const publicContentRoutes = require('./publicContentRoutes');
@@ -41,6 +42,7 @@ const publicContentRoutes = require('./publicContentRoutes');
 function registerApiRoutes(app, { admissionLimiter, curatedPublicCache }) {
   // API Routes
   app.use('/api/auth', authRoutes);
+  app.use('/api/activity', activityRoutes);
   // Only curated school identity, active class choices, and admission enquiries
   // are public. All operational ERP routes below remain authenticated.
   app.use(

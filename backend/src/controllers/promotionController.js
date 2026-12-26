@@ -6,7 +6,7 @@ const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
 const mongoose = require('mongoose');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
-const { validateStudentsInScope, normalizeId, studentMatchesScope } = require('../services/studentMembershipService');
+const { validateStudentsInScope, normalizeId, studentMatchesScope, findStudentsByIds, effectiveSectionId } = require('../services/studentMembershipService');
 
 async function verifyTeacherPromotionScope(user, classId, sectionId = null) {
   if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return true;
@@ -29,7 +29,7 @@ async function verifyTeacherPromotionScope(user, classId, sectionId = null) {
 
   return (teacherData.assignedClasses || []).some((ac) => {
     const classMatch = normalizeId(ac.classId) === normalizeId(classId);
-    const sectionMatch = sectionId ? normalizeId(ac.sectionId) === normalizeId(sectionId) : true;
+    const sectionMatch = !ac.sectionId || (sectionId && normalizeId(ac.sectionId) === normalizeId(sectionId));
     return classMatch && sectionMatch;
   });
 }
@@ -137,7 +137,9 @@ async function createPromotionRequest(req, res) {
       if (!normalizedStudentIds.includes(normalized)) normalizedStudentIds.push(normalized);
     }
 
-    const teacherAllowed = await verifyTeacherPromotionScope(req.user, currentClassId, currentSectionId || null);
+    let teacherAllowed = currentSectionId
+      ? await verifyTeacherPromotionScope(req.user, currentClassId, currentSectionId)
+      : true;
     if (!teacherAllowed) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_PROMOTION_REQUEST',
@@ -160,6 +162,15 @@ async function createPromotionRequest(req, res) {
     }, 'create');
     if (rejected) {
       return res.status(rejected.status).json(rejected.body);
+    }
+    if (req.user.role === 'teacher' && !req.user.isOwner) {
+      const studentMap = await findStudentsByIds(normalizedStudentIds);
+      for (const studentId of normalizedStudentIds) {
+        const student = studentMap.get(studentId);
+        if (!student || !(await verifyTeacherPromotionScope(req.user, currentClassId, effectiveSectionId(student)))) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Student belongs to an unassigned class or section.', errorCode: 'TEACHER_NOT_ASSIGNED' });
+        }
+      }
     }
 
     if (isMongoConnected()) {

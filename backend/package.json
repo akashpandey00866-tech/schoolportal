@@ -17,6 +17,9 @@
     "admin:check-password": "node src/scripts/setAdminPassword.js --check",
     "admin:set-password:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/set-admin-password.ps1",
     "test": "node --test tests/calculation.test.js tests/api.test.js tests/accounts.test.js tests/security_e2e.test.js tests/phase0_cache_authz.test.js tests/phase0_firebase_photo.test.js tests/phase1_guardrails.test.js tests/phase2_guardrails.test.js tests/razorpay.test.js tests/forgot_password.test.js tests/password_reset_link.test.js tests/resend_email.test.js tests/email_provider_selection.test.js tests/auth_flow.test.js tests/admin_firebase_reset.test.js tests/admin_teacher_student_reset_email.test.js tests/attendance_classid.test.js tests/sections_marks_rbac.test.js tests/errorHandler.test.js",
+    "test:teacher-dashboard": "node --test tests/teacher_dashboard.test.js tests/admin_dashboard.test.js tests/test_env_isolation.test.js tests/phase0_cache_authz.test.js",
+    "test:activity": "node --test tests/activity_monitor.test.js",
+    "test:ci-mongo": "node --test --test-concurrency=1 tests/activity_mongo.test.js tests/notification_mongo.test.js tests/attendance_classid.test.js tests/attendance_safety.test.js tests/sections_marks_rbac.test.js tests/phase0_firebase_photo.test.js tests/forgot_password.test.js tests/password_reset_link.test.js tests/resend_email.test.js tests/admin_teacher_student_reset_email.test.js",
     "test:isolated-mongo": "node scripts/test-isolated-mongo.js",
     "verify:live": "node scripts/verifyLiveAuth.js",
     "verify:config": "node scripts/verifyDeploymentConfig.js"
@@ -38,6 +41,7 @@
     "express-rate-limit": "^7.5.0",
     "firebase-admin": "^13.1.0",
     "helmet": "^8.3.1",
+    "ipaddr.js": "^2.2.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "morgan": "^1.10.0",
@@ -50,5 +54,13 @@
   "devDependencies": {
     "mongodb-memory-server": "^12.1.0",
     "nodemon": "^3.1.9"
+  },
+  "overrides": {
+    "exceljs": { "unzipper": "0.12.5", "uuid": "11.1.1" },
+    "gaxios": { "uuid": "11.1.1" },
+    "google-gax": { "uuid": "11.1.1" },
+    "teeny-request": { "uuid": "11.1.1" },
+    "nodemon": { "minimatch": "11.0.27" },
+    "razorpay": { "axios": "^1.22.0" }
   }
 }

@@ -1,4 +1,4 @@
-const { auth, isUsingLiveFirebase } = require('../config/firebase');
+const { auth, db, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
 const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const { User } = require('../models/User');
@@ -15,14 +15,20 @@ const { recordAudit, recordSecurityEvent } = require('../services/auditService')
 const { sendInvitation } = require('../services/invitationService');
 const { invalidateCache } = require('../middleware/responseCacheMiddleware');
 
-async function getTeacherAllowedClassIds(user) {
+async function getTeacherAssignments(user) {
   if (!user.teacherId) return [];
   if (!isMongoConnected()) {
-    return [];
+    const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
+    return snap.exists ? (snap.data().assignedClasses || []) : [];
   }
   const t = await Teacher.findById(user.teacherId);
-  return (t?.assignedClasses || []).map((ac) => String(ac.classId));
+  return t?.assignedClasses || [];
 }
+const scopeId = (value) => value == null ? '' : String(value._id || value.id || value);
+const matchesAssignment = (assignments, student) => assignments.some((a) =>
+  scopeId(a.classId) === scopeId(student.currentClassId || student.classId) &&
+  (!a.sectionId || scopeId(a.sectionId) === scopeId(student.currentSectionId || student.sectionId))
+);
 
 async function getStudents(req, res) {
   try {
@@ -38,8 +44,10 @@ async function getStudents(req, res) {
 
     // Role scoping: Teachers can ONLY view students in their assigned classes
     let teacherAllowedClasses = null;
+    let teacherAssignments = null;
     if (req.user.role === 'teacher' && !req.user.isOwner) {
-      teacherAllowedClasses = await getTeacherAllowedClassIds(req.user);
+      teacherAssignments = await getTeacherAssignments(req.user);
+      teacherAllowedClasses = teacherAssignments.map((a) => scopeId(a.classId));
       if (classId && !teacherAllowedClasses.includes(String(classId))) {
         await recordSecurityEvent(req, {
           action: 'UNAUTHORIZED_CLASS_STUDENTS_VIEW',
@@ -61,6 +69,7 @@ async function getStudents(req, res) {
 
     const docs = await Student.find(filter).populate('classId sectionId sessionId');
     let students = docs.map((d) => d.toJSON());
+    if (teacherAssignments) students = students.filter((student) => matchesAssignment(teacherAssignments, student));
 
     if (search) {
       const q = search.toLowerCase();
@@ -88,6 +97,24 @@ async function getStudents(req, res) {
 
 async function getMyProfile(req, res) {
   try {
+    if (!isMongoConnected()) {
+      let snap = req.user.studentId ? await db.collection(COLLECTIONS.STUDENTS).doc(req.user.studentId).get() : null;
+      if (!snap?.exists) {
+        const users = await db.collection(COLLECTIONS.STUDENTS).get();
+        snap = users.docs.find((doc) => String(doc.data().userId || '') === String(req.user.id) ||
+          (req.user.email && String(doc.data().email || '').toLowerCase() === String(req.user.email).toLowerCase()));
+      }
+      if (!snap?.exists) return res.status(404).json({ success: false, message: 'Student profile not found' });
+      const student = snap.data();
+      const [classDoc, sectionDoc, sessionDoc] = await Promise.all([
+        (student.classId || student.currentClassId) ? db.collection(COLLECTIONS.CLASSES).doc(student.classId || student.currentClassId).get() : null,
+        (student.sectionId || student.currentSectionId) ? db.collection(COLLECTIONS.SECTIONS).doc(student.sectionId || student.currentSectionId).get() : null,
+        (student.sessionId || student.currentSessionId) ? db.collection(COLLECTIONS.ACADEMIC_SESSIONS).doc(student.sessionId || student.currentSessionId).get() : null,
+      ]);
+      return res.json({ success: true, data: { ...student, id: snap.id,
+        className: classDoc?.data()?.name || null, sectionName: sectionDoc?.data()?.name || null,
+        sessionName: sessionDoc?.data()?.name || null, avatarUrl: student.photoUrl || student.avatarUrl || null } });
+    }
     const email = String(req.user.email || '').trim();
     const emailRegex = email ? new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
     const fallbackOr = [{ userId: req.user.id }, ...(emailRegex ? [{ email: emailRegex }] : [])];
@@ -124,7 +151,7 @@ async function getMyProfile(req, res) {
         sessionName: student.sessionId?.name || null,
         rollNumber: student.rollNumber || null,
         enrollmentNumber: student.enrollmentNumber || student.admissionNumber || null,
-        avatarUrl: student.avatarUrl || null,
+        avatarUrl: student.photoUrl || student.avatarUrl || null,
       },
     });
   } catch (err) {
@@ -188,10 +215,9 @@ async function getStudentById(req, res) {
         });
       }
     } else if (req.user.role === 'teacher' && !req.user.isOwner) {
-      const allowed = await getTeacherAllowedClassIds(req.user);
-      const stuClassId = String(studentData.classId || studentData.currentClassId || '');
-      if (!allowed.includes(stuClassId)) {
-        return res.status(403).json({ success: false, message: 'Forbidden: Student belongs to an unassigned class.' });
+      const assignments = await getTeacherAssignments(req.user);
+      if (!matchesAssignment(assignments, studentData)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: Student belongs to an unassigned class or section.' });
       }
     }
 

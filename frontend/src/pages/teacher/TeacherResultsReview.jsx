@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { queryClient } from '../../queryClient.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import MarksheetModal from '../../components/MarksheetModal';
 import {
@@ -93,6 +94,7 @@ export default function TeacherResultsReview() {
       });
       if (res.data.success) {
         await api.post('/results/save-draft', { results: res.data.data });
+        await queryClient.invalidateQueries({ queryKey: ['dashboard', 'teacher'] });
         alert(`Calculated results for ${res.data.count} student(s)!`);
         fetchResults();
       }
@@ -124,6 +126,7 @@ export default function TeacherResultsReview() {
     try {
       setLoading(true);
       await api.post('/results/submit', { resultIds: idsToSubmit });
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'teacher'] });
       alert(`Submitted ${idsToSubmit.length} result(s) to Admin for verification!`);
       fetchResults();
     } catch (err) {

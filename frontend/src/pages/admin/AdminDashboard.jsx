@@ -49,8 +49,10 @@ export default function AdminDashboard() {
     fromDate: '',
     toDate: '',
   });
+  const [appliedFilters, setAppliedFilters] = useState(filters);
+  const [filterError, setFilterError] = useState('');
 
-  const { data: stats, isLoading: loading, error, refetch } = useAdminDashboardStats(filters);
+  const { data: stats, isLoading: loading, error, refetch } = useAdminDashboardStats(appliedFilters);
 
   const handleFilterChange = (e) => {
     const { name, value } = e.target;
@@ -64,10 +66,18 @@ export default function AdminDashboard() {
   const resetFilters = () => {
     const cleared = { sessionId: '', classId: '', sectionId: '', fromDate: '', toDate: '' };
     setFilters(cleared);
+    setAppliedFilters(cleared);
+    setFilterError('');
   };
 
   const applyFilters = () => {
-    refetch();
+    if (filters.fromDate && filters.toDate && filters.fromDate > filters.toDate) {
+      setFilterError('From date must be on or before to date.');
+      return;
+    }
+    setFilterError('');
+    if (JSON.stringify(filters) === JSON.stringify(appliedFilters)) refetch();
+    else setAppliedFilters({ ...filters });
   };
 
   if (loading && !stats) {
@@ -81,6 +91,10 @@ export default function AdminDashboard() {
         />
       </div>
     );
+  }
+
+  if (error && !stats) {
+    return <InlineError>Unable to load dashboard. <button type="button" onClick={() => refetch()}>Retry</button></InlineError>;
   }
 
   const statCards = [
@@ -210,6 +224,8 @@ export default function AdminDashboard() {
           <button onClick={applyFilters} className="erp-btn erp-btn-primary erp-btn-sm">Apply</button>
           <button onClick={resetFilters} className="erp-btn erp-btn-ghost erp-btn-sm">Reset</button>
         </div>
+        {filterError && <p role="alert" className="mt-2 text-sm">{filterError}</p>}
+        <p className="mt-2 text-xs" style={{ color: 'var(--e-ink-muted)' }}>Class, section and session filter students, results, fee balances, payments and promotions. Dates filter payments, expenses and paid salaries. Expenses, salaries and other school-wide figures are not filtered by class or section.</p>
       </Card>
 
       {error && (
@@ -241,7 +257,7 @@ export default function AdminDashboard() {
               <Wallet className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} /> Financial overview
             </span>
           }
-          description="Aggregated from student fees, completed payments, expenses and salaries."
+          description="Fee demand and outstanding are current balances. Collected is completed payments in the selected date range. Expenses and paid salaries are school-wide; the two categories may overlap."
           actions={
             <Link to="/admin/accounts/reports" className="text-[11.5px] font-medium hover:underline" style={{ color: 'var(--e-brass-ink)' }}>
               Financial reports →
@@ -251,7 +267,7 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-2 gap-px sm:grid-cols-5" style={{ background: 'var(--e-rule)' }}>
           {[
             { label: 'Total fee demand', value: fmt(fin.totalFeeDemand), color: 'var(--e-ink)' },
-            { label: `Collected (${fin.collectionPercentage ?? 0}%)`, value: fmt(fin.totalFeeCollected), color: 'var(--e-positive)' },
+            { label: 'Payments collected', value: fmt(fin.totalFeeCollected), color: 'var(--e-positive)' },
             { label: 'Outstanding fees', value: fmt(fin.outstandingFees), color: 'var(--e-warning)' },
             { label: 'Overdue fees', value: fmt(fin.overdueFees), color: 'var(--e-negative)' },
             { label: 'Expenses + salaries', value: fmt((fin.totalExpenses || 0) + (fin.totalSalariesPaid || 0)), color: 'var(--e-ink)' },
@@ -262,6 +278,7 @@ export default function AdminDashboard() {
             </div>
           ))}
         </div>
+        <p className="px-4 py-2 text-xs" style={{ color: 'var(--e-ink-muted)' }}>Fee balances paid: {fin.collectionPercentage ?? 0}% of current fee demand (all dates).</p>
       </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -304,7 +321,7 @@ export default function AdminDashboard() {
                 <Wallet className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} /> 6-month collection vs expense
               </span>
             }
-            description="Monthly cashflow from recorded transactions."
+            description="Completed payments and recorded operating expenses for the past six months; refunded or cancelled payments are excluded."
             actions={
               <Link to="/admin/accounts" className="text-[11.5px] font-medium hover:underline" style={{ color: 'var(--e-brass-ink)' }}>
                 Accounts →

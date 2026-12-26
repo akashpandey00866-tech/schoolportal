@@ -22,8 +22,9 @@ export function useAdminDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
-    // Keep previous data visible while fetching new data
-    placeholderData: (previousData) => previousData,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 }
 
@@ -44,6 +45,9 @@ export function useTeacherDashboardStats(filters = {}) {
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     retry: 1,
   });
 }

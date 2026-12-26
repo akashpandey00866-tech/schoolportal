@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { useStudentDashboardStats, useMyStudentProfile, useStudentResults, useMyStudentFees, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
+import { useStudentDashboardStats, useMyStudentProfile, useStudentResults, useStudentAttendance, useNotifications, useSettings } from '../../hooks/index.mjs';
+import { queryClient } from '../../queryClient.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
 import MarksheetModal from '../../components/MarksheetModal';
@@ -28,6 +29,7 @@ export default function StudentDashboard() {
   const { user } = useAuth();
   const [previewResult, setPreviewResult] = useState(null);
   const [readOverrides, setReadOverrides] = useState({});
+  const [notificationActionError, setNotificationActionError] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
 
   // Fetch data using React Query hooks
@@ -37,44 +39,48 @@ export default function StudentDashboard() {
     isError: dashboardError,
     refetch: refetchDashboard,
   } = useStudentDashboardStats();
-  const { data: myProfile } = useMyStudentProfile();
+  const { data: myProfile, isLoading: profileLoading, isError: profileError, error: profileErrorDetails, refetch: refetchProfile } = useMyStudentProfile();
 
   // Get profile from /api/students/me, dashboard data, or user context
   const profile = myProfile || dashboardData?.studentProfile || null;
   const studentId = profile?.id || user?.studentId || null;
 
-  const { data: results, isLoading: resultsLoading } = useStudentResults(studentId);
-  const { data: fees, isLoading: feesLoading } = useMyStudentFees();
-  const { data: attendance, isLoading: attendanceLoading } = useStudentAttendance(studentId);
-  const { data: notifications, isLoading: notificationsLoading } = useNotifications();
+  const { data: results, isLoading: resultsLoading, isError: resultsError, refetch: refetchResults } = useStudentResults(studentId);
+  const { data: attendance, isLoading: attendanceLoading, isError: attendanceError, refetch: refetchAttendance } = useStudentAttendance(studentId);
+  const { data: notifications, isLoading: notificationsLoading, isError: notificationsError, refetch: refetchNotifications } = useNotifications();
   const { data: schoolSettings } = useSettings();
 
   // Never block the entire dashboard on dashboardLoading if user is already authenticated
-  const isLoading = false;
+  const isLoading = profileLoading && dashboardLoading && !studentId;
 
   const handleMarkNotificationRead = async (id) => {
     try {
+      setNotificationActionError('');
       await api.patch(`/notifications/${id}/read`);
       setReadOverrides((prev) => ({ ...prev, [id]: true }));
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
     } catch {
-      // Non-fatal
+      setNotificationActionError('Could not mark the notification as read. Please try again.');
     }
   };
 
   const isRead = (n) => Boolean(n.isRead || readOverrides[n.id]);
 
   // Ensure arrays are never undefined
-  const safeFees = fees || [];
   const safeAttendance = attendance || [];
   const safeNotifications = notifications || [];
   const safeResults = results || [];
 
-  const latestResult = safeResults[0] || null;
+  const resultTime = (item) => {
+    const value = Date.parse(item.publishedAt || item.createdAt || '');
+    return Number.isNaN(value) ? 0 : value;
+  };
+  const latestResult = [...safeResults].sort((a, b) => resultTime(b) - resultTime(a))[0] || null;
   const isPass = latestResult?.overallStatus === 'PASS';
-  const totalPayable = safeFees.reduce((s, f) => s + Number(f.netPayable || 0), 0);
-  const totalPaid = safeFees.reduce((s, f) => s + Number(f.paidAmount || 0), 0);
-  const totalPending = safeFees.reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
-  const presentDays = safeAttendance.filter((a) => a.status === 'PRESENT' || a.status === 'LATE').length;
+  const totalPayable = Number(dashboardData?.feeSummary?.totalPayable || 0);
+  const totalPaid = Number(dashboardData?.feeSummary?.totalPaid || 0);
+  const totalPending = Number(dashboardData?.feeSummary?.pendingBalance || 0);
+  const presentDays = safeAttendance.filter((a) => ['PRESENT', 'LATE', 'HALF_DAY'].includes(a.status)).length;
   const attendancePct = safeAttendance.length > 0 ? ((presentDays / safeAttendance.length) * 100).toFixed(1) : null;
   const unreadCount = safeNotifications.filter((n) => !isRead(n)).length;
 
@@ -115,7 +121,7 @@ export default function StudentDashboard() {
 
   // Never replace the entire dashboard with an error screen if /dashboard/stats fails;
   // show an inline retry banner instead so Profile, Fees, Attendance, and Marksheets stay visible.
-  if (!studentId && !user) {
+  if (!studentId && !profileLoading && !dashboardLoading && profileErrorDetails?.response?.status === 404) {
     return (
       <div className="max-w-5xl">
         <Card>
@@ -147,6 +153,7 @@ export default function StudentDashboard() {
           </button>
         </div>
       )}
+      {profileError && !profile && <div role="alert">Unable to load your student profile. <button type="button" onClick={() => refetchProfile()}>Retry</button></div>}
 
       {/* Compact Header Bar with Top-Right Round Profile Avatar */}
       <header
@@ -171,9 +178,9 @@ export default function StudentDashboard() {
           className="group relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition hover:ring-2 hover:ring-emerald-500/40"
           style={{ background: 'var(--e-pine)', color: 'var(--e-on-pine)', borderColor: 'var(--e-rule)' }}
         >
-          {profile?.avatarUrl || user?.avatarUrl ? (
+          {profile?.photoUrl || profile?.avatarUrl || user?.photoUrl || user?.avatarUrl ? (
             <img
-              src={profile?.avatarUrl || user?.avatarUrl}
+              src={profile?.photoUrl || profile?.avatarUrl || user?.photoUrl || user?.avatarUrl}
               alt={displayName}
               className="h-full w-full rounded-full object-cover"
             />
@@ -193,9 +200,9 @@ export default function StudentDashboard() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
-                {profile?.avatarUrl || user?.avatarUrl ? (
+                {profile?.photoUrl || profile?.avatarUrl || user?.photoUrl || user?.avatarUrl ? (
                   <img
-                    src={profile?.avatarUrl || user?.avatarUrl}
+                    src={profile?.photoUrl || profile?.avatarUrl || user?.photoUrl || user?.avatarUrl}
                     alt={displayName}
                     className="h-14 w-14 shrink-0 rounded-full object-cover border"
                     style={{ borderColor: 'var(--e-rule)' }}
@@ -303,10 +310,10 @@ export default function StudentDashboard() {
               <Wallet className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} />
             </div>
             <p className="erp-stat-value">
-              {totalPending > 0 ? `${fmt(totalPending)} due` : totalPayable > 0 ? 'All fees settled' : 'No fees assigned'}
+              {dashboardLoading ? 'Loading…' : dashboardError || !dashboardData?.feeSummary ? 'Fee summary unavailable' : totalPending > 0 ? `${fmt(totalPending)} due` : totalPayable > 0 ? 'All fees settled' : 'No fees assigned'}
             </p>
             <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-              Paid {fmt(totalPaid)} of {fmt(totalPayable)}
+              {!dashboardLoading && !dashboardError && dashboardData?.feeSummary && <>Paid {fmt(totalPaid)} of {fmt(totalPayable)}</>}
             </p>
           </div>
           <div
@@ -327,14 +334,14 @@ export default function StudentDashboard() {
             <span className="erp-stat-label">Attendance record</span>
             <Calendar className="h-4 w-4" style={{ color: 'var(--e-pine)' }} />
           </div>
-          <p className="erp-stat-value">{attendancePct !== null ? `${attendancePct}%` : 'No records'}</p>
+          <p className="erp-stat-value">{attendanceLoading ? 'Loading…' : attendanceError || !studentId ? 'Attendance unavailable' : attendancePct !== null ? `${attendancePct}%` : 'No records'}</p>
           <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-            {safeAttendance.length > 0 ? `${presentDays} / ${safeAttendance.length} days present` : 'Attendance tracking pending'}
+            {attendanceError ? <button type="button" onClick={() => refetchAttendance()}>Retry</button> : !attendanceLoading && studentId && (safeAttendance.length > 0 ? `${presentDays} / ${safeAttendance.length} records present` : 'Attendance tracking pending')}
           </p>
           <div className="mt-3">
-            <Badge tone={dataTone(attendancePct)}>
+            {!attendanceError && !attendanceLoading && studentId && <Badge tone={dataTone(attendancePct)}>
               {attendancePct === null ? 'Pending' : Number(attendancePct) >= 75 ? 'On track' : 'Watch'}
-            </Badge>
+            </Badge>}
           </div>
         </Card>
 
@@ -343,14 +350,15 @@ export default function StudentDashboard() {
             <span className="erp-stat-label">Notifications</span>
             <Bell className="h-4 w-4" style={{ color: 'var(--e-warning)' }} />
           </div>
-          <p className="erp-stat-value">{unreadCount} unread</p>
+          <p className="erp-stat-value">{notificationsLoading ? 'Loading…' : notificationsError ? 'Notifications unavailable' : `${unreadCount} unread`}</p>
           <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
-            {safeNotifications.length} total announcement(s)
+            {notificationsError ? <button type="button" onClick={() => refetchNotifications()}>Retry</button> : !notificationsLoading && `${safeNotifications.length} recent notification(s)`}
           </p>
         </Card>
       </section>
 
       {/* Notifications */}
+      {notificationActionError && <div role="alert">{notificationActionError}</div>}
       {safeNotifications.length > 0 && (
         <Card>
           <CardHeader
@@ -400,7 +408,7 @@ export default function StudentDashboard() {
                 <Award className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} /> Published academic marksheet
               </span>
             }
-            description={`Official statement published on ${new Date(latestResult.publishedAt || Date.now()).toLocaleDateString('en-GB')}`}
+            description={latestResult.publishedAt && !Number.isNaN(Date.parse(latestResult.publishedAt)) ? `Official statement published on ${new Date(latestResult.publishedAt).toLocaleDateString('en-GB')}` : 'Publication date unavailable'}
             actions={
               <Badge tone={isPass ? 'positive' : 'negative'}>
                 {isPass ? 'Qualified / passed' : 'Failed / needs improvement'}
@@ -477,7 +485,7 @@ export default function StudentDashboard() {
             </button>
           </div>
         </Card>
-      ) : (
+      ) : resultsLoading ? <div role="status">Loading results…</div> : resultsError ? <div role="alert">Unable to load results. <button type="button" onClick={() => refetchResults()}>Retry</button></div> : !studentId ? <div role="status">Student profile is required to view results.</div> : (
         <Card>
           <EmptyState icon={Award} title="No published results yet">
             Your assessments are currently being compiled or reviewed by the faculty. Once officially published

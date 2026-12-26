@@ -117,6 +117,85 @@ describe('Phase 0 cache isolation and route authorization', () => {
     assert.strictEqual(authMe.headers.get('cache-control'), 'no-store');
   });
 
+  test('teacher dashboard returns assigned workload in local mode', async () => {
+    const response = await request('/api/dashboard/stats', { token: teacherToken });
+    assert.strictEqual(response.status, 200);
+    const { data } = await response.json();
+    assert.strictEqual(data.assignedClassesCount, 1);
+    assert.strictEqual(data.assignedStudentsCount, 5);
+    assert.strictEqual(data.submittedResults, 1);
+    assert.strictEqual(data.rejectedResults, 1);
+  });
+
+  test('teacher result submission rejects other classes without partial writes and preserves published results', async () => {
+    const results = db.collection(COLLECTIONS.RESULTS);
+    await results.doc('scope_own').set({ classId: 'class_10', sectionId: 'sec_10_A', workflowStatus: 'DRAFT' });
+    await results.doc('scope_other').set({ classId: 'class_other', workflowStatus: 'DRAFT' });
+    await results.doc('scope_other_section').set({ classId: 'class_10', sectionId: 'sec_10_B', workflowStatus: 'DRAFT' });
+    await results.doc('scope_published').set({ classId: 'class_10', sectionId: 'sec_10_A', workflowStatus: 'PUBLISHED' });
+    const denied = await request('/api/results/submit', { token: teacherToken, method: 'POST', body: { resultIds: ['scope_own', 'scope_other'] } });
+    assert.equal(denied.status, 403);
+    assert.equal((await results.doc('scope_own').get()).data().workflowStatus, 'DRAFT');
+    const deniedSection = await request('/api/results/submit', { token: teacherToken, method: 'POST', body: { resultIds: ['scope_own', 'scope_other_section'] } });
+    assert.equal(deniedSection.status, 403);
+    assert.equal((await results.doc('scope_own').get()).data().workflowStatus, 'DRAFT');
+    assert.equal((await request('/api/results/scope_other_section', { token: teacherToken })).status, 403);
+    const list = await (await request('/api/results?classId=class_10', { token: teacherToken })).json();
+    assert.ok(!list.data.some((item) => item.id === 'scope_other_section'));
+    const calc = await request('/api/results/calculate', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', sessionId: 'session_2025_2026' } });
+    assert.equal(calc.status, 403);
+    const forged = await request('/api/results/save-draft', { token: teacherToken, method: 'POST', body: { results: [{ studentId: 'missing', classId: 'class_10', sectionId: 'sec_10_A', sessionId: 'session_2025_2026' }] } });
+    assert.equal(forged.status, 403);
+    const accepted = await request('/api/results/submit', { token: teacherToken, method: 'POST', body: { resultIds: ['scope_own', 'scope_published'] } });
+    assert.equal(accepted.status, 200);
+    assert.equal((await results.doc('scope_own').get()).data().workflowStatus, 'SUBMITTED');
+    assert.equal((await results.doc('scope_published').get()).data().workflowStatus, 'PUBLISHED');
+  });
+
+  test('teachers cannot access or promote students in another section', async () => {
+    await db.collection(COLLECTIONS.STUDENTS).doc('other_section_student').set({ fullName: 'Other', currentClassId: 'class_10', currentSectionId: 'sec_10_B', status: 'active' });
+    const profile = await request('/api/students/other_section_student', { token: teacherToken });
+    assert.equal(profile.status, 403);
+    const promotion = await request('/api/promotions', { token: teacherToken, method: 'POST', body: {
+      currentClassId: 'class_10', targetClassId: 'class_10', targetSessionId: 'session_2025_2026', studentIds: ['other_section_student'],
+    } });
+    assert.equal(promotion.status, 403);
+  });
+
+  test('student dashboard fee totals include records beyond the first page', async () => {
+    const profile = await request('/api/students/me', { token: studentToken });
+    assert.equal(profile.status, 200);
+    assert.equal((await profile.json()).data.id, 'std_002');
+    const before = await request('/api/dashboard/stats', { token: studentToken });
+    const original = (await before.json()).data.feeSummary;
+    for (let i = 0; i < 25; i++) {
+      await db.collection(COLLECTIONS.STUDENT_FEES).doc(`dashboard_fee_${i}`).set({ studentId: 'std_002', netPayable: 100, paidAmount: 20, pendingBalance: 80 });
+    }
+    const response = await request('/api/dashboard/stats', { token: studentToken });
+    assert.strictEqual(response.status, 200);
+    const summary = (await response.json()).data.feeSummary;
+    assert.equal(summary.totalPayable, original.totalPayable + 2500);
+    assert.equal(summary.totalPaid, original.totalPaid + 500);
+    assert.equal(summary.pendingBalance, original.pendingBalance + 2000);
+  });
+
+  test('notifications isolate direct recipients and broadcast read state', async () => {
+    const otherToken = await login('ENR-2025-001');
+    const userSnap = await db.collection(COLLECTIONS.USERS).where('studentId', '==', 'std_002').get();
+    assert.ok(!userSnap.empty);
+    await db.collection(COLLECTIONS.NOTIFICATIONS).doc('private_test').set({ recipientUserId: userSnap.docs[0].id, targetRole: 'student', title: 'Private', message: 'Private' });
+    await db.collection(COLLECTIONS.NOTIFICATIONS).doc('broadcast_test').set({ targetRole: 'student', title: 'Broadcast', message: 'Everyone', isRead: false });
+    const otherBefore = await (await request('/api/notifications', { token: otherToken })).json();
+    assert.ok(!otherBefore.data.some((n) => n.id === 'private_test'));
+    assert.equal(otherBefore.data.find((n) => n.id === 'broadcast_test').isRead, false);
+    const marked = await request('/api/notifications/broadcast_test/read', { token: studentToken, method: 'PATCH' });
+    assert.equal(marked.status, 200);
+    const own = await (await request('/api/notifications', { token: studentToken })).json();
+    const otherAfter = await (await request('/api/notifications', { token: otherToken })).json();
+    assert.equal(own.data.find((n) => n.id === 'broadcast_test').isRead, true);
+    assert.equal(otherAfter.data.find((n) => n.id === 'broadcast_test').isRead, false);
+  });
+
   test('teachers cannot use student financial aliases; students retain self access', async () => {
     const cases = [
       ['GET', '/api/students/me/fees'],

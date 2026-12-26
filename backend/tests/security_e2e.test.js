@@ -104,6 +104,17 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.strictEqual(res2.status, 403);
   });
 
+  test('accounts roles cannot access result details directly', async () => {
+    const results = await (await fetch(`${baseUrl}/api/results`, { headers: { Authorization: `Bearer ${studentToken}` } })).json();
+    assert.ok(results.data.length > 0);
+    for (const token of [accountsAdminToken, accountsStaffToken]) {
+      const response = await fetch(`${baseUrl}/api/results/${results.data[0].id}`, { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(response.status, 403);
+      const profile = await fetch(`${baseUrl}/api/students/std_001`, { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(profile.status, 403);
+    }
+  });
+
   test('Accounts Staff cannot view salaries or salary_summary report; Accounts Admin can', async () => {
     const staffSal = await fetch(`${baseUrl}/api/accounts/salaries`, {
       headers: { Authorization: `Bearer ${accountsStaffToken}` },

@@ -142,12 +142,25 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Request context (requestId, clientIp, userAgent)
 app.use(requestContextMiddleware);
 
+// Deny blocked IPs at the API layer. Static frontend traffic needs an edge WAF.
+// Health checks remain available to the hosting platform.
+const { isBlocked } = require('./services/ipBlockService');
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || (config.mongodb.uri && !isMongoConnected())) return next();
+  try {
+    if (await isBlocked(req.ip)) return res.status(403).json({ success: false, message: 'Access denied.' });
+    return next();
+  } catch (_) {
+    return res.status(503).json({ success: false, message: 'Security service unavailable.' });
+  }
+});
+
 // MongoDB injection sanitization
 app.use(mongoSanitizeMiddleware);
 
 // Rate limiting
 const { apiLimiter: limiter, admissionLimiter } = require('./middleware/rateLimiters');
-app.use('/api', limiter);
+app.use('/api', (req, res, next) => req.path === '/activity/events' ? next() : limiter(req, res, next));
 
 // Root & Health Check (enhanced with service status)
 app.get('/api/health', (req, res) => {

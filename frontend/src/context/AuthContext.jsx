@@ -8,6 +8,7 @@ import {
   onIdTokenChanged,
 } from 'firebase/auth';
 import api from '../services/api';
+import { queryClient } from '../queryClient.mjs';
 import { firebaseAuth, isFirebaseConfigured } from '../config/firebase';
 import { getAllowedPortals, getDefaultPortalForUser } from '../components/erp/portalRoutes';
 
@@ -135,6 +136,8 @@ export function AuthProvider({ children }) {
   }, [token]);
 
   const clearSessionState = async () => {
+    await queryClient.cancelQueries();
+    queryClient.clear();
     if (isFirebaseConfigured && firebaseAuth?.currentUser) {
       await fbSignOut(firebaseAuth).catch(() => {});
     }
@@ -157,6 +160,7 @@ export function AuthProvider({ children }) {
           // Never keep a previous session's identity around after a fresh sign-in.
           localStorage.removeItem('user');
           const { token: receivedToken, user: receivedUser } = res.data;
+          queryClient.clear();
           setToken(receivedToken);
           setUser(receivedUser);
           localStorage.setItem('token', receivedToken);
@@ -219,6 +223,7 @@ export function AuthProvider({ children }) {
         );
         if (sessionRes.data?.success && sessionRes.data?.user) {
           const receivedUser = sessionRes.data.user;
+          queryClient.clear();
           setToken(idToken);
           setUser(receivedUser);
           localStorage.setItem('user', JSON.stringify(receivedUser));
@@ -283,6 +288,7 @@ export function AuthProvider({ children }) {
       );
       if (sessionRes.data?.success && sessionRes.data?.user) {
         const receivedUser = sessionRes.data.user;
+        queryClient.clear();
         setToken(idToken);
         setUser(receivedUser);
         localStorage.setItem('user', JSON.stringify(receivedUser));
@@ -306,6 +312,7 @@ export function AuthProvider({ children }) {
         return login(email, password);
       }
       const { token: receivedToken, user: receivedUser } = res.data;
+      queryClient.clear();
       setToken(receivedToken);
       setUser(receivedUser);
       localStorage.setItem('token', receivedToken);
