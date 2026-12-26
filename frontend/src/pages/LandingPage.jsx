@@ -154,7 +154,7 @@ export default function LandingPage() {
             title="Key highlights"
             lede="A quick overview of the school and its published information."
           />
-          <div className="landing-highlights-list mt-8 grid gap-4 md:grid-cols-2 lg:gap-5 sm:mt-10">
+          <div className="landing-highlights-list mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:mt-10">
             {loading ? <div className="ps-card p-6 md:col-span-2" role="status" aria-label="Loading school highlights"><div className="ps-skeleton h-5 w-1/3" /><div className="ps-skeleton mt-4 h-4 w-full" /><div className="ps-skeleton mt-3 h-4 w-2/3" /></div> : highlights.map((item) => {
               const Icon = item.icon;
               return (
