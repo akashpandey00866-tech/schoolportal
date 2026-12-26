@@ -116,13 +116,17 @@ function PortalLayout() {
 
   return (
     <div className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
-      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={hideSidebar} />
+      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={hideSidebar || isAdminPage} />
       <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
-        {!hideSidebar && <Sidebar
-          isOpen={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-          onOpenMenu={() => setSidebarOpen(true)}
-        />}
+        {!hideSidebar && (
+          <div className={isAdminPage ? 'hidden lg:block' : ''}>
+            <Sidebar
+              isOpen={sidebarOpen}
+              onClose={() => setSidebarOpen(false)}
+              onOpenMenu={() => setSidebarOpen(true)}
+            />
+          </div>
+        )}
         <main id="workspace" style={{ zoom }} className={`erp-main min-h-0 min-w-0 flex-1 overflow-y-auto ${hideSidebar && pathname !== '/student/attendance' && pathname !== '/teacher/attendance/mark' ? 'pb-6' : 'pb-24 lg:pb-0'}`}>
           {isStudentPage && pathname !== '/student' && <Link to="/student" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Student dashboard</Link>}
           {isTeacherPage && pathname !== '/teacher' && <Link to="/teacher" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Teacher dashboard</Link>}
