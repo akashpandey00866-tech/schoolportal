@@ -14,6 +14,7 @@ const bcrypt = require('bcryptjs');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { sendInvitation } = require('../services/invitationService');
 const { invalidateCache } = require('../middleware/responseCacheMiddleware');
+const { withAcademicNames } = require('../services/academicReferenceService');
 
 async function getTeacherAssignments(user) {
   if (!user.teacherId) return [];
@@ -106,12 +107,13 @@ async function getMyProfile(req, res) {
       }
       if (!snap?.exists) return res.status(404).json({ success: false, message: 'Student profile not found' });
       const student = snap.data();
+      const academicHistory = await withAcademicNames(student.history, { mongo: false });
       const [classDoc, sectionDoc, sessionDoc] = await Promise.all([
         (student.classId || student.currentClassId) ? db.collection(COLLECTIONS.CLASSES).doc(student.classId || student.currentClassId).get() : null,
         (student.sectionId || student.currentSectionId) ? db.collection(COLLECTIONS.SECTIONS).doc(student.sectionId || student.currentSectionId).get() : null,
         (student.sessionId || student.currentSessionId) ? db.collection(COLLECTIONS.ACADEMIC_SESSIONS).doc(student.sessionId || student.currentSessionId).get() : null,
       ]);
-      return res.json({ success: true, data: { ...student, id: snap.id,
+      return res.json({ success: true, data: { ...student, id: snap.id, academicHistory,
         className: classDoc?.data()?.name || null, sectionName: sectionDoc?.data()?.name || null,
         sessionName: sessionDoc?.data()?.name || null, avatarUrl: student.photoUrl || student.avatarUrl || null } });
     }
@@ -139,10 +141,13 @@ async function getMyProfile(req, res) {
       return res.status(404).json({ success: false, message: 'Student profile not found' });
     }
 
+    const academicHistory = await withAcademicNames(student.history, { mongo: true });
+
     return res.json({
       success: true,
       data: {
         ...student,
+        academicHistory,
         id: student._id.toString(),
         fullName: student.fullName || student.name || null,
         email: student.email || req.user.email || null,

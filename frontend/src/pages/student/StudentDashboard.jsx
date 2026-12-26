@@ -25,7 +25,10 @@ import { Card, CardHeader, EmptyState, Badge, dataTone } from '../../components/
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
-export default function StudentDashboard() {
+export default function StudentDashboard({ view = 'overview' }) {
+  const showOverview = view === 'overview';
+  const showMarksheets = view === 'marksheets';
+  const showNotifications = view === 'notifications';
   const { user } = useAuth();
   const [previewResult, setPreviewResult] = useState(null);
   const [readOverrides, setReadOverrides] = useState({});
@@ -51,7 +54,7 @@ export default function StudentDashboard() {
   const { data: schoolSettings } = useSettings();
 
   // Never block the entire dashboard on dashboardLoading if user is already authenticated
-  const isLoading = profileLoading && dashboardLoading && !studentId;
+  const isLoading = !showNotifications && profileLoading && dashboardLoading && !studentId;
 
   const handleMarkNotificationRead = async (id) => {
     try {
@@ -121,7 +124,7 @@ export default function StudentDashboard() {
 
   // Never replace the entire dashboard with an error screen if /dashboard/stats fails;
   // show an inline retry banner instead so Profile, Fees, Attendance, and Marksheets stay visible.
-  if (!studentId && !profileLoading && !dashboardLoading && profileErrorDetails?.response?.status === 404) {
+  if (!showNotifications && !studentId && !profileLoading && !dashboardLoading && profileErrorDetails?.response?.status === 404) {
     return (
       <div className="max-w-5xl">
         <Card>
@@ -137,7 +140,7 @@ export default function StudentDashboard() {
   return (
     <div className="max-w-5xl space-y-5">
       {/* Subtle inline retry banner if /dashboard/stats failed */}
-      {dashboardError && (
+      {showOverview && dashboardError && (
         <div
           className="flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs"
           style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', color: 'var(--e-ink-muted)' }}
@@ -153,10 +156,10 @@ export default function StudentDashboard() {
           </button>
         </div>
       )}
-      {profileError && !profile && <div role="alert">Unable to load your student profile. <button type="button" onClick={() => refetchProfile()}>Retry</button></div>}
+      {showOverview && profileError && !profile && <div role="alert">Unable to load your student profile. <button type="button" onClick={() => refetchProfile()}>Retry</button></div>}
 
       {/* Compact Header Bar with Top-Right Round Profile Avatar */}
-      <header
+      {showOverview && <header
         className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 sm:px-5"
         style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
       >
@@ -188,15 +191,21 @@ export default function StudentDashboard() {
             <span className="text-sm font-bold tracking-wide">{initials}</span>
           )}
         </button>
-      </header>
+      </header>}
+
+      {showMarksheets && <header><p className="erp-eyebrow">Academic records</p><h1 className="erp-title mt-2">My Marksheets</h1><p className="mt-1 text-sm" style={{ color: 'var(--e-ink-muted)' }}>View, download and print your published result.</p></header>}
+      {showNotifications && <header><p className="erp-eyebrow">School updates</p><h1 className="erp-title mt-2">Notifications</h1><p className="mt-1 text-sm" style={{ color: 'var(--e-ink-muted)' }}>Read and manage your recent updates.</p></header>}
 
       {/* Student Profile Drawer / Modal */}
-      {profileOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs" onClick={() => setProfileOpen(false)}>
+      {showOverview && profileOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <button type="button" className="absolute inset-0 h-full w-full" aria-label="Dismiss student profile" onClick={() => setProfileOpen(false)} />
           <div
-            className="w-full max-w-md rounded-2xl border p-5 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Student profile"
+            className="relative w-full max-w-md rounded-2xl border p-5 shadow-xl"
             style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3.5">
@@ -282,7 +291,7 @@ export default function StudentDashboard() {
         </div>
       )}
 
-      {latestResult && (
+      {showMarksheets && latestResult && (
         <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => generateMarksheetPDF(latestResult, schoolSettings, false)}
@@ -302,7 +311,7 @@ export default function StudentDashboard() {
           )}
 
       {/* Overview metrics */}
-      <section aria-label="Account overview" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {showOverview && <section aria-label="Account overview" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Card padded className="flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
@@ -343,6 +352,7 @@ export default function StudentDashboard() {
               {attendancePct === null ? 'Pending' : Number(attendancePct) >= 75 ? 'On track' : 'Watch'}
             </Badge>}
           </div>
+          <Link to="/student/attendance" className="mt-3 inline-block text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View attendance →</Link>
         </Card>
 
         <Card padded>
@@ -354,12 +364,16 @@ export default function StudentDashboard() {
           <p className="mt-1 text-[11px]" style={{ color: 'var(--e-ink-muted)' }}>
             {notificationsError ? <button type="button" onClick={() => refetchNotifications()}>Retry</button> : !notificationsLoading && `${safeNotifications.length} recent notification(s)`}
           </p>
+          <Link to="/student/notifications" className="mt-3 inline-block text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View notifications →</Link>
         </Card>
-      </section>
+      </section>}
 
       {/* Notifications */}
-      {notificationActionError && <div role="alert">{notificationActionError}</div>}
-      {safeNotifications.length > 0 && (
+      {showNotifications && notificationActionError && <div role="alert">{notificationActionError}</div>}
+      {showNotifications && notificationsLoading && <div role="status">Loading notifications…</div>}
+      {showNotifications && notificationsError && <div role="alert">Unable to load notifications. <button type="button" onClick={() => refetchNotifications()}>Retry</button></div>}
+      {showNotifications && !notificationsLoading && !notificationsError && safeNotifications.length === 0 && <Card><EmptyState icon={Bell} title="No notifications yet">School updates will appear here.</EmptyState></Card>}
+      {showNotifications && safeNotifications.length > 0 && (
         <Card>
           <CardHeader
             title={
@@ -369,7 +383,7 @@ export default function StudentDashboard() {
             }
           />
           <ul className="px-4 pb-1">
-            {safeNotifications.slice(0, 5).map((n) => (
+            {safeNotifications.map((n) => (
               <li
                 key={n.id}
                 className="flex items-start justify-between gap-3 py-2.5"
@@ -400,7 +414,7 @@ export default function StudentDashboard() {
       )}
 
       {/* Latest published result */}
-      {latestResult ? (
+      {showMarksheets && (latestResult ? (
         <Card>
           <CardHeader
             title={
@@ -492,14 +506,14 @@ export default function StudentDashboard() {
             by the administration, your marksheet will appear here for download.
           </EmptyState>
         </Card>
-      )}
+      ))}
 
-      <MarksheetModal
+      {showMarksheets && <MarksheetModal
         isOpen={Boolean(previewResult)}
         result={previewResult}
         schoolSettings={schoolSettings}
         onClose={() => setPreviewResult(null)}
-      />
+      />}
     </div>
   );
 }

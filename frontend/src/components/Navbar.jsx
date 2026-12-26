@@ -23,7 +23,7 @@ const PORTALS = {
   result_publication: { name: 'Result Publication', route: '/publication', icon: Award }
 };
 
-export default function Navbar({ onToggleSidebar }) {
+export default function Navbar({ onToggleSidebar, hideNavigation = false }) {
   const { user, activePortal, switchPortal, logout } = useAuth();
   const { data: settings } = useSettings();
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -82,14 +82,14 @@ export default function Navbar({ onToggleSidebar }) {
   return (
     <header className="erp-topbar sticky top-0 z-30 flex h-16 items-center justify-between gap-3 px-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-2.5">
-        <button
+        {!hideNavigation && <button
           type="button"
           onClick={onToggleSidebar}
           className="erp-icon-btn lg:hidden"
           aria-label="Open navigation"
         >
           <Menu className="h-5 w-5" />
-        </button>
+        </button>}
 
         <div
           className="grid h-9 w-9 shrink-0 place-items-center rounded-lg"

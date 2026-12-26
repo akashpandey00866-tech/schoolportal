@@ -16,6 +16,7 @@ const {
 } = require('../services/calculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
 const { findStudentsByIds, studentMatchesScope, effectiveSectionId, effectiveSessionId } = require('../services/studentMembershipService');
+const { withAcademicNames } = require('../services/academicReferenceService');
 
 async function getTeacherAssignments(user) {
   if (!user.teacherId) return [];
@@ -152,7 +153,8 @@ async function getResults(req, res) {
         return (a.studentName || '').localeCompare(b.studentName || '');
       });
 
-      return res.json({ success: true, count: results.length, data: teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results });
+      const data = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : (req.user.role === 'student' && !req.user.isOwner ? await withAcademicNames(results, { mongo: true }) : results);
+      return res.json({ success: true, count: results.length, data });
     }
 
     let query = db.collection(COLLECTIONS.RESULTS);
@@ -187,7 +189,8 @@ async function getResults(req, res) {
       return (a.studentName || '').localeCompare(b.studentName || '');
     });
 
-    return res.json({ success: true, count: results.length, data: teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results });
+    const data = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : (req.user.role === 'student' && !req.user.isOwner ? await withAcademicNames(results, { mongo: false }) : results);
+    return res.json({ success: true, count: results.length, data });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }

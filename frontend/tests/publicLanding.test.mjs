@@ -109,7 +109,7 @@ test('mobile portal navigation and profile use the shared theme', async () => {
   await page.close();
 });
 
-test('student dashboard shows complete fee summary, newest result and half-day attendance', async () => {
+test('student dashboard separates overview and marksheets without losing existing details', async () => {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   const user = { id: 'student-user', studentId: 'student-1', role: 'student', fullName: 'Test Student' };
   await page.addInitScript(value => { localStorage.setItem('token', 'test-token'); localStorage.setItem('user', JSON.stringify(value)); localStorage.setItem('active_portal', 'student'); }, user);
@@ -125,10 +125,17 @@ test('student dashboard shows complete fee summary, newest result and half-day a
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
   });
   await page.goto(`${baseUrl}/student`, { waitUntil: 'domcontentloaded' });
-  await page.getByText('95%').waitFor();
+  await page.getByRole('link', { name: /Overview & Profile/ }).click();
+  await page.getByText('₹4,000 due').waitFor();
   assert.equal(await page.getByText('₹4,000 due').count(), 1);
   assert.equal(await page.getByText('50.0%').count(), 1);
   assert.equal(await page.getByText('1 / 2 records present').count(), 1);
+  assert.equal(await page.getByText('95%').count(), 0);
+  await page.getByRole('link', { name: /Student dashboard/ }).click();
+  await page.getByRole('link', { name: /My Marksheets/ }).click();
+  await page.getByText('95%').waitFor();
+  assert.equal(await page.getByText('₹4,000 due').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /Download marksheet/ }).count(), 1);
   await page.close();
 });
 

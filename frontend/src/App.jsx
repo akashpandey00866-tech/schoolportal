@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 
@@ -76,6 +76,7 @@ const TeacherAttendanceReports = lazy(() => import('./attendance/pages/teacher/T
 
 // Student Pages
 const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'));
+const StudentHome = lazy(() => import('./pages/student/StudentHome'));
 const StudentHistory = lazy(() => import('./pages/student/StudentHistory'));
 const StudentFeeDetails = lazy(() => import('./pages/student/StudentFeeDetails'));
 const StudentOnlinePayments = lazy(() => import('./pages/student/StudentOnlinePayments'));
@@ -93,6 +94,7 @@ function PortalLayout() {
   const { isAuthenticated, loading } = useAuth();
   const { pathname } = useLocation();
   const isAdminPage = pathname === '/admin' || pathname.startsWith('/admin/');
+  const isStudentPage = pathname === '/student' || pathname.startsWith('/student/');
 
   if (loading) {
     return (
@@ -111,14 +113,15 @@ function PortalLayout() {
 
   return (
     <div className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
-      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={isStudentPage} />
       <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
-        <Sidebar
+        {!isStudentPage && <Sidebar
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           onOpenMenu={() => setSidebarOpen(true)}
-        />
-        <main id="workspace" className="erp-main min-h-0 min-w-0 flex-1 overflow-y-auto pb-24 lg:pb-0">
+        />}
+        <main id="workspace" className={`erp-main min-h-0 min-w-0 flex-1 overflow-y-auto ${isStudentPage && pathname !== '/student/attendance' ? 'pb-6' : 'pb-24 lg:pb-0'}`}>
+          {isStudentPage && pathname !== '/student' && <Link to="/student" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Student dashboard</Link>}
           <Outlet />
         </main>
       </div>
@@ -250,11 +253,13 @@ export default function App() {
 
               {/* Student Portal */}
               <Route path="/student" element={<ProtectedRoute allowedRoles={['student']} />}>
-                <Route index element={<StudentDashboard />} />
+                <Route index element={<StudentHome />} />
+                <Route path="overview" element={<StudentDashboard view="overview" />} />
+                <Route path="notifications" element={<StudentDashboard view="notifications" />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />
                 <Route path="attendance" element={attendancePage(<StudentAttendance />)} />
-                <Route path="marksheets" element={<StudentDashboard />} />
+                <Route path="marksheets" element={<StudentDashboard view="marksheets" />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>
 
