@@ -201,7 +201,7 @@ export default function TeacherDashboard() {
 
       {/* Compact 3-column horizontal KPI cards */}
       <section aria-label="Teacher overview" className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Card className="p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1">
             <span className="erp-stat-label text-[10px] sm:text-xs">Classes</span>
             <BookOpen className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-pine)' }} />
@@ -215,7 +215,7 @@ export default function TeacherDashboard() {
           </Link>
         </Card>
 
-        <Card className="p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1">
             <span className="erp-stat-label text-[10px] sm:text-xs">Submitted</span>
             <Clock className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-brass-ink)' }} />
@@ -229,7 +229,7 @@ export default function TeacherDashboard() {
           </Link>
         </Card>
 
-        <Card className="p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1">
             <span className="erp-stat-label text-[10px] sm:text-xs">Needs Fix</span>
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-warning)' }} />

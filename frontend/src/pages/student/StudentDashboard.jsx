@@ -312,7 +312,7 @@ export default function StudentDashboard({ view = 'overview' }) {
 
       {/* Overview metrics: minimum 3 cards horizontally on mobile & desktop */}
       {showOverview && <section aria-label="Account overview" className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Card className="flex flex-col justify-between p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div>
             <div className="flex items-center justify-between gap-1">
               <span className="erp-stat-label text-[10px] sm:text-xs">Fee summary</span>
@@ -338,7 +338,7 @@ export default function StudentDashboard({ view = 'overview' }) {
           </div>
         </Card>
 
-        <Card className="p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1">
             <span className="erp-stat-label text-[10px] sm:text-xs">Attendance</span>
             <Calendar className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-pine)' }} />
@@ -355,7 +355,7 @@ export default function StudentDashboard({ view = 'overview' }) {
           <Link to="/student/attendance" className="mt-2 inline-block text-[10px] sm:text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>View →</Link>
         </Card>
 
-        <Card className="p-2.5 sm:p-4">
+        <Card className="flex h-full flex-col justify-between p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1">
             <span className="erp-stat-label text-[10px] sm:text-xs">Notifications</span>
             <Bell className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" style={{ color: 'var(--e-warning)' }} />
