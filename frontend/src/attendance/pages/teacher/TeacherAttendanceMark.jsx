@@ -31,7 +31,6 @@ export default function TeacherAttendanceMark() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [classes, setClasses] = useState([]);
-  const [assignments, setAssignments] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -94,15 +93,12 @@ export default function TeacherAttendanceMark() {
 
   const loadReferenceData = async () => {
     try {
-      const [clRes, seRes, suRes, assignmentsRes] = await Promise.all([
+      const [clRes, seRes, suRes] = await Promise.all([
         api.get('/classes'),
         api.get('/sessions'),
         api.get('/subjects'),
-        user?.role === 'teacher' && !user?.isOwner ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
       ]);
-      const assigned = assignmentsRes?.data?.data || [];
-      setAssignments(assigned);
-      setClasses((clRes.data.data || []).filter(item => !assignmentsRes || assigned.some(assignment => String(assignment.classId) === String(item.id))));
+      setClasses(clRes.data.data || []);
       setSessions(seRes.data.data || []);
       setSubjects(suRes.data.data || []);
       const activeSessions = (seRes.data.data || []).filter(s => s.isActive);
@@ -117,9 +113,8 @@ export default function TeacherAttendanceMark() {
 
   const loadSections = async (classId) => {
     try {
-      const res = await api.get('/sections', { params: { classId, isActive: 'true' } });
-      const matching = assignments.filter(assignment => String(assignment.classId) === String(classId));
-      setSections((res.data.data || []).filter(section => user?.role !== 'teacher' || user?.isOwner || matching.some(assignment => !assignment.sectionId || String(assignment.sectionId) === String(section.id))));
+      const res = await api.get('/attendance/sections', { params: { classId } });
+      setSections(res.data.data || []);
     } catch (e) {
       setSections([]);
     }

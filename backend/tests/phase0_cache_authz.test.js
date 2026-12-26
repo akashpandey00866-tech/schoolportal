@@ -155,6 +155,66 @@ describe('Phase 0 cache isolation and route authorization', () => {
     assert.equal((await results.doc('scope_published').get()).data().workflowStatus, 'PUBLISHED');
   });
 
+  test('different students retain their own marks through calculation, draft and submission', async () => {
+    const sessionId = 'result_scope_session';
+    const subjects = await db.collection(COLLECTIONS.SUBJECTS).where('classId', '==', 'class_10').get();
+    assert.ok(subjects.docs.length > 0);
+    const subjectId = subjects.docs[0].id;
+    const teacherRef = db.collection(COLLECTIONS.TEACHERS).doc('tch_001');
+    const originalAssignments = (await teacherRef.get()).data().assignedClasses;
+    await teacherRef.update({ assignedClasses: originalAssignments.filter(a => a.subjectId === subjectId) });
+    for (const [id, name] of [['result_student_a', 'Result Student A'], ['result_student_b', 'Result Student B']]) {
+      await db.collection(COLLECTIONS.STUDENTS).doc(id).set({ fullName: name, enrollmentNumber: id, currentClassId: 'class_10', currentSectionId: 'sec_10_A', currentSessionId: sessionId, status: 'active' });
+    }
+    const marks = await request('/api/marks/bulk', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: null, sessionId, subjectId, examType: 'FINAL', entries: [
+      { studentId: 'result_student_a', theoryMarks: 20, practicalMarks: 5 },
+      { studentId: 'result_student_b', theoryMarks: 60, practicalMarks: 5 },
+    ] } });
+    assert.equal(marks.status, 200, JSON.stringify(await marks.clone().json()));
+    const savedMarks = (await marks.json()).data;
+    assert.ok(savedMarks.every(mark => mark.sectionId === 'sec_10_A'));
+    await db.collection(COLLECTIONS.MARKS).doc(savedMarks[0].id).update({ sectionId: null });
+    const legacyMarks = await (await request(`/api/marks?classId=class_10&sectionId=sec_10_A&sessionId=${sessionId}&subjectId=${subjectId}&examType=FINAL`, { token: teacherToken })).json();
+    assert.equal(legacyMarks.data.length, 2);
+    await db.collection(COLLECTIONS.MARKS).doc('result_absent_periodic').set({ studentId: 'result_student_a', classId: 'class_10', sectionId: 'sec_10_A', sessionId, subjectId, examType: 'ST1', isAbsent: true, theoryMarks: 0 });
+    await db.collection(COLLECTIONS.STUDENTS).doc('result_student_other_section').set({ fullName: 'Other Section', currentClassId: 'class_10', currentSectionId: 'sec_10_B', currentSessionId: sessionId, status: 'active' });
+    const denied = await request('/api/marks/bulk', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sessionId, subjectId, examType: 'FINAL', entries: [{ studentId: 'result_student_other_section', theoryMarks: 10, practicalMarks: 5 }] } });
+    assert.equal(denied.status, 403);
+    const calcRes = await request('/api/results/calculate', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sessionId } });
+    assert.equal(calcRes.status, 200);
+    const calculated = (await calcRes.json()).data;
+    assert.equal(calculated.length, 2);
+    const first = calculated.find(r => r.studentId === 'result_student_a');
+    const second = calculated.find(r => r.studentId === 'result_student_b');
+    assert.ok(first && second);
+    assert.equal(first.subjectResults.find(s => s.subjectId === subjectId).finalTheoryMarks, 20);
+    assert.equal(first.subjectResults.find(s => s.subjectId === subjectId).isAbsent, false);
+    assert.equal(second.subjectResults.find(s => s.subjectId === subjectId).finalTheoryMarks, 60);
+    assert.ok(first.subjectResults.every(s => s.subjectId === subjectId));
+    assert.equal(first.percentage, undefined);
+    const deniedDraft = await request('/api/results/save-draft', { token: teacherToken, method: 'POST', body: { results: calculated } });
+    assert.equal(deniedDraft.status, 403);
+    const savedRes = await request('/api/results/calculate-save', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sessionId } });
+    assert.equal(savedRes.status, 200);
+    const saved = (await (await request(`/api/results?classId=class_10&sessionId=${sessionId}`, { token: teacherToken })).json()).data;
+    assert.ok(saved.every(row => row.subjectResults.every(subject => subject.subjectId === subjectId) && row.percentage === undefined));
+    const detail = await (await request(`/api/results/${saved[0].id}`, { token: teacherToken })).json();
+    assert.ok(detail.data.subjectResults.every(subject => subject.subjectId === subjectId));
+    assert.equal(detail.data.grandTotalObtained, undefined);
+    const otherSubject = subjects.docs.find(doc => doc.id !== subjectId);
+    if (otherSubject) {
+      const deniedOtherSubject = await request(`/api/marks?classId=class_10&subjectId=${otherSubject.id}`, { token: teacherToken });
+      assert.equal(deniedOtherSubject.status, 403);
+    }
+    const submitted = await request('/api/results/submit', { token: teacherToken, method: 'POST', body: { resultIds: saved.map(r => r.id) } });
+    assert.equal(submitted.status, 200);
+    const adminList = await (await request(`/api/results?classId=class_10&sessionId=${sessionId}&workflowStatus=SUBMITTED`, { token: ownerToken })).json();
+    assert.equal(adminList.data.length, 2);
+    const locked = await request('/api/results/calculate-save', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sessionId } });
+    assert.equal(locked.status, 409);
+    await teacherRef.update({ assignedClasses: originalAssignments });
+  });
+
   test('teachers cannot access or promote students in another section', async () => {
     await db.collection(COLLECTIONS.STUDENTS).doc('other_section_student').set({ fullName: 'Other', currentClassId: 'class_10', currentSectionId: 'sec_10_B', status: 'active' });
     const profile = await request('/api/students/other_section_student', { token: teacherToken });
@@ -221,46 +281,52 @@ describe('Phase 0 cache isolation and route authorization', () => {
     assert.ok(body.data.every((fee) => String(fee.studentId) === 'std_002'));
   });
 
-  test('teacher attendance list and history are limited to assigned class/section pairs', async () => {
+  test('teachers may access all attendance while student membership remains enforced', async () => {
     const listRes = await request('/api/attendance', { token: teacherToken });
     assert.strictEqual(listRes.status, 200);
     const list = await listRes.json();
     assert.ok(list.data.length > 0, 'assigned attendance should remain accessible');
-    assert.ok(list.data.every((row) => row.classId === 'class_10' && row.sectionId === 'sec_10_A'));
-    assert.ok(!list.data.some((row) => row.id === 'phase0_other_section' || row.id === 'phase0_other_class'));
+    assert.ok(list.data.some((row) => row.id === 'phase0_other_section'));
+    assert.ok(list.data.some((row) => row.id === 'phase0_other_class'));
 
     const wrongSection = await request('/api/attendance?classId=class_10&sectionId=sec_10_B', { token: teacherToken });
-    assert.strictEqual(wrongSection.status, 403);
+    assert.strictEqual(wrongSection.status, 200);
     const wrongClass = await request('/api/attendance?classId=class_other', { token: teacherToken });
-    assert.strictEqual(wrongClass.status, 403);
+    assert.strictEqual(wrongClass.status, 200);
 
     const history = await request('/api/attendance/history?classId=class_10&sectionId=sec_10_B&date=2026-01-05', { token: teacherToken });
-    assert.strictEqual(history.status, 403);
+    assert.strictEqual(history.status, 200);
     const report = await request('/api/attendance/reports?type=daily&classId=class_10&sectionId=sec_10_B&fromDate=2026-01-01&toDate=2026-01-31', { token: teacherToken });
-    assert.strictEqual(report.status, 403);
+    assert.strictEqual(report.status, 200);
     const write = await request('/api/attendance', {
       token: teacherToken,
       method: 'POST',
       body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'std_001', status: 'PRESENT' }] },
     });
     assert.strictEqual(write.status, 403);
+    const valid = await request('/api/attendance', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'PRESENT' }] } });
+    assert.equal(valid.status, 200);
+    const update = await request('/api/attendance', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'ABSENT', remarks: 'Updated by teacher' }] } });
+    assert.equal(update.status, 200);
+    const studentWrite = await request('/api/attendance', { token: studentToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'PRESENT' }] } });
+    assert.equal(studentWrite.status, 403);
   });
 
-  test('teacher history rows show recorded student, remark and marker without leaking other sections', async () => {
+  test('teacher history rows show recorded student, remark and marker', async () => {
     const res = await request('/api/attendance?format=rows&date=2026-01-05', { token: teacherToken });
     assert.equal(res.status, 200);
     const body = await res.json();
     const student = (await db.collection(COLLECTIONS.STUDENTS).doc('std_001').get()).data();
-    assert.equal(body.data.length, 1);
-    assert.equal(body.data[0].studentName, student.fullName);
-    assert.equal(body.data[0].enrollmentNumber, student.enrollmentNumber);
-    assert.equal(body.data[0].remarks, 'Arrived on time');
-    assert.equal(body.data[0].markedByEmail, 'ramesh.gupta@school.edu');
+    const row = body.data.find(entry => entry.studentName === student.fullName);
+    assert.ok(row);
+    assert.equal(row.enrollmentNumber, student.enrollmentNumber);
+    assert.equal(row.remarks, 'Arrived on time');
+    assert.equal(row.markedByEmail, 'ramesh.gupta@school.edu');
     const filtered = await (await request('/api/attendance?format=rows&date=2026-01-05&status=ABSENT', { token: teacherToken })).json();
-    assert.equal(filtered.data.length, 0);
+    assert.ok(filtered.data.every(entry => entry.status === 'ABSENT'));
   });
 
-  test('teacher attendance export contains only assigned class/section records', async () => {
+  test('teacher attendance export includes other classes and sections', async () => {
     const res = await request('/api/attendance/export/excel', { token: teacherToken });
     assert.strictEqual(res.status, 200);
     const workbook = new ExcelJS.Workbook();
@@ -271,6 +337,6 @@ describe('Phase 0 cache isolation and route authorization', () => {
       if (rowNumber > 1) exported.push({ classId: row.getCell(2).value, sectionId: row.getCell(3).value });
     });
     assert.ok(exported.length > 0);
-    assert.ok(exported.every((row) => row.classId === 'class_10' && row.sectionId === 'sec_10_A'));
+    assert.ok(exported.some((row) => row.classId === 'class_10' && row.sectionId === 'sec_10_B'));
   });
 });

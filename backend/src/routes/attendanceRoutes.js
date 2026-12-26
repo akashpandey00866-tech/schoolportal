@@ -1,5 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const Section = require('../models/Section');
+const { db, COLLECTIONS } = require('../config/firebase');
+const { isMongoConnected } = require('../config/database');
 const authenticate = require('../middleware/authMiddleware');
 const { requireTeacherOrAdmin, requireRoles, requireTeacher } = require('../middleware/roleMiddleware');
 const {
@@ -16,6 +19,24 @@ const {
 
 router.use(authenticate);
 
+// Dedicated attendance lookup: do not broaden the general /sections API,
+// which continues to enforce academic class assignments.
+router.get('/sections', requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const classId = String(req.query.classId || '').trim();
+    if (!classId) return res.status(400).json({ success: false, message: 'classId is required.' });
+    if (isMongoConnected()) {
+      if (!/^[a-f0-9]{24}$/i.test(classId)) return res.status(400).json({ success: false, message: 'Invalid classId.' });
+      const docs = await Section.find({ classId, isActive: { $ne: false } }).sort({ name: 1 });
+      return res.json({ success: true, data: docs.map(doc => doc.toJSON()) });
+    }
+    const snap = await db.collection(COLLECTIONS.SECTIONS).where('classId', '==', classId).get();
+    return res.json({ success: true, data: snap.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(section => section.isActive !== false) });
+  } catch (_) {
+    return res.status(500).json({ success: false, message: 'Could not load attendance sections.' });
+  }
+});
+
 // Teacher-only endpoints
 router.get('/dashboard/stats', requireTeacher, getTeacherDashboardStats);
 router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
@@ -29,7 +50,7 @@ router.get('/reports', requireRoles('super_admin', 'admin', 'teacher'), getAtten
 router.get('/assigned-classes', requireTeacher, getTeacherAssignedClasses);
 router.get('/by-subject', requireTeacher, getAttendanceBySubject);
 
-// Teacher & Admin write (Teacher restricted to assigned classes/sections in controller)
+// Teacher & Admin write; student membership is still validated by the controller.
 router.post('/', requireTeacherOrAdmin, markAttendance);
 
 // Export endpoints

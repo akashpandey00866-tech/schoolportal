@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { queryClient } from '../../queryClient.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import MarksheetModal from '../../components/MarksheetModal';
@@ -9,6 +10,7 @@ import {
   CardHeader,
   EmptyState,
   InlineNote,
+  InlineError,
   Spinner,
 } from '../../components/erp/ErpUI';
 import {
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 
 export default function TeacherResultsReview() {
+  const { user } = useAuth();
   const [classes, setClasses] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [selectedClass, setSelectedClass] = useState('');
@@ -33,18 +36,24 @@ export default function TeacherResultsReview() {
   const [loading, setLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [previewResult, setPreviewResult] = useState(null);
+  const [error, setError] = useState('');
+  const requestSequence = useRef(0);
 
   useEffect(() => {
     async function loadMeta() {
       try {
-        const [cRes, sesRes, setRes] = await Promise.all([
+        const teacherScoped = user?.role === 'teacher' && !user?.isOwner;
+        const [cRes, sesRes, setRes, assignmentRes] = await Promise.all([
           api.get('/classes'),
           api.get('/sessions'),
           api.get('/settings'),
+          teacherScoped ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
         ]);
-        if (cRes.data.success && cRes.data.data.length > 0) {
-          setClasses(cRes.data.data);
-          setSelectedClass(cRes.data.data[0].id);
+        if (cRes.data.success) {
+          const assignments = teacherScoped ? (assignmentRes?.data?.data || []) : null;
+          const available = assignments ? cRes.data.data.filter(c => assignments.some(a => a.subjectId && String(a.classId?._id || a.classId?.id || a.classId) === String(c.id))) : cRes.data.data;
+          setClasses(available);
+          setSelectedClass(available[0]?.id || '');
         }
         if (sesRes.data.success) {
           setSessions(sesRes.data.data);
@@ -53,50 +62,55 @@ export default function TeacherResultsReview() {
         }
         if (setRes.data.success) setSchoolSettings(setRes.data.data);
       } catch (err) {
-        console.error(err);
+        setError(err.response?.data?.message || 'Could not load classes and sessions.');
       }
     }
     loadMeta();
-  }, []);
+  }, [user?.role, user?.isOwner]);
 
   const fetchResults = async () => {
     if (!selectedClass) return;
+    const requestId = ++requestSequence.current;
     try {
       setLoading(true);
+      setError('');
       const res = await api.get('/results', {
         params: {
           classId: selectedClass,
           sessionId: selectedSession || undefined,
         },
       });
-      if (res.data.success) {
+      if (res.data.success && requestId === requestSequence.current) {
         setResults(res.data.data);
         setSelectedIds([]);
       }
     } catch (err) {
-      console.error(err);
+      if (requestId === requestSequence.current) {
+        setResults([]);
+        setError(err.response?.data?.message || 'Could not load results.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (selectedClass) fetchResults();
+    return () => { requestSequence.current += 1; };
   }, [selectedClass, selectedSession]);
 
   const handleCalculate = async () => {
     if (!selectedClass) return;
     try {
       setLoading(true);
-      const res = await api.post('/results/calculate', {
+      const res = await api.post('/results/calculate-save', {
         classId: selectedClass,
         sessionId: selectedSession,
       });
       if (res.data.success) {
-        await api.post('/results/save-draft', { results: res.data.data });
         await queryClient.invalidateQueries({ queryKey: ['dashboard', 'teacher'] });
-        alert(`Calculated results for ${res.data.count} student(s)!`);
-        fetchResults();
+        alert(res.data.message || 'Results calculated and saved.');
+        await fetchResults();
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Error running calculation.');
@@ -125,12 +139,12 @@ export default function TeacherResultsReview() {
 
     try {
       setLoading(true);
-      await api.post('/results/submit', { resultIds: idsToSubmit });
+      const response = await api.post('/results/submit', { resultIds: idsToSubmit });
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'teacher'] });
-      alert(`Submitted ${idsToSubmit.length} result(s) to Admin for verification!`);
-      fetchResults();
+      alert(response.data.message || 'Results submitted for verification.');
+      await fetchResults();
     } catch (err) {
-      alert('Failed to submit results.');
+      alert(err.response?.data?.message || 'Failed to submit results.');
     } finally {
       setLoading(false);
     }
@@ -150,6 +164,7 @@ export default function TeacherResultsReview() {
           <>
             <button
               onClick={handleCalculate}
+              disabled={loading || !selectedClass || !selectedSession}
               className="erp-btn erp-btn-ghost"
             >
               <Calculator className="w-3.5 h-3.5" />
@@ -157,7 +172,7 @@ export default function TeacherResultsReview() {
             </button>
             <button
               onClick={handleSubmitToAdmin}
-              disabled={results.length === 0}
+              disabled={loading || results.length === 0}
               className="erp-btn erp-btn-primary"
             >
               <Send className="w-3.5 h-3.5" />
@@ -166,6 +181,9 @@ export default function TeacherResultsReview() {
           </>
         }
       />
+
+      {error && <InlineError>{error}</InlineError>}
+      {user?.role === 'teacher' && !user?.isOwner && <InlineNote tone="info">Only marks for your assigned subjects are shown. Combined scores and full marksheets are available to administrators.</InlineNote>}
 
       {rejectedCount > 0 && (
         <InlineNote tone="negative">
@@ -186,7 +204,7 @@ export default function TeacherResultsReview() {
         <div className="flex flex-wrap items-center gap-3">
           <select
             value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
+            onChange={(e) => { requestSequence.current += 1; setResults([]); setSelectedIds([]); setSelectedClass(e.target.value); }}
             className="erp-input w-auto"
           >
             {classes.map((c) => (
@@ -198,7 +216,7 @@ export default function TeacherResultsReview() {
 
           <select
             value={selectedSession}
-            onChange={(e) => setSelectedSession(e.target.value)}
+            onChange={(e) => { requestSequence.current += 1; setResults([]); setSelectedIds([]); setSelectedSession(e.target.value); }}
             className="erp-input w-auto"
           >
             {sessions.map((s) => (
@@ -250,6 +268,7 @@ export default function TeacherResultsReview() {
                     <td>
                       <input
                         type="checkbox"
+                        disabled={!['DRAFT', 'REJECTED'].includes(r.workflowStatus)}
                         checked={selectedIds.includes(r.id)}
                         onChange={() => handleToggleSelect(r.id)}
                         className="rounded"
@@ -263,19 +282,20 @@ export default function TeacherResultsReview() {
                       </span>
                     </td>
                     <td className="text-center font-bold" style={{ color: 'var(--e-ink)' }}>
-                      {r.grandTotalObtained} / {r.grandTotalMax}
+                      {r.subjectRestricted ? (r.subjectResults?.length ? r.subjectResults.map(s => <div key={s.subjectId}>{s.subjectName}: {s.obtainedTotal} / {s.maxTotal}</div>) : 'No assigned subject marks') : `${r.grandTotalObtained} / ${r.grandTotalMax}`}
                     </td>
                     <td className="text-center font-mono font-bold" style={{ color: 'var(--e-positive)' }}>
-                      {r.percentage}%
+                      {r.subjectRestricted ? '—' : `${r.percentage}%`}
                     </td>
                     <td className="text-center font-bold">
-                      {r.rank ? `#${r.rank}` : '-'}
+                      {!r.subjectRestricted && r.rank ? `#${r.rank}` : '-'}
                     </td>
                     <td className="text-center">
-                      <StatusBadge status={r.overallStatus} />
+                      {r.subjectRestricted ? '—' : <StatusBadge status={r.overallStatus} />}
                     </td>
                     <td className="text-center">
                       <StatusBadge status={r.workflowStatus} />
+                      {r.workflowStatus === 'REJECTED' && r.subjectRestricted && <p className="text-xs mt-1">Ask an administrator for subject-specific feedback.</p>}
                       {r.workflowStatus === 'REJECTED' && r.rejectionReason && (
                         <p className="text-[10px] font-semibold mt-0.5" style={{ color: 'var(--e-negative)' }} title={r.rejectionReason}>
                           Reason: {r.rejectionReason}
@@ -285,6 +305,7 @@ export default function TeacherResultsReview() {
                     <td className="text-right">
                       <button
                         onClick={() => setPreviewResult(r)}
+                        disabled={r.subjectRestricted}
                         className="erp-icon-btn"
                         title="Preview Marksheet"
                       >

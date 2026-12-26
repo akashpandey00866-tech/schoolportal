@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { ArrowUpRight, CheckSquare, Square, Users, Send, CheckCircle2 } from 'lucide-react';
 
 export default function TeacherPromotionRequest() {
+  const { user } = useAuth();
   const [classes, setClasses] = useState([]);
+  const [sourceClasses, setSourceClasses] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [students, setStudents] = useState([]);
 
@@ -19,13 +22,18 @@ export default function TeacherPromotionRequest() {
   useEffect(() => {
     async function loadMeta() {
       try {
-        const [cRes, sRes] = await Promise.all([
+        const teacherScoped = user?.role === 'teacher' && !user?.isOwner;
+        const [cRes, sRes, assignmentsRes] = await Promise.all([
           api.get('/classes'),
-          api.get('/sessions')
+          api.get('/sessions'),
+          teacherScoped ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
         ]);
         if (cRes.data.success && cRes.data.data.length > 0) {
           setClasses(cRes.data.data);
-          setCurrentClassId(cRes.data.data[0].id);
+          const assignments = teacherScoped ? (assignmentsRes?.data?.data || []) : null;
+          const allowed = assignments ? cRes.data.data.filter(c => assignments.some(a => String(a.classId?._id || a.classId?.id || a.classId) === String(c.id))) : cRes.data.data;
+          setSourceClasses(allowed);
+          setCurrentClassId(allowed[0]?.id || '');
           if (cRes.data.data.length > 1) {
             setTargetClassId(cRes.data.data[1].id);
           }
@@ -39,7 +47,7 @@ export default function TeacherPromotionRequest() {
       }
     }
     loadMeta();
-  }, []);
+  }, [user?.role, user?.isOwner]);
 
   useEffect(() => {
     if (!currentClassId) return;
@@ -130,7 +138,7 @@ export default function TeacherPromotionRequest() {
               onChange={(e) => setCurrentClassId(e.target.value)}
               className="w-full text-xs p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
             >
-              {classes.map(c => (
+              {sourceClasses.map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import {
   PageHeader,
   Card,
@@ -29,6 +30,7 @@ const EXAM_TYPES = [
 ];
 
 export default function MarksEntrySheet() {
+  const { user } = useAuth();
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -48,26 +50,34 @@ export default function MarksEntrySheet() {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [assignments, setAssignments] = useState(null);
 
   // 1. Fetch metadata on mount
   useEffect(() => {
     async function loadMeta() {
       try {
-        const [cRes, sRes, sesRes] = await Promise.all([
+        const teacherScoped = user?.role === 'teacher' && !user?.isOwner;
+        const [cRes, sRes, sesRes, assignmentRes] = await Promise.all([
           api.get('/classes'),
           api.get('/subjects'),
           api.get('/sessions'),
+          teacherScoped ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
         ]);
 
-        if (cRes.data.success && cRes.data.data.length > 0) {
-          setClasses(cRes.data.data);
-          setSelectedClass(cRes.data.data[0].id);
-          setSelectedSection(cRes.data.data[0].sectionsList[0]?.id || '');
+        const teacherAssignments = teacherScoped ? (assignmentRes?.data?.data || []) : null;
+        setAssignments(teacherAssignments);
+        const permittedClasses = teacherAssignments
+          ? (cRes.data.data || []).filter(c => teacherAssignments.some(a => String(a.classId?._id || a.classId?.id || a.classId) === String(c.id)))
+          : (cRes.data.data || []);
+
+        if (cRes.data.success) {
+          setClasses(permittedClasses);
+          setSelectedClass(permittedClasses[0]?.id || '');
+          setSelectedSection('');
         }
 
         if (sRes.data.success && sRes.data.data.length > 0) {
           setSubjects(sRes.data.data);
-          setSelectedSubject(sRes.data.data[0].id);
         }
 
         if (sesRes.data.success) {
@@ -76,29 +86,51 @@ export default function MarksEntrySheet() {
           if (activeSes) setSelectedSession(activeSes.id);
         }
       } catch (err) {
-        console.error(err);
+        setErrorMsg(err.response?.data?.message || 'Could not load classes, subjects or sessions.');
       }
     }
     loadMeta();
-  }, []);
+  }, [user?.role, user?.isOwner]);
+
+  const availableSubjects = subjects.filter((s) => {
+    const classId = String(s.classId?._id || s.classId?.id || s.classId || '');
+    if (classId !== String(selectedClass)) return false;
+    if (!assignments) return true;
+    return assignments.some(a => String(a.classId?._id || a.classId?.id || a.classId) === String(selectedClass) &&
+      String(a.subjectId?._id || a.subjectId?.id || a.subjectId || '') === String(s.id));
+  });
+
+  useEffect(() => {
+    if (!availableSubjects.some(subject => subject.id === selectedSubject)) {
+      setSelectedSubject(availableSubjects[0]?.id || '');
+    }
+  }, [selectedClass, subjects, assignments]);
 
   // 2. Fetch students and existing marks whenever class/section/subject/exam changes
   useEffect(() => {
-    if (!selectedClass || !selectedSubject) return;
+    if (!selectedClass || !selectedSubject || !availableSubjects.some(s => s.id === selectedSubject)) {
+      setStudents([]); setMarksMap({}); setLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
 
     async function loadSheet() {
       try {
         setLoading(true);
         setErrorMsg('');
         setSuccessMsg('');
+        setStudents([]);
+        setMarksMap({});
 
         // Fetch students enrolled in this class & section
         const stuRes = await api.get('/students', {
           params: {
             classId: selectedClass,
             sectionId: selectedSection || undefined,
+            sessionId: selectedSession || undefined,
             status: 'active',
           },
+          signal: controller.signal,
         });
 
         const studentsList = stuRes.data.success ? stuRes.data.data : [];
@@ -113,6 +145,7 @@ export default function MarksEntrySheet() {
             examType: selectedExam,
             sessionId: selectedSession || undefined,
           },
+          signal: controller.signal,
         });
 
         const existingMarks = marksRes.data.success ? marksRes.data.data : [];
@@ -120,7 +153,7 @@ export default function MarksEntrySheet() {
 
         // Populate map for each student
         for (const s of studentsList) {
-          const m = existingMarks.find((item) => item.studentId === s.id);
+          const m = existingMarks.find((item) => String(item.studentId?._id || item.studentId?.id || item.studentId) === String(s.id));
           if (m) {
             newMap[s.id] = {
               theoryMarks: m.theoryMarks ?? 0,
@@ -138,18 +171,20 @@ export default function MarksEntrySheet() {
 
         setMarksMap(newMap);
       } catch (err) {
-        setErrorMsg(err.response?.data?.message || 'Failed to load assessment marksheet.');
+        if (!controller.signal.aborted) setErrorMsg(err.response?.data?.message || 'Failed to load assessment marksheet.');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
     loadSheet();
-  }, [selectedClass, selectedSection, selectedSubject, selectedExam, selectedSession]);
+    return () => controller.abort();
+  }, [selectedClass, selectedSection, selectedSubject, selectedExam, selectedSession, subjects, assignments]);
 
   const currentSubject = subjects.find((s) => s.id === selectedSubject);
   const currentClassObj = classes.find((c) => c.id === selectedClass);
-  const availableSections = currentClassObj?.sectionsList || [];
+  const classAssignments = assignments?.filter(a => String(a.classId?._id || a.classId?.id || a.classId) === String(selectedClass));
+  const availableSections = (currentClassObj?.sectionsList || []).filter(section => !classAssignments || classAssignments.some(a => !a.sectionId || String(a.sectionId?._id || a.sectionId?.id || a.sectionId) === String(section.id)));
 
   const maxTheory = currentSubject?.maxTheoryMarks ?? 80;
   const maxPractical = currentSubject?.maxPracticalMarks ?? 20;
@@ -276,8 +311,7 @@ export default function MarksEntrySheet() {
               onChange={(e) => {
                 const cId = e.target.value;
                 setSelectedClass(cId);
-                const c = classes.find((item) => item.id === cId);
-                setSelectedSection(c?.sectionsList[0]?.id || '');
+                setSelectedSection('');
               }}
               className="erp-input"
             >
@@ -312,7 +346,7 @@ export default function MarksEntrySheet() {
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="erp-input"
             >
-              {subjects.filter((s) => !selectedClass || s.classId === selectedClass).map((s) => (
+              {availableSubjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.code})
                 </option>

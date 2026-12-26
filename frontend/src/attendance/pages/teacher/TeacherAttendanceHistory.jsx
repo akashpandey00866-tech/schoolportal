@@ -60,7 +60,6 @@ export default function TeacherAttendanceHistory() {
   const [error, setError] = useState('');
   const [sessions, setSessions] = useState([]);
   const [classes, setClasses] = useState([]);
-  const [assignments, setAssignments] = useState([]);
   const [sections, setSections] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -102,16 +101,13 @@ export default function TeacherAttendanceHistory() {
 
   const loadReferenceData = async () => {
     try {
-      const [seRes, clRes, suRes, assignedRes] = await Promise.all([
+      const [seRes, clRes, suRes] = await Promise.all([
         api.get('/sessions'),
         api.get('/classes'),
         api.get('/subjects'),
-        user?.role === 'teacher' && !user?.isOwner ? api.get('/attendance/assigned-classes') : Promise.resolve(null),
       ]);
-      const assigned = assignedRes?.data?.data || [];
-      setAssignments(assigned);
       setSessions(seRes.data.data || []);
-      setClasses((clRes.data.data || []).filter(item => !assignedRes || assigned.some(assignment => String(assignment.classId) === String(item.id))));
+      setClasses(clRes.data.data || []);
       setSubjects(suRes.data.data || []);
       const activeSessions = (seRes.data.data || []).filter(s => s.isActive);
       const activeSes = activeSessions.length === 1 ? activeSessions[0] : null;
@@ -125,9 +121,8 @@ export default function TeacherAttendanceHistory() {
 
   const loadSections = async (classId) => {
     try {
-      const res = await api.get('/sections', { params: { classId, isActive: 'true' } });
-      const matching = assignments.filter(assignment => String(assignment.classId) === String(classId));
-      setSections((res.data.data || []).filter(section => user?.role !== 'teacher' || user?.isOwner || matching.some(assignment => !assignment.sectionId || String(assignment.sectionId) === String(section.id))));
+      const res = await api.get('/attendance/sections', { params: { classId } });
+      setSections(res.data.data || []);
     } catch (e) {
       setSections([]);
     }

@@ -15,22 +15,37 @@ const {
   assignClassRanks,
 } = require('../services/calculationService');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
-const { findStudentsByIds, studentMatchesScope, effectiveSectionId } = require('../services/studentMembershipService');
+const { findStudentsByIds, studentMatchesScope, effectiveSectionId, effectiveSessionId } = require('../services/studentMembershipService');
 
 async function getTeacherAssignments(user) {
   if (!user.teacherId) return [];
   if (isMongoConnected()) {
     const t = await Teacher.findById(user.teacherId);
-    return t?.assignedClasses || [];
+    return (t?.assignedClasses || []).filter(assignment => assignment.subjectId);
   }
   const tSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
   if (!tSnap.exists) return [];
-  return tSnap.data().assignedClasses || [];
+  return (tSnap.data().assignedClasses || []).filter(assignment => assignment.subjectId);
 }
 const scopeId = (v) => v == null ? '' : String(v._id || v.id || v);
 const matchesAssignment = (assignments, classId, sectionId) => assignments.some((a) =>
   scopeId(a.classId) === scopeId(classId) && (!a.sectionId || scopeId(a.sectionId) === scopeId(sectionId))
 );
+const INTERNAL_CALCULATION = Symbol('internalResultCalculation');
+
+function teacherResultView(result, assignments) {
+  const relevant = assignments.filter(a => matchesAssignment([a], result.classId, result.sectionId));
+  const allowed = new Set(relevant.map(a => scopeId(a.subjectId)).filter(Boolean));
+  return {
+    id: result.id || scopeId(result._id), studentId: result.studentId,
+    studentName: result.studentName, enrollmentNumber: result.enrollmentNumber,
+    rollNumber: result.rollNumber, classId: result.classId, sectionId: result.sectionId,
+    sessionId: result.sessionId, workflowStatus: result.workflowStatus,
+    submittedAt: result.submittedAt,
+    subjectResults: (result.subjectResults || []).filter(subject => allowed.has(scopeId(subject.subjectId))),
+    subjectRestricted: true,
+  };
+}
 
 async function recordResultHistoryEntry(
   resultId,
@@ -137,7 +152,7 @@ async function getResults(req, res) {
         return (a.studentName || '').localeCompare(b.studentName || '');
       });
 
-      return res.json({ success: true, count: results.length, data: results });
+      return res.json({ success: true, count: results.length, data: teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results });
     }
 
     let query = db.collection(COLLECTIONS.RESULTS);
@@ -158,8 +173,10 @@ async function getResults(req, res) {
     const snap = await query.get();
     let results = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
+    let teacherAssignments = null;
     if (req.user.role === 'teacher' && !req.user.isOwner) {
       const assignments = await getTeacherAssignments(req.user);
+      teacherAssignments = assignments;
       results = results.filter((r) => matchesAssignment(assignments, r.classId, r.sectionId));
     }
 
@@ -170,7 +187,7 @@ async function getResults(req, res) {
       return (a.studentName || '').localeCompare(b.studentName || '');
     });
 
-    return res.json({ success: true, count: results.length, data: results });
+    return res.json({ success: true, count: results.length, data: teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }
@@ -214,6 +231,7 @@ async function getResultById(req, res) {
       if (!matchesAssignment(assignments, result.classId, result.sectionId)) {
         return res.status(403).json({ success: false, message: 'Forbidden: Result belongs to an unassigned class.' });
       }
+      result = teacherResultView(result, assignments);
     }
 
     return res.json({ success: true, data: result });
@@ -247,10 +265,10 @@ async function calculateResults(req, res) {
     let schoolSettings = { passingPercentage: 33 };
 
     if (isMongoConnected()) {
-      const stuFilter = { classId, status: { $ne: 'inactive' } };
+      const stuFilter = { classId, sessionId, status: { $ne: 'inactive' } };
       if (sectionId) stuFilter.sectionId = sectionId;
       const mFilter = { classId, sessionId };
-      if (sectionId) mFilter.sectionId = sectionId;
+      if (sectionId) mFilter.$or = [{ sectionId }, { sectionId: null }];
 
       const [stuDocs, subDocs, marksDocs, settingsDoc] = await Promise.all([
         Student.find(stuFilter),
@@ -268,6 +286,7 @@ async function calculateResults(req, res) {
       if (sectionId) sQuery = sQuery.where('currentSectionId', '==', sectionId);
       const studentSnap = await sQuery.get();
       students = studentSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      students = students.filter((student) => effectiveSessionId(student) === String(sessionId) && student.status !== 'inactive');
 
       const subSnap = await db.collection(COLLECTIONS.SUBJECTS).where('classId', '==', classId).get();
       subjects = subSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -276,7 +295,6 @@ async function calculateResults(req, res) {
         .collection(COLLECTIONS.MARKS)
         .where('classId', '==', classId)
         .where('sessionId', '==', sessionId);
-      if (sectionId) mQuery = mQuery.where('sectionId', '==', sectionId);
       const marksSnap = await mQuery.get();
       allMarks = marksSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
@@ -286,8 +304,15 @@ async function calculateResults(req, res) {
 
     if (assignments) {
       students = students.filter((s) => matchesAssignment(assignments, classId, s.sectionId || s.currentSectionId));
-      allMarks = allMarks.filter((m) => matchesAssignment(assignments, classId, m.sectionId));
     }
+    const studentSections = new Map(students.map(student => [scopeId(student.id), effectiveSectionId(student)]));
+    allMarks = allMarks.filter((m) => {
+      const studentId = scopeId(m.studentId);
+      if (!studentSections.has(studentId)) return false;
+      const markSection = scopeId(m.sectionId) || studentSections.get(studentId);
+      if (sectionId && markSection !== scopeId(sectionId)) return false;
+      return !assignments || matchesAssignment(assignments, classId, markSection);
+    });
     if (students.length === 0) {
       return res.status(404).json({ success: false, message: 'No students found in the specified class/section.' });
     }
@@ -299,7 +324,8 @@ async function calculateResults(req, res) {
         marksLookup.set(key, { st1: 0, st2: 0, st3: 0, finalTheory: 0, practical: 0, isAbsent: false });
       }
       const item = marksLookup.get(key);
-      if (m.isAbsent) item.isAbsent = true;
+      // A missed periodic test must not mark the final subject exam absent.
+      if (m.examType === 'FINAL' && m.isAbsent) item.isAbsent = true;
 
       if (m.examType === 'ST1') item.st1 = m.theoryMarks;
       else if (m.examType === 'ST2') item.st2 = m.theoryMarks;
@@ -345,7 +371,7 @@ async function calculateResults(req, res) {
       success: true,
       message: 'Results calculated successfully.',
       count: finalRankedResults.length,
-      data: finalRankedResults,
+      data: assignments && !req[INTERNAL_CALCULATION] ? finalRankedResults.map(r => teacherResultView(r, assignments)) : finalRankedResults,
     });
   } catch (error) {
     console.error('[Calculate Results Error]:', error);
@@ -355,6 +381,9 @@ async function calculateResults(req, res) {
 
 async function saveDraftResults(req, res) {
   try {
+    if (req.user.role === 'teacher' && !req.user.isOwner && !req[INTERNAL_CALCULATION]) {
+      return res.status(403).json({ success: false, message: 'Teacher results must be calculated and saved by the server.' });
+    }
     const { results } = req.body;
     if (!Array.isArray(results) || results.length === 0) {
       return res.status(400).json({ success: false, message: 'Invalid or empty results array.' });
@@ -374,6 +403,14 @@ async function saveDraftResults(req, res) {
     }
 
     if (isMongoConnected()) {
+      // Validate the whole batch before writing: recalculation must not move a
+      // submitted, verified or published result back to draft.
+      for (const r of results) {
+        const existing = await Result.findOne({ studentId: r.studentId, sessionId: r.sessionId, classId: r.classId }).select('workflowStatus');
+        if (existing && !['DRAFT', 'REJECTED'].includes(existing.workflowStatus || 'DRAFT')) {
+          return res.status(409).json({ success: false, message: 'A submitted, verified or published result cannot be overwritten. Refresh the results first.' });
+        }
+      }
       const saved = await withMongoTransaction(async (session) => {
         const out = [];
         for (const r of results) {
@@ -382,8 +419,10 @@ async function saveDraftResults(req, res) {
             null,
             session ? { session } : {}
           );
-          if (existing && existing.workflowStatus === 'PUBLISHED') {
-            throw new Error(`Published result for ${r.studentName || r.studentId} cannot be overwritten directly.`);
+          if (existing && !['DRAFT', 'REJECTED'].includes(existing.workflowStatus || 'DRAFT')) {
+            const error = new Error('A submitted, verified or published result cannot be overwritten.');
+            error.statusCode = 409;
+            throw error;
           }
           const nextStatus = existing?.workflowStatus === 'REJECTED' ? 'REJECTED' : 'DRAFT';
           const doc = await Result.findOneAndUpdate(
@@ -429,10 +468,10 @@ async function saveDraftResults(req, res) {
       const existingSnap = await docRef.get();
       const prevData = existingSnap.exists ? existingSnap.data() : null;
 
-      if (prevData?.workflowStatus === 'PUBLISHED') {
+      if (prevData && !['DRAFT', 'REJECTED'].includes(prevData.workflowStatus || 'DRAFT')) {
         return res.status(409).json({
           success: false,
-          message: `Published result for ${r.studentName || r.studentId} cannot be overwritten directly.`,
+          message: 'A submitted, verified or published result cannot be overwritten. Refresh the results first.',
         });
       }
 
@@ -462,7 +501,43 @@ async function saveDraftResults(req, res) {
       data: saved,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: publicErrorMessage(error) });
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
+  }
+}
+
+// Calculate and persist on the server so subject-scoped teachers never receive
+// or submit another subject's marks in a client-controlled result payload.
+async function calculateAndSaveResults(req, res) {
+  const capture = () => ({ code: 200, body: null, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } });
+  try {
+    req[INTERNAL_CALCULATION] = true;
+    const calculation = capture();
+    await calculateResults(req, calculation);
+    if (calculation.code >= 400 || !calculation.body?.success) return res.status(calculation.code).json(calculation.body);
+    const calculated = calculation.body.data || [];
+    const editable = [];
+    for (const result of calculated) {
+      let existing;
+      if (isMongoConnected()) {
+        existing = await Result.findOne({ studentId: result.studentId, classId: result.classId, sessionId: result.sessionId }).select('workflowStatus').lean();
+      } else {
+        const id = `${result.studentId}_${result.sessionId}_${result.classId}`;
+        const snap = await db.collection(COLLECTIONS.RESULTS).doc(id).get();
+        existing = snap.exists ? snap.data() : null;
+      }
+      if (!existing || ['DRAFT', 'REJECTED'].includes(existing.workflowStatus || 'DRAFT')) editable.push(result);
+    }
+    if (!editable.length) return res.status(409).json({ success: false, message: 'No draft or rejected results are available to update.' });
+    const originalBody = req.body;
+    req.body = { results: editable };
+    const saved = capture();
+    try { await saveDraftResults(req, saved); } finally { req.body = originalBody; }
+    if (saved.code >= 400 || !saved.body?.success) return res.status(saved.code).json(saved.body);
+    return res.json({ success: true, count: editable.length, message: `Calculated and saved ${editable.length} result(s).` });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: publicErrorMessage(error) });
+  } finally {
+    delete req[INTERNAL_CALCULATION];
   }
 }
 
@@ -928,6 +1003,7 @@ module.exports = {
   getResults,
   getResultById,
   calculateResults,
+  calculateAndSaveResults,
   saveDraftResults,
   submitResults,
   verifyResults,

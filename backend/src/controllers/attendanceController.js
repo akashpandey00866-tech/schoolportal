@@ -8,7 +8,7 @@ const ClassModel = require('../models/Class');
 const Section = require('../models/Section');
 const Subject = require('../models/Subject');
 const { recordAudit, recordSecurityEvent } = require('../services/auditService');
-const { validateStudentsInScope, normalizeId } = require('../services/studentMembershipService');
+const { validateStudentsInScope, normalizeId, findStudentsByIds, studentMatchesScope } = require('../services/studentMembershipService');
 
 const VALID_STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE', 'EXCUSED'];
 const INVALID_CLASS_ID_MESSAGE = 'Invalid classId. Expected a valid 24-character class ID.';
@@ -94,26 +94,7 @@ function sendInvalidClassId(res) {
 
 async function verifyTeacherClass(user, classId, sectionId = null) {
   if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return true;
-  if (user.role !== 'teacher' || !user.teacherId) return false;
-
-  const normalizedClassId = extractAttendanceClassId(classId);
-  if (!normalizedClassId) return false;
-
-  if (isMongoConnected()) {
-    const t = await Teacher.findById(user.teacherId);
-    return (t?.assignedClasses || []).some((ac) => {
-      const classMatch = extractAttendanceClassId(ac.classId) === normalizedClassId;
-      const sectionMatch = sectionId ? String(ac.sectionId) === String(sectionId) : true;
-      return classMatch && sectionMatch;
-    });
-  }
-  const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
-  if (!snap.exists) return false;
-  return (snap.data().assignedClasses || []).some((ac) => {
-    const classMatch = extractAttendanceClassId(ac.classId) === normalizedClassId;
-    const sectionMatch = sectionId ? String(ac.sectionId) === String(sectionId) : true;
-    return classMatch && sectionMatch;
-  });
+  return user.role === 'teacher' && Boolean(extractAttendanceClassId(classId));
 }
 
 async function getTeacherAssignedClasses(user) {
@@ -141,36 +122,9 @@ async function getTeacherAssignedClasses(user) {
 // allowlists would accidentally allow class A + section B when only class B +
 // section B is assigned, so response records are also checked pair-by-pair.
 async function getTeacherAttendanceScope(user, classId, sectionId) {
-  if (user.role !== 'teacher' || user.isOwner) return null;
-  if (!user.teacherId) {
-    return { error: { status: 403, message: 'Teacher profile not linked.' } };
-  }
-
-  const parsedClassId = parseAttendanceClassId(classId);
-  if (hasInvalidClassIdForCurrentDatabase(parsedClassId)) {
-    return { error: { status: 400, message: INVALID_CLASS_ID_MESSAGE } };
-  }
-
-  const allAssignments = await getTeacherAssignedClasses(user);
-  const classAssignments = parsedClassId.provided
-    ? allAssignments.filter((ac) => extractAttendanceClassId(ac.classId) === parsedClassId.id)
-    : allAssignments;
-  if (parsedClassId.provided && classAssignments.length === 0) {
-    return { error: { status: 403, message: 'Forbidden: Not assigned to this class.' } };
-  }
-
-  const assignments = sectionId
-    ? classAssignments.filter((ac) => !ac.sectionId || extractAttendanceClassId(ac.sectionId) === extractAttendanceClassId(sectionId))
-    : classAssignments;
-  if (sectionId && assignments.length === 0) {
-    return { error: { status: 403, message: 'Forbidden: Not assigned to this class/section.' } };
-  }
-
-  return {
-    assignments,
-    classIds: [...new Set(assignments.map((ac) => extractAttendanceClassId(ac.classId)).filter(Boolean))],
-    empty: assignments.length === 0,
-  };
+  // Attendance is the school-wide exception; academic assignments remain
+  // enforced by the marks, students and results controllers.
+  return null;
 }
 
 function matchesTeacherAttendanceScope(record, scope) {
@@ -186,9 +140,7 @@ function matchesTeacherAttendanceScope(record, scope) {
 }
 
 async function teacherMayOmitSection(user, classId, sectionId) {
-  if (user.role !== 'teacher' || user.isOwner || sectionId) return true;
-  const scope = await getTeacherAttendanceScope(user, classId, null);
-  return !scope?.error && Boolean(scope?.assignments?.some(assignment => !assignment.sectionId));
+  return true;
 }
 
 async function getTeacherDashboardStats(req, res) {
@@ -943,18 +895,6 @@ async function getAttendanceReports(req, res) {
       return sendInvalidClassId(res);
     }
     
-    // Teacher access check
-    if (user.role === 'teacher' && !user.isOwner) {
-      if (parsedClassId.provided) {
-        const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
-        if (!allowed) {
-          return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
-        }
-      } else {
-        return res.status(403).json({ success: false, message: 'Teachers must specify a class for reports.' });
-      }
-    }
-    
     const reportScope = await getTeacherAttendanceScope(user, parsedClassId.id, sectionId);
     if (reportScope?.error) return res.status(reportScope.error.status).json({ success: false, message: reportScope.error.message });
 
@@ -1228,12 +1168,8 @@ async function getStudentsForAttendance(req, res) {
     }
     
     // Local fallback
-    let q = db.collection(COLLECTIONS.STUDENTS).where('classId', '==', classId).where('status', '==', 'active');
-    if (sectionId) q = q.where('sectionId', '==', sectionId);
-    if (sessionId) q = q.where('sessionId', '==', sessionId);
-    
-    const snap = await q.get();
-    const students = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const snap = await db.collection(COLLECTIONS.STUDENTS).where('status', '==', 'active').get();
+    const students = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(student => studentMatchesScope(student, { classId, sectionId, sessionId }));
     return res.json({ success: true, data: students });
   } catch (error) {
     console.error('[Attendance] Get students error:', error);
@@ -1369,30 +1305,15 @@ async function exportAttendance(req, res) {
     }
 
     // Load student details for enrichment
-    const Student = require('../models/Student');
     const allStudentIds = [...new Set(docs.flatMap(d => (d.records || []).map(r => r.studentId)))];
-    let studentMap = new Map();
-    
-    if (isMongoConnected()) {
-      // Student IDs in attendance records are legacyIds (e.g., "std_ENR_2025_001"), not MongoDB ObjectIds
-      const students = await Student.find({ legacyId: { $in: allStudentIds } }).select('fullName enrollmentNumber rollNumber classId sectionId');
-      studentMap = new Map(students.map(s => [String(s.legacyId || s._id), s]));
-    } else {
-      // Local mode: query by legacyId from local DB
-      if (allStudentIds.length > 0) {
-        const snap = await db.collection(COLLECTIONS.STUDENTS).where('legacyId', 'in', allStudentIds).get();
-        studentMap = new Map(snap.docs.map(d => {
-          const data = d.data();
-          return [data.legacyId || d.id, { fullName: data.fullName, enrollmentNumber: data.enrollmentNumber, rollNumber: data.rollNumber }];
-        }));
-      }
-    }
+    const studentMap = await findStudentsByIds(allStudentIds);
 
     // Prepare data for export
     const rows = [];
     for (const doc of docs) {
       for (const rec of doc.records || []) {
         if (targetStudentId && String(rec.studentId) !== String(targetStudentId)) continue;
+        if (status && rec.status !== status) continue;
         const student = studentMap.get(String(rec.studentId));
         rows.push({
           date: doc.date,
@@ -1407,6 +1328,7 @@ async function exportAttendance(req, res) {
           markedAt: doc.createdAt,
         });
       }
+    }
 
     const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
@@ -1431,7 +1353,6 @@ async function exportAttendance(req, res) {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="attendance_${new Date().toISOString().split('T')[0]}.xlsx"`);
     return res.send(buffer);
-  }
   } catch (error) {
     console.error('[Attendance] Export error:', error);
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });

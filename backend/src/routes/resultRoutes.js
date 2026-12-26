@@ -14,6 +14,7 @@ router.get('/:id/history', requireAdmin, resultController.getResultHistory);
 
 // Teacher actions: calculate, draft, submit
 router.post('/calculate', requireTeacherOrAdmin, resultController.calculateResults);
+router.post('/calculate-save', requireTeacherOrAdmin, resultController.calculateAndSaveResults);
 router.post('/save-draft', requireTeacherOrAdmin, resultController.saveDraftResults);
 router.post('/submit', requireTeacherOrAdmin, resultController.submitResults);
 
