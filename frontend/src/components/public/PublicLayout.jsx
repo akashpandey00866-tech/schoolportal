@@ -97,7 +97,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
 
         <main>{children}</main>
 
-        <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
+        {active === 'home' && <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
           <div className="ps-container py-10 sm:py-12">
             <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between md:gap-12">
               <div className="min-w-0 md:max-w-xs">
@@ -156,7 +156,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
               </div>
             </div>
           </div>
-        </footer>
+        </footer>}}
         <PublicMobileNav />
       </div>
     );
@@ -286,7 +286,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
 
       <main>{children}</main>
 
-      <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
+      {active === 'home' && <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
         <div className="ps-container py-12">
           <div className="grid gap-8 sm:gap-10 md:grid-cols-[1.4fr_.8fr_.9fr]">
             <div>
@@ -428,7 +428,7 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
             <p className="break-words">Design direction adapted from Unslop by Damir Sokolovsky (CC BY 4.0).</p>
           </div>
         </div>
-      </footer>
+      </footer>}
     </div>
   );
 }
