@@ -173,6 +173,33 @@ export default function AdminDashboard() {
 
   return (
     <div className="admin-dashboard space-y-6">
+      {/* Mobile-only 3-column quick navigation cards (desktop keeps sidebar unchanged) */}
+      <section aria-label="Admin quick modules" className="grid grid-cols-3 gap-2 lg:hidden">
+        {[
+          { label: 'Students', to: '/admin/students', icon: GraduationCap },
+          { label: 'Teachers', to: '/admin/teachers', icon: Users },
+          { label: 'Classes', to: '/admin/classes', icon: Building2 },
+          { label: 'Attendance', to: '/admin/attendance', icon: Calendar },
+          { label: 'Marks', to: '/admin/marks', icon: CheckCircle2 },
+          { label: 'Results', to: '/admin/results', icon: Award },
+          { label: 'Accounts', to: '/admin/accounts', icon: Wallet },
+          { label: 'Users', to: '/admin/users', icon: ShieldCheck },
+          { label: 'Settings', to: '/admin/settings', icon: TrendingUp },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link key={item.to} to={item.to} className="block h-full">
+              <Card className="flex h-full flex-col items-center justify-center gap-1.5 p-2.5 text-center">
+                <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--e-pine)' }} />
+                <span className="text-[11px] font-semibold leading-tight" style={{ color: 'var(--e-ink)' }}>
+                  {item.label}
+                </span>
+              </Card>
+            </Link>
+          );
+        })}
+      </section>
+
       <PageHeader
         folio="Administration · Overview"
         eyebrow="Master dashboard"

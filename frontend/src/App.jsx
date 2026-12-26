@@ -126,6 +126,7 @@ function PortalLayout() {
         <main id="workspace" style={{ zoom }} className={`erp-main min-h-0 min-w-0 flex-1 overflow-y-auto ${hideSidebar && pathname !== '/student/attendance' && pathname !== '/teacher/attendance/mark' ? 'pb-6' : 'pb-24 lg:pb-0'}`}>
           {isStudentPage && pathname !== '/student' && <Link to="/student" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Student dashboard</Link>}
           {isTeacherPage && pathname !== '/teacher' && <Link to="/teacher" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Teacher dashboard</Link>}
+          {isAdminPage && pathname !== '/admin' && <Link to="/admin" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline lg:hidden" style={{ color: 'var(--e-pine)' }}>← Admin dashboard</Link>}
           <Outlet />
         </main>
       </div>
