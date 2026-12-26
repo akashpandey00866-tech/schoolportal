@@ -228,6 +228,18 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     assert.strictEqual(zeroRes.status, 400);
   });
 
+  test('20 rupees produces 40 paise platform fee and 2040 paise total', async () => {
+    const response = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({ studentFeeId: targetFeeId, amount: 20 }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 201);
+    assert.equal(body.data.schoolFeePaise, 2000);
+    assert.equal(body.data.platformFeePaise, 40);
+    assert.equal(body.data.amount, 2040);
+  });
+
   test('Creating order does NOT mark fee paid; invalid signature is rejected without changing balance', async () => {
     const ordRes = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
       method: 'POST',
@@ -237,7 +249,8 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     assert.strictEqual(ordRes.status, 201);
     const ordBody = await ordRes.json();
     assert.ok(ordBody.data.orderId);
-    assert.strictEqual(ordBody.data.amount, 100000); // paise
+    assert.strictEqual(ordBody.data.amount, 102000); // school fee plus 2% platform fee
+    assert.strictEqual(ordBody.data.platformFeePaise, 2000);
 
     // Fee pendingBalance must still be initialPending
     const feeCheck1 = await (
@@ -297,6 +310,9 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
     const verifyBody = await verifyRes.json();
     assert.strictEqual(verifyBody.duplicate, false);
     assert.strictEqual(verifyBody.data.status, 'COMPLETED');
+    assert.strictEqual(verifyBody.data.amount, 1000);
+    assert.strictEqual(verifyBody.data.platformFeePaise, 2000);
+    assert.strictEqual(verifyBody.data.gatewayAmountPaise, 102000);
     assert.ok(verifyBody.receipt?.receiptNumber);
 
     // 2nd duplicate verify
@@ -467,6 +483,29 @@ describe('Phase 1 — Razorpay End-to-End Payment & Webhook Verification', () =>
       await txnRef.delete();
     }
   }
+
+  test('legacy order without platform fee still settles the original amount', async () => {
+    await resetFeeBalance(targetFeeId, phase2InitialPending);
+    const created = await fetch(`${baseUrl}/api/accounts/razorpay/orders`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({ studentFeeId: targetFeeId, amount: 20 }),
+    });
+    const order = (await created.json()).data;
+    const { db, COLLECTIONS } = require('../src/config/firebase');
+    const snap = await db.collection(COLLECTIONS.FEE_PAYMENTS).where('razorpayOrderId', '==', order.orderId).get();
+    const { platformFeePaise, gatewayAmountPaise, ...legacy } = snap.docs[0].data();
+    await db.collection(COLLECTIONS.FEE_PAYMENTS).doc(snap.docs[0].id).set(legacy);
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.updateOrder(order.orderId, { amount: 2000 });
+    const paymentId = 'pay_legacy_fee_test';
+    global.__MOCK_RAZORPAY_CLIENT.__testHelpers.associatePayment(order.orderId, paymentId, 'captured');
+    const response = await fetch(`${baseUrl}/api/accounts/razorpay/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${student1Token}` },
+      body: JSON.stringify({ razorpay_order_id: order.orderId, razorpay_payment_id: paymentId, razorpay_signature: signPayment(order.orderId, paymentId) }),
+    });
+    assert.equal(response.status, 200);
+    const fee = await (await fetch(`${baseUrl}/api/accounts/student-fees/${targetFeeId}`, { headers: { Authorization: `Bearer ${student1Token}` } })).json();
+    assert.equal(fee.data.pendingBalance, phase2InitialPending - 20);
+  });
 
   test('Reconcile endpoint recovers captured payment when browser closed before /verify', async () => {
     // Reset fee balance to Phase 2 initial state

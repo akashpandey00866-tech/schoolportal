@@ -100,6 +100,11 @@ async function createOrder(req, res) {
     }
     const requestedAmount = paiseToRupees(requestedPaise);
     const pendingBalance = paiseToRupees(pendingBalancePaiseValue);
+    const platformFeePaise = Math.floor(requestedPaise / 50 + 0.5);
+    const gatewayAmountPaise = requestedPaise + platformFeePaise;
+    if (!Number.isSafeInteger(gatewayAmountPaise)) {
+      return res.status(400).json({ success: false, message: 'Amount is too large.', errorCode: 'INVALID_MONETARY_VALUE' });
+    }
 
     // Generate receipt number with proper error handling
     let receiptNumber;
@@ -136,8 +141,8 @@ async function createOrder(req, res) {
     let order;
     try {
       order = await createRazorpayOrder({
-        amountInRupees: requestedAmount,
-        amountInPaise: requestedPaise,
+        amountInRupees: paiseToRupees(gatewayAmountPaise),
+        amountInPaise: gatewayAmountPaise,
         receipt: receiptNumber,
         notes: {
           studentFeeId: String(sf.id || sf._id),
@@ -157,7 +162,7 @@ async function createOrder(req, res) {
       !order ||
       !order.id ||
       !Number.isSafeInteger(order.amount) ||
-      order.amount !== requestedPaise ||
+      order.amount !== gatewayAmountPaise ||
       (order.currency && order.currency !== 'INR')
     ) {
       return res.status(502).json({
@@ -181,6 +186,8 @@ async function createOrder(req, res) {
       sessionId: sf.sessionId || null,
       amount: requestedAmount,
       amountPaise: requestedPaise,
+      platformFeePaise,
+      gatewayAmountPaise,
       currency: 'INR',
       paymentMethod: 'razorpay',
       paymentDate: today,
@@ -229,7 +236,9 @@ async function createOrder(req, res) {
       data: {
         orderId: order.id,
         amount: order.amount,
-        amountInRupees: requestedAmount,
+        amountInRupees: paiseToRupees(gatewayAmountPaise),
+        schoolFeePaise: requestedPaise,
+        platformFeePaise,
         currency: order.currency,
         keyId: config.razorpay.keyId,
         receiptNumber,
@@ -264,6 +273,13 @@ function expectedIntentPaise(intent) {
   if (intent.amountPaise !== undefined && intent.amountPaise !== null) {
     if (!Number.isSafeInteger(intent.amountPaise) || intent.amountPaise !== amountFromRupees) {
       throw settlementError('Payment intent minor-unit amount is inconsistent.', 'RAZORPAY_AMOUNT_MISMATCH');
+    }
+    if (intent.gatewayAmountPaise != null || intent.platformFeePaise != null) {
+      if (!Number.isSafeInteger(intent.platformFeePaise) || intent.platformFeePaise < 0 ||
+          !Number.isSafeInteger(intent.gatewayAmountPaise) || intent.gatewayAmountPaise !== intent.amountPaise + intent.platformFeePaise) {
+        throw settlementError('Payment intent fee is inconsistent.', 'RAZORPAY_AMOUNT_MISMATCH');
+      }
+      return intent.gatewayAmountPaise;
     }
     return intent.amountPaise;
   }
@@ -390,7 +406,9 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
 
   const expectedPaise = expectedIntentPaise(intent);
   await validateAuthoritativeSettlement({ orderId, paymentId, expectedPaise });
-  const capturedAmountRupees = paiseToRupees(expectedPaise);
+  const schoolFeePaise = rupeesToPaise(intent.amount, 'amount', { allowZero: false });
+  const capturedAmountRupees = paiseToRupees(schoolFeePaise);
+  const gatewayAmountRupees = paiseToRupees(expectedPaise);
 
   if (isMongoConnected()) {
     return withMongoTransaction(async (session) => {
@@ -420,7 +438,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
         return { duplicate: true, payment: paymentDoc.toJSON(), receipt: existingReceipt?.toJSON() || null };
       }
 
-      if (expectedIntentPaise(paymentDoc) !== expectedPaise) {
+      if (expectedIntentPaise(paymentDoc) !== expectedPaise || rupeesToPaise(paymentDoc.amount, 'amount', { allowZero: false }) !== schoolFeePaise) {
         throw settlementError('Payment intent amount changed during settlement.', 'RAZORPAY_AMOUNT_MISMATCH', 409);
       }
 
@@ -434,7 +452,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       const prevSnapshot = { paidAmount: sf.paidAmount, pendingBalance: sf.pendingBalance, status: sf.status };
       const sfPaidPaise = rupeesToPaise(sf.paidAmount || 0, 'paidAmount');
       const sfNetPaise = rupeesToPaise(sf.netPayable || 0, 'netPayable');
-      const newPaidPaise = sfPaidPaise + expectedPaise;
+      const newPaidPaise = sfPaidPaise + schoolFeePaise;
       const newPendingPaise = Math.max(0, sfNetPaise - newPaidPaise);
       const newPaidAmount = paiseToRupees(newPaidPaise);
       const newPendingBalance = paiseToRupees(newPendingPaise);
@@ -444,7 +462,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       paymentDoc.razorpaySignatureVerified = true;
       paymentDoc.transactionRef = paymentId;
       paymentDoc.amount = capturedAmountRupees;
-      paymentDoc.amountPaise = expectedPaise;
+      paymentDoc.amountPaise = schoolFeePaise;
       paymentDoc.currency = 'INR';
       paymentDoc.previousPaidAmount = sf.paidAmount;
       paymentDoc.newPaidAmount = newPaidAmount;
@@ -499,7 +517,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
             studentId: sf.studentId || null,
             legacyStudentId: sf.legacyStudentId || null,
             studentFeeId: sf._id,
-            amount: capturedAmountRupees,
+            amount: gatewayAmountRupees,
             paymentMethod: 'razorpay',
             paymentDate: paymentDoc.paymentDate,
             transactionRef: paymentId,
@@ -557,7 +575,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       };
     }
 
-    if (expectedIntentPaise(pData) !== expectedPaise) {
+    if (expectedIntentPaise(pData) !== expectedPaise || rupeesToPaise(pData.amount, 'amount', { allowZero: false }) !== schoolFeePaise) {
       throw settlementError('Payment intent amount changed during settlement.', 'RAZORPAY_AMOUNT_MISMATCH', 409);
     }
 
@@ -571,7 +589,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
     const sf = sfSnap.data();
     const sfPaidPaise = rupeesToPaise(sf.paidAmount || 0, 'paidAmount');
     const sfNetPaise = rupeesToPaise(sf.netPayable || 0, 'netPayable');
-    const newPaidPaise = sfPaidPaise + expectedPaise;
+    const newPaidPaise = sfPaidPaise + schoolFeePaise;
     const newPendingPaise = Math.max(0, sfNetPaise - newPaidPaise);
     const newPaidAmount = paiseToRupees(newPaidPaise);
     const newPendingBalance = paiseToRupees(newPendingPaise);
@@ -580,7 +598,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
     const updatedPayment = {
       ...pData,
       amount: capturedAmountRupees,
-      amountPaise: expectedPaise,
+      amountPaise: schoolFeePaise,
       currency: 'INR',
       razorpayPaymentId: paymentId,
       razorpaySignatureVerified: true,
@@ -611,7 +629,7 @@ async function settleRazorpayOrder({ orderId, paymentId, source, req = null }) {
       direction: 'CREDIT',
       studentId: pData.studentId,
       studentFeeId: pData.studentFeeId,
-      amount: capturedAmountRupees,
+      amount: gatewayAmountRupees,
       paymentMethod: 'razorpay',
       paymentDate: pData.paymentDate,
       transactionRef: paymentId,
@@ -971,7 +989,7 @@ async function processRefund(req, res) {
 
     const refund = await refundRazorpayPayment({
       paymentId: paymentDoc.razorpayPaymentId,
-      amountInRupees: paymentDoc.amount,
+      amountInRupees: paymentDoc.gatewayAmountPaise != null ? paiseToRupees(paymentDoc.gatewayAmountPaise) : paymentDoc.amount,
       notes: { reason, refundedBy: req.user.uid },
     });
 
@@ -981,7 +999,7 @@ async function processRefund(req, res) {
       const prev = { status: paymentDoc.status, paidAmount: sf?.paidAmount };
       paymentDoc.status = 'REFUNDED';
       paymentDoc.refundId = refund.id;
-      paymentDoc.refundedAmount = paymentDoc.amount;
+      paymentDoc.refundedAmount = paymentDoc.gatewayAmountPaise != null ? paiseToRupees(paymentDoc.gatewayAmountPaise) : paymentDoc.amount;
       paymentDoc.cancellationReason = reason;
       await paymentDoc.save(opts);
 
@@ -1005,7 +1023,7 @@ async function processRefund(req, res) {
             receiptNumber: paymentDoc.receiptNumber,
             studentId: paymentDoc.studentId,
             studentFeeId: paymentDoc.studentFeeId,
-            amount: paymentDoc.amount,
+            amount: paymentDoc.refundedAmount,
             paymentMethod: 'razorpay',
             paymentDate: new Date().toISOString().split('T')[0],
             gatewayOrderId: paymentDoc.razorpayOrderId,

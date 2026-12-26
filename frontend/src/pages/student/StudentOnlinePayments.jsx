@@ -18,6 +18,7 @@ import StatusBadge from '../../components/StatusBadge';
 import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, getPaymentStatusLabel, formatPaymentTimestamp, formatOrderCreatedTimestamp, getPaymentStatusStyles } from '../../services/feeCalculation';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const fmtExact = (paise) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function StudentOnlinePayments() {
   const { user } = useAuth();
@@ -102,6 +103,9 @@ export default function StudentOnlinePayments() {
   const pendingFees = fees.filter((f) => Number(f.pendingBalance || 0) > 0);
   const selectedFee = fees.find((f) => f.id === selectedFeeId) || pendingFees[0] || null;
   const totalOutstanding = fees.reduce((s, f) => s + Number(f.pendingBalance || 0), 0);
+  const enteredPaise = Math.round(Number(payAmount) * 100);
+  const validPreview = Number.isSafeInteger(enteredPaise) && enteredPaise > 0 && Number(payAmount) <= Number(selectedFee?.pendingBalance || 0);
+  const platformFeePaise = validPreview ? Math.floor(enteredPaise / 50 + 0.5) : 0;
 
   const handleSelectFee = (feeId) => {
     setSelectedFeeId(feeId);
@@ -287,6 +291,11 @@ export default function StudentOnlinePayments() {
                 <span>{paymentState === 'processing' ? 'Processing...' : 'Pay Now'}</span>
               </button>
             </div>
+            {validPreview && <div className="sm:col-span-4 rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-1" aria-live="polite">
+              <div className="flex justify-between"><span>School fee</span><span>{fmtExact(enteredPaise)}</span></div>
+              <div className="flex justify-between"><span>Platform fee (2%)</span><span>{fmtExact(platformFeePaise)}</span></div>
+              <div className="flex justify-between font-semibold"><span>Total to pay</span><span>{fmtExact(enteredPaise + platformFeePaise)}</span></div>
+            </div>}
           </form>
         )}
       </div>
@@ -336,7 +345,7 @@ export default function StudentOnlinePayments() {
                         )}
                       </td>
                       <td className="px-4 py-3 capitalize">{getPaymentMethodLabel(p.paymentMethod)}</td>
-                      <td className="px-4 py-3 text-right font-semibold">{formatCurrency(p.amount)}</td>
+                      <td className="px-4 py-3 text-right font-semibold">{Number.isSafeInteger(p.gatewayAmountPaise) ? <>{formatCurrency(p.gatewayAmountPaise / 100)}<div className="text-xs font-normal">School fee {formatCurrency(p.amount)} + platform fee {formatCurrency(p.platformFeePaise / 100)}</div></> : formatCurrency(p.amount)}</td>
                       <td className="px-4 py-3">
                         <StatusBadge status={displayStatus} />
                       </td>

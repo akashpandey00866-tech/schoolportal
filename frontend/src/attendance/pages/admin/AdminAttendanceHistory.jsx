@@ -143,6 +143,7 @@ export default function AdminAttendanceHistory() {
     setError('');
     try {
       const params = new URLSearchParams();
+      params.set('format', 'rows');
       if (filters.sessionId) params.set('sessionId', filters.sessionId);
       if (filters.classId) params.set('classId', filters.classId);
       if (filters.sectionId) params.set('sectionId', filters.sectionId);

@@ -34,3 +34,8 @@ test('receipt shows real payment status and does not turn missing amounts into z
   for (const value of ['TEST-RECEIPT-1', 'TXN-123', 'CANCELLED', 'INR 1,234.50', 'Not available']) assert.ok(pdf.includes(value), `Missing ${value}`);
   assert.ok(!pdf.includes('PAID IN FULL'));
 });
+
+test('receipt separately shows the platform fee and total paid', () => {
+  const pdf = generateReceiptPDF({ receiptNumber: 'TEST-FEE', amount: 20, platformFeePaise: 40, gatewayAmountPaise: 2040, status: 'COMPLETED' }, {}).output();
+  for (const value of ['Platform fee', 'Total paid', 'INR 0.40', 'INR 20.40']) assert.ok(pdf.includes(value), `Missing ${value}`);
+});

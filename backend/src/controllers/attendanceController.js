@@ -646,6 +646,66 @@ async function getAttendance(req, res) {
       });
     }
 
+    // History screens need one row per student, not one row per attendance sheet.
+    // Keep the existing grouped response for the marking and dashboard screens.
+    if (req.query.format === 'rows') {
+      let sheets;
+      let students;
+      let users;
+      let classes;
+      let sections;
+      if (isMongoConnected()) {
+        const filter = {};
+        if (teacherScope) filter.classId = { $in: teacherScope.classIds.filter(isMongoObjectIdString) };
+        else if (parsedClassId.provided) filter.classId = parsedClassId.id;
+        if (!teacherScope && sectionId) filter.sectionId = sectionId;
+        if (sessionId) filter.sessionId = sessionId;
+        if (subjectId) filter.subjectId = subjectId;
+        if (date) filter.date = date;
+        if (fromDate || toDate) filter.date = { ...(fromDate ? { $gte: fromDate } : {}), ...(toDate ? { $lte: toDate } : {}) };
+        sheets = (await Attendance.find(filter).sort({ date: -1, createdAt: -1 }).lean())
+          .filter(sheet => matchesTeacherAttendanceScope(sheet, teacherScope));
+        const ids = [...new Set(sheets.flatMap(sheet => (sheet.records || []).map(record => String(record.studentId))))].filter(isMongoObjectIdString);
+        const markerIds = [...new Set(sheets.map(sheet => String(sheet.markedBy || '')).filter(isMongoObjectIdString))];
+        const { User } = require('../models/User');
+        [students, users, classes, sections] = await Promise.all([
+          Student.find({ _id: { $in: ids } }).select('fullName enrollmentNumber rollNumber').lean(),
+          User.find({ _id: { $in: markerIds } }).select('fullName name email').lean(),
+          ClassModel.find({ _id: { $in: sheets.map(s => s.classId).filter(Boolean) } }).select('name').lean(),
+          Section.find({ _id: { $in: sheets.map(s => s.sectionId).filter(Boolean) } }).select('name').lean(),
+        ]);
+      } else {
+        const collections = [COLLECTIONS.ATTENDANCE, COLLECTIONS.STUDENTS, COLLECTIONS.USERS, COLLECTIONS.CLASSES, COLLECTIONS.SECTIONS];
+        const snapshots = await Promise.all(collections.map(name => db.collection(name).get()));
+        [sheets, students, users, classes, sections] = snapshots.map(snapshot => snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        sheets = sheets.filter(sheet => matchesTeacherAttendanceScope(sheet, teacherScope));
+      }
+      const mapById = items => new Map(items.map(item => [String(item._id || item.id), item]));
+      const studentMap = mapById(students), userMap = mapById(users), classMap = mapById(classes), sectionMap = mapById(sections);
+      const search = String(req.query.search || '').trim().toLowerCase();
+      const rows = [];
+      for (const sheet of sheets) {
+        if (parsedClassId.provided && String(sheet.classId) !== parsedClassId.id) continue;
+        if (sectionId && String(sheet.sectionId || '') !== String(sectionId)) continue;
+        if (sessionId && String(sheet.sessionId || '') !== String(sessionId)) continue;
+        if (subjectId && String(sheet.subjectId || '') !== String(subjectId)) continue;
+        if ((date && sheet.date !== date) || (fromDate && sheet.date < fromDate) || (toDate && sheet.date > toDate)) continue;
+        const marker = userMap.get(String(sheet.markedBy || ''));
+        for (const record of sheet.records || []) {
+          if (studentId && String(record.studentId) !== String(studentId)) continue;
+          if (status && record.status !== status) continue;
+          const student = studentMap.get(String(record.studentId));
+          const studentName = student?.fullName || '';
+          const enrollmentNumber = student?.enrollmentNumber || '';
+          if (search && !`${studentName} ${enrollmentNumber}`.toLowerCase().includes(search)) continue;
+          rows.push({ id: `${sheet._id || sheet.id}:${record.studentId}`, date: sheet.date, className: classMap.get(String(sheet.classId))?.name || '', sectionName: sectionMap.get(String(sheet.sectionId))?.name || '', studentName, enrollmentNumber, status: record.status, remarks: record.remarks || '', markedByName: marker?.fullName || marker?.name || '', markedByEmail: marker?.email || sheet.markedByEmail || '', createdAt: sheet.createdAt || '' });
+        }
+      }
+      rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      const pageNum = Math.max(1, parseInt(page, 10) || 1), limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+      return res.json({ success: true, data: rows.slice((pageNum - 1) * limitNum, pageNum * limitNum), pagination: { page: pageNum, limit: limitNum, total: rows.length, totalPages: Math.ceil(rows.length / limitNum) } });
+    }
+
     if (isMongoConnected()) {
       const filter = {};
       if (teacherScope) {

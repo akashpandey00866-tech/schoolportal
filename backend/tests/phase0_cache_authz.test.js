@@ -61,9 +61,12 @@ describe('Phase 0 cache isolation and route authorization', () => {
     // Two records in the teacher's assigned class, only one in the assigned
     // section, plus a record in a completely different class.
     const attendance = db.collection(COLLECTIONS.ATTENDANCE);
+    const teacherDocs = await db.collection(COLLECTIONS.USERS).where('email', '==', 'ramesh.gupta@school.edu').get();
+    const markerId = teacherDocs.docs[0].id;
     await attendance.doc('phase0_allowed').set({
       classId: 'class_10', sectionId: 'sec_10_A', date: '2026-01-05',
-      records: [{ studentId: 'std_001', status: 'PRESENT', remarks: '' }],
+      markedBy: markerId,
+      records: [{ studentId: 'std_001', status: 'PRESENT', remarks: 'Arrived on time' }],
     });
     await attendance.doc('phase0_other_section').set({
       classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-05',
@@ -241,6 +244,20 @@ describe('Phase 0 cache isolation and route authorization', () => {
       body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'std_001', status: 'PRESENT' }] },
     });
     assert.strictEqual(write.status, 403);
+  });
+
+  test('teacher history rows show recorded student, remark and marker without leaking other sections', async () => {
+    const res = await request('/api/attendance?format=rows&date=2026-01-05', { token: teacherToken });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const student = (await db.collection(COLLECTIONS.STUDENTS).doc('std_001').get()).data();
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].studentName, student.fullName);
+    assert.equal(body.data[0].enrollmentNumber, student.enrollmentNumber);
+    assert.equal(body.data[0].remarks, 'Arrived on time');
+    assert.equal(body.data[0].markedByEmail, 'ramesh.gupta@school.edu');
+    const filtered = await (await request('/api/attendance?format=rows&date=2026-01-05&status=ABSENT', { token: teacherToken })).json();
+    assert.equal(filtered.data.length, 0);
   });
 
   test('teacher attendance export contains only assigned class/section records', async () => {

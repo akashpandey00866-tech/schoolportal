@@ -48,6 +48,10 @@ export function generateReceiptPDF(payment, schoolSettings = {}, studentFee = nu
       ['Total fee', displayMoney(payment.totalFee ?? studentFee?.netPayable)],
       ['Previously paid', displayMoney(payment.previousPaidAmount)],
       ['Paid in this transaction', displayMoney(payment.amount)],
+      ...(Number.isSafeInteger(payment.gatewayAmountPaise) && Number.isSafeInteger(payment.platformFeePaise) ? [
+        ['Platform fee (2%)', displayMoney(payment.platformFeePaise / 100)],
+        ['Total paid', displayMoney(payment.gatewayAmountPaise / 100)],
+      ] : []),
       ['Remaining balance', displayMoney(payment.newPendingBalance)],
     ], theme: 'grid',
     styles: { ...tableStyles, lineColor: PDF_COLORS.rule, lineWidth: 0.15 },

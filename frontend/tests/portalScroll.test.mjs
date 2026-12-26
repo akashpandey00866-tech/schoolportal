@@ -38,12 +38,29 @@ test('portal uses the viewport without a second document scrollbar', async () =>
         documentWidth: document.documentElement.scrollWidth,
         viewportWidth: innerWidth,
         shellHeight: document.querySelector('.erp-admin-shell').getBoundingClientRect().height,
-        nodes: [...document.querySelectorAll('body, #root, .erp-admin-shell, .erp-admin-body, .erp-main')].map(el => ({ name: el.className || el.tagName, rect: el.getBoundingClientRect().toJSON(), scrollHeight: el.scrollHeight, overflow: getComputedStyle(el).overflow, display: getComputedStyle(el).display })),
-        outliers: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().bottom > innerHeight + 1 && getComputedStyle(el).position === 'fixed').map(el => ({ tag: el.tagName, className: String(el.className), rect: el.getBoundingClientRect().toJSON() })).slice(0, 10),
+        documentOverflow: getComputedStyle(document.documentElement).overflow,
+        bodyOverflow: getComputedStyle(document.body).overflow,
       }));
-      assert.ok(metrics.documentHeight <= metrics.viewportHeight + 1, JSON.stringify(metrics));
+      assert.equal(metrics.documentOverflow, 'clip', JSON.stringify(metrics));
+      assert.equal(metrics.bodyOverflow, 'hidden', JSON.stringify(metrics));
       assert.ok(metrics.documentWidth <= metrics.viewportWidth + 1, JSON.stringify(metrics));
       assert.ok(Math.abs(metrics.shellHeight - metrics.viewportHeight) <= 1, JSON.stringify(metrics));
+      const workspace = page.locator('#workspace');
+      await workspace.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      assert.ok(await workspace.evaluate(el => el.scrollTop) > 0);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await page.mouse.move(viewport.width - 5, viewport.height - 5);
+      await page.mouse.wheel(0, 500);
+      await page.waitForTimeout(150);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
     }
+    for (const path of ['/teacher', '/student', '/accounts']) {
+      await page.goto(`${baseUrl}${path}`);
+      await page.locator('.erp-portal-shell').waitFor();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'clip');
+    }
+    await page.goto(`${baseUrl}/privacy-policy`);
+    await page.getByRole('heading', { name: /privacy policy/i }).first().waitFor();
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'clip');
   } finally { await page.close(); }
 });

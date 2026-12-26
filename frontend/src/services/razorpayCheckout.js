@@ -62,6 +62,12 @@ export async function payFeeWithRazorpay({
     if (!orderId || !orderAmount) {
       throw new Error('Incomplete Razorpay order response from server: missing orderId or amount.');
     }
+    const schoolFeePaise = Math.round(Number(amount) * 100);
+    const platformFeePaise = Math.floor(schoolFeePaise / 50 + 0.5);
+    if (!Number.isSafeInteger(schoolFeePaise) || payload.schoolFeePaise !== schoolFeePaise ||
+        payload.platformFeePaise !== platformFeePaise || orderAmount !== schoolFeePaise + platformFeePaise) {
+      throw new Error('The payment total changed. Please review the amount and try again.');
+    }
     if (!keyId) {
       throw new Error('Backend did not return a valid Razorpay Key ID. Checkout cannot proceed.');
     }

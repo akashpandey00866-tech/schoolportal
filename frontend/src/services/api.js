@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getApiBaseUrl } from '../config';
+import { attachStoredToken } from './authHeader.mjs';
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
@@ -10,11 +11,7 @@ const api = axios.create({
 
 // Request interceptor: attach bearer token
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+  return attachStoredToken(config, localStorage.getItem('token'));
 }, (error) => Promise.reject(error));
 
 // Response interceptor: handle 401

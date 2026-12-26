@@ -17,6 +17,8 @@ const feePaymentSchema = new mongoose.Schema(
     amount: { type: Number, required: true, min: 0.01 },
     // Exact provider-side value used for order/payment reconciliation.
     amountPaise: { type: Number, min: 1 },
+    platformFeePaise: { type: Number, min: 0 },
+    gatewayAmountPaise: { type: Number, min: 1 },
     currency: { type: String, enum: ['INR'], default: 'INR' },
     paymentMethod: {
       type: String,

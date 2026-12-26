@@ -1,3 +1,17 @@
+/* The portal workspace owns scrolling; the surrounding document must not
+   gain a second scrollbar from content inside the nested scroll container. */
+html:has(.erp-portal-shell) {
+  height: 100%;
+  overflow: hidden;
+  overflow: clip;
+}
+
+html:has(.erp-portal-shell) body {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* Keep admin navigation in place while the workspace scrolls independently. */
 .erp-admin-shell {
   height: 100vh;

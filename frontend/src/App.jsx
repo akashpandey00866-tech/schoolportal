@@ -109,7 +109,7 @@ function PortalLayout() {
   }
 
   return (
-    <div className={`erp flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
+    <div className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
       <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
       <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
         <Sidebar

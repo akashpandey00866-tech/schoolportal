@@ -278,6 +278,16 @@ describe('Attendance classId normalization', () => {
     assert.strictEqual(invalidReport.body.errorCode, 'INVALID_CLASS_ID');
   });
 
+  test('teacher history rows contain the saved student and marker details', mongoTestOptions, async () => {
+    const response = await request('/api/attendance', { token: teacherToken, query: { format: 'rows', classId: assignedClass._id.toString(), date: attendanceDate } });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.data.length, 1);
+    assert.equal(response.body.data[0].studentName, attendanceStudent.fullName);
+    assert.equal(response.body.data[0].enrollmentNumber, attendanceStudent.enrollmentNumber);
+    assert.equal(response.body.data[0].markedByEmail, adminUser.email);
+    assert.equal(response.body.data[0].remarks, '');
+  });
+
   test('teacher class assignment authorization remains enforced', mongoTestOptions, async () => {
     assert.strictEqual(isMongoConnected(), true);
     const res = await request('/api/attendance', {
