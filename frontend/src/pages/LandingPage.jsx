@@ -11,6 +11,7 @@ import {
   Phone,
 } from 'lucide-react';
 import PublicLayout from '../components/public/PublicLayout';
+import ZoomControl from '../components/ZoomControl';
 import { Folio, SectionHeading } from '../components/public/PublicUI';
 import { useLandingData } from '../hooks/useLandingData';
 import './landing.css';
@@ -188,14 +189,14 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
-      <div
-        className="fixed bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-md backdrop-blur"
-        style={{ background: 'var(--surface, #ffffff)', borderColor: 'var(--rule, #e2e8f0)', color: 'var(--ink, #0f172a)' }}
-      >
-        <button type="button" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))} aria-label="Minimize view" className="px-1.5 font-bold">−</button>
-        <button type="button" onClick={() => setZoom(0.85)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
-        <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
-      </div>
+      <ZoomControl
+        zoom={zoom}
+        onZoomChange={setZoom}
+        defaultZoom={0.85}
+        bg="var(--surface, #ffffff)"
+        border="var(--rule, #e2e8f0)"
+        color="var(--ink, #0f172a)"
+      />
       <style>{`.landing-page-zoom { zoom: ${zoom}; } .landing-highlight-title { font-family: 'Dancing Script', 'Fraunces', cursive; font-size: 1.35rem; }`}</style>
     </PublicLayout>
   );

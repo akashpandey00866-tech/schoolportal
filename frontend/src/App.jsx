@@ -6,6 +6,7 @@ import { ThemeProvider } from './context/ThemeContext';
 // Components
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import ZoomControl from './components/ZoomControl';
 import ProtectedRoute, { getHomePathForUser } from './components/ProtectedRoute';
 import ActivityTracker from './components/ActivityTracker';
 import { PORTAL_HOME_PATHS, getAllowedPortals } from './components/erp/portalRoutes';
@@ -134,14 +135,7 @@ function PortalLayout() {
           <Outlet />
         </main>
       </div>
-      <div
-        className="fixed bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-md backdrop-blur"
-        style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}
-      >
-        <button type="button" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))} aria-label="Minimize view" className="px-1.5 font-bold">−</button>
-        <button type="button" onClick={() => setZoom(0.8)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
-        <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
-      </div>
+      <ZoomControl zoom={zoom} onZoomChange={setZoom} defaultZoom={0.8} />
     </div>
   );
 }
