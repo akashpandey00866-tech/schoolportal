@@ -132,7 +132,7 @@ export default function LandingPage() {
             <p className="landing-lede">{school.tagline || 'School information, notices and admissions, with one secure sign-in.'}</p>
             <div className="landing-actions">
               <Link to="/admissions" className="ps-btn ps-btn-primary"><FileText size={17} strokeWidth={1.5} /> Admission enquiry</Link>
-              <Link to="/login" className="ps-btn ps-btn-ghost"><LogIn size={17} strokeWidth={1.5} /> Student / staff login</Link>
+              {/* Login button kept in header only */}
             </div>
           </div>
           <div className={`landing-overview${gallery.length && !imageFailed ? ' has-photo' : ''}`}>
