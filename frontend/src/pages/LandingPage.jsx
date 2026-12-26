@@ -18,6 +18,7 @@ import './landing.css';
 export default function LandingPage() {
   const { site, announcements, facilities, gallery, loading, failedSources, retry } = useLandingData();
   const [imageFailed, setImageFailed] = useState(false);
+  const [zoom, setZoom] = useState(0.8);
   useEffect(() => setImageFailed(false), [gallery]);
 
   const school = site.school || {};
@@ -193,6 +194,15 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      <div
+        className="fixed bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-md backdrop-blur"
+        style={{ background: 'var(--surface, #ffffff)', borderColor: 'var(--rule, #e2e8f0)', color: 'var(--ink, #0f172a)' }}
+      >
+        <button type="button" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))} aria-label="Minimize view" className="px-1.5 font-bold">−</button>
+        <button type="button" onClick={() => setZoom(0.8)} className="px-1 font-medium">{Math.round(zoom * 100)}%</button>
+        <button type="button" onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))} aria-label="Maximize view" className="px-1.5 font-bold">+</button>
+      </div>
+      <style>{`.landing-page-zoom { zoom: ${zoom}; }`}</style>
     </PublicLayout>
   );
 }
