@@ -270,20 +270,7 @@ export default function TeacherDashboard() {
         </div>
       )}
 
-      <section aria-label="Teaching workload" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {statCards.map((c) => (
-          <StatCard
-            key={c.title}
-            label={c.title}
-            value={c.value}
-            icon={c.icon}
-            accent={c.accent}
-            to={c.link}
-          />
-        ))}
-      </section>
-
-      <section aria-label="Quick actions" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <section aria-label="Quick actions" className="grid grid-cols-3 gap-2 sm:gap-4">
         {quickActions.map((action) => {
           const Icon = action.icon;
           return (
