@@ -175,7 +175,7 @@ export default function LandingPage() {
                     {item.title}
                   </h3>
                   <p
-                    className="landing-highlight-description mt-2 break-words text-[15px] leading-7"
+                    className="landing-highlight-description mt-2 line-clamp-2 break-words text-xs leading-5 sm:text-sm sm:leading-6"
                     style={{ color: 'var(--ink-soft)' }}
                   >
                     {item.body}
