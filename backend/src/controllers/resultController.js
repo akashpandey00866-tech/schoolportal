@@ -216,7 +216,7 @@ async function getResultById(req, res) {
     }
 
     if (req.user.role === 'student' && !req.user.isOwner) {
-      if (String(result.studentId) !== String(req.user.studentId)) {
+      if (!req.user.studentId || !result.studentId || String(result.studentId) !== String(req.user.studentId)) {
         await recordSecurityEvent(req, {
           action: 'UNAUTHORIZED_RESULT_VIEW',
           status: 'DENIED',

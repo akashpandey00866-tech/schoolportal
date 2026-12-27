@@ -1,12 +1,11 @@
 import { firebaseStorage, isFirebaseConfigured } from '../config/firebase';
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
 import { v4 as uuidv4 } from 'uuid';
+import { ALLOWED_TYPES, MAX_FILE_SIZE, validatePhotoFile, validatePhotoContents } from './photoValidation.mjs';
 
 /**
  * Allowed image types for profile photos
  */
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 /**
  * Generate a unique file path for profile photos
@@ -27,21 +26,7 @@ export function generatePhotoPath(userId, role, originalName) {
  * @param {File} file - The file to validate
  * @returns {{ valid: boolean, error?: string }}
  */
-export function validatePhotoFile(file) {
-  if (!file) {
-    return { valid: false, error: 'No file selected' };
-  }
-
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    return { valid: false, error: 'Invalid file type. Allowed: JPEG, PNG, WebP' };
-  }
-
-  if (file.size > MAX_FILE_SIZE) {
-    return { valid: false, error: 'File size exceeds 5MB limit' };
-  }
-
-  return { valid: true };
-}
+export { validatePhotoFile };
 
 /**
  * Upload profile photo to Firebase Storage
@@ -56,7 +41,7 @@ export async function uploadProfilePhoto(file, userId, role, onProgress) {
     throw new Error('Firebase Storage is not configured');
   }
 
-  const validation = validatePhotoFile(file);
+  const validation = await validatePhotoContents(file);
   if (!validation.valid) {
     throw new Error(validation.error);
   }

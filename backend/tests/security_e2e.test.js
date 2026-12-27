@@ -102,6 +102,12 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
       body: JSON.stringify({ email: 'rogue_aa@school.edu', fullName: 'Rogue Acc', role: 'accounts_admin', password: 'password123' }),
     });
     assert.strictEqual(res2.status, 403);
+    const ownerAlias = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ email: config.ownerEmail, fullName: 'Attempted Owner', role: 'accounts_staff', password: 'password123' }),
+    });
+    assert.strictEqual(ownerAlias.status, 403);
   });
 
   test('accounts roles cannot access result details directly', async () => {
@@ -161,6 +167,35 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.strictEqual(auditRes.status, 403);
   });
 
+  test('a conflicting or absent email cannot override the linked student ID', async () => {
+    const { db, COLLECTIONS } = require('../src/config/firebase');
+    const user = db.collection(COLLECTIONS.USERS).doc('user_std_001');
+    const victim = await db.collection(COLLECTIONS.STUDENTS).doc('std_002').get();
+    const before = (await user.get()).data();
+    try {
+      await user.set({ email: victim.data().email }, { merge: true });
+      const cross = await fetch(`${baseUrl}/api/students/std_002`, { headers: { Authorization: `Bearer ${studentToken}` } });
+      assert.equal(cross.status, 403);
+      const own = await fetch(`${baseUrl}/api/students/std_001`, { headers: { Authorization: `Bearer ${studentToken}` } });
+      assert.equal(own.status, 200);
+    } finally {
+      await user.set({ email: before.email }, { merge: true });
+    }
+  });
+
+  test('unlinked students cannot access orphan profiles or published results', async () => {
+    const { db, COLLECTIONS } = require('../src/config/firebase');
+    const jwt = require('jsonwebtoken');
+    await db.collection(COLLECTIONS.USERS).doc('security-unlinked').set({ role: 'student', isActive: true, portalAccess: ['student'] });
+    await db.collection(COLLECTIONS.STUDENTS).doc('security-orphan-student').set({ fullName: 'Unlinked record' });
+    await db.collection(COLLECTIONS.RESULTS).doc('security-orphan-result').set({ studentId: null, workflowStatus: 'PUBLISHED' });
+    const token = jwt.sign({ uid: 'security-unlinked' }, config.jwtSecret);
+    const response = await fetch(`${baseUrl}/api/results/security-orphan-result`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 403);
+    const profile = await fetch(`${baseUrl}/api/students/security-orphan-student`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(profile.status, 403);
+  });
+
   test('Audit logs are strictly append-only (PUT/PATCH/DELETE rejected and audited)', async () => {
     for (const method of ['PUT', 'PATCH', 'DELETE']) {
       const res = await fetch(`${baseUrl}/api/audit-logs/some_id`, {
@@ -177,6 +212,16 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     assert.strictEqual(logsRes.status, 200);
     const logsBody = await logsRes.json();
     assert.ok(logsBody.data.length >= 3);
+  });
+
+  test('audit CSV treats formula-like user fields as text', async () => {
+    const { db, COLLECTIONS } = require('../src/config/firebase');
+    await db.collection(COLLECTIONS.AUDIT_LOGS).doc('csv-formula-test').set({ action: 'CSV_TEST', actorName: '=1+1', createdAt: new Date().toISOString() });
+    const response = await fetch(`${baseUrl}/api/audit-logs/export`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+    assert.equal(response.status, 200);
+    const csv = await response.text();
+    assert.ok(csv.includes(`"'=1+1"`));
+    assert.ok(!csv.includes(`,"=1+1",`));
   });
 
   test('Reports JSON, PDF export, and Excel export endpoints work cleanly', async () => {

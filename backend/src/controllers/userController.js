@@ -590,6 +590,11 @@ async function createUser(req, res) {
     }
 
     // Strict role-creation hierarchy enforcement
+    // The configured owner email is promoted below regardless of the
+    // requested role, so only the primary owner may provision that identity.
+    if (cleanEmail === config.ownerEmail && !req.user.isOwner) {
+      return res.status(403).json({ success: false, message: 'Only the primary owner can provision the owner account.' });
+    }
     if (role === 'super_admin' && cleanEmail !== config.ownerEmail && !req.user.isOwner) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_SUPER_ADMIN_CREATE',

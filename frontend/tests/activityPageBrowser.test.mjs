@@ -97,3 +97,21 @@ test('activity tracker sends only a coarse device hint from the current browser'
     } finally { await page.close(); }
   }
 });
+
+test('user-controlled activity names render as text rather than HTML', async () => {
+  const page = await browser.newPage();
+  const user = { uid: 'owner', role: 'super_admin', isOwner: true, fullName: 'Test Owner', portalAccess: ['admin'] };
+  const payload = '<img src=x onerror="window.auditXssExecuted=1">';
+  await page.addInitScript(user => { localStorage.setItem('token', 'test'); localStorage.setItem('user', JSON.stringify(user)); localStorage.setItem('active_portal', 'admin'); }, user);
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === '/api/activity/summary' ? { enabled: true, retentionReady: true, totals: {}, events: [{ id: 'xss-test', type: 'page_view', page: '/student', role: 'student', userName: payload, ip: '192.0.2.1' }], byUser: [], byIp: [], byAction: [], blocked: [] } : {};
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, user, data }) });
+  });
+  try {
+    await page.goto(`${base}/admin/activity`);
+    await page.getByText(payload, { exact: false }).waitFor();
+    assert.equal(await page.locator('img[src="x"]').count(), 0);
+    assert.equal(await page.evaluate(() => window.auditXssExecuted), undefined);
+  } finally { await page.close(); }
+});

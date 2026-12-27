@@ -206,7 +206,18 @@ async function getStudentById(req, res) {
     }
 
     if (req.user.role === 'student' && !req.user.isOwner) {
-      if (String(req.user.studentId) !== String(id) && req.user.email !== studentData.email) {
+      // A linked student ID is authoritative. Only use the legacy account or
+      // email link when no student ID is configured, and never let empty emails
+      // or a conflicting account link grant access.
+      const linkedStudent = req.user.studentId ? String(req.user.studentId) === String(id) : null;
+      const studentUserId = scopeId(studentData.userId);
+      const accountId = scopeId(req.user._id || req.user.id);
+      const linkedAccount = !req.user.studentId && studentUserId && accountId && studentUserId === accountId;
+      const legacyEmail = !req.user.studentId && !studentUserId &&
+        typeof req.user.email === 'string' && req.user.email.trim() &&
+        typeof studentData.email === 'string' && studentData.email.trim() &&
+        req.user.email.trim().toLowerCase() === studentData.email.trim().toLowerCase();
+      if (!linkedStudent && !linkedAccount && !legacyEmail) {
         await recordSecurityEvent(req, {
           action: 'UNAUTHORIZED_STUDENT_PROFILE_ACCESS',
           status: 'DENIED',

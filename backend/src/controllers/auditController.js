@@ -159,7 +159,12 @@ async function exportAuditLogs(req, res) {
     });
 
     const header = ['Timestamp', 'Action', 'Module', 'Entity ID', 'Actor Name', 'Actor Role', 'Status', 'Request ID', 'IP Address'];
-    const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (value) => {
+      let text = String(value ?? '');
+      // CSV quoting does not stop spreadsheet applications evaluating formulas.
+      if (/^[\t\r\n]/.test(text) || /^[\s\u0000-\u001f]*[=+\-@]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
     const rows = logs.map((l) =>
       [
         l.createdAt,
