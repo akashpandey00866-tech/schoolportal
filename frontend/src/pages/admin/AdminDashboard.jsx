@@ -179,12 +179,21 @@ export default function AdminDashboard() {
           { label: 'Students', to: '/admin/students', icon: GraduationCap },
           { label: 'Teachers', to: '/admin/teachers', icon: Users },
           { label: 'Classes', to: '/admin/classes', icon: Building2 },
+          { label: 'Subjects', to: '/admin/subjects', icon: TrendingUp },
+          { label: 'Sessions', to: '/admin/sessions', icon: Clock },
           { label: 'Attendance', to: '/admin/attendance', icon: Calendar },
+          { label: 'Exams', to: '/admin/examinations', icon: CheckCircle2 },
           { label: 'Marks', to: '/admin/marks', icon: CheckCircle2 },
           { label: 'Results', to: '/admin/results', icon: Award },
+          { label: 'Publication', to: '/admin/publication', icon: Award },
+          { label: 'Promotions', to: '/admin/promotions', icon: ArrowUpRight },
           { label: 'Accounts', to: '/admin/accounts', icon: Wallet },
           { label: 'Users', to: '/admin/users', icon: ShieldCheck },
           { label: 'Settings', to: '/admin/settings', icon: TrendingUp },
+          { label: 'Website', to: '/admin/public-website', icon: Building2 },
+          { label: 'School Info', to: '/admin/school-profile', icon: GraduationCap },
+          { label: 'Audit Logs', to: '/admin/audit-logs', icon: History },
+          { label: 'Activity', to: '/admin/activity', icon: AlertCircle },
         ].map((item) => {
           const Icon = item.icon;
           return (
