@@ -6,7 +6,9 @@ import { useStudentDashboardStats, useMyStudentProfile, useStudentResults, useSt
 import { queryClient } from '../../queryClient.mjs';
 import StatusBadge from '../../components/StatusBadge';
 import { generateMarksheetPDF } from '../../services/pdfService';
-import MarksheetModal from '../../components/MarksheetModal';
+import { academicName } from '../../services/academicName';
+import StudentMarksheetModal from '../../components/StudentMarksheetModal';
+import StudentResultSheet from '../../components/StudentResultSheet';
 import {
   GraduationCap,
   Award,
@@ -79,7 +81,6 @@ export default function StudentDashboard({ view = 'overview' }) {
     return Number.isNaN(value) ? 0 : value;
   };
   const latestResult = [...safeResults].sort((a, b) => resultTime(b) - resultTime(a))[0] || null;
-  const isPass = latestResult?.overallStatus === 'PASS';
   const totalPayable = Number(dashboardData?.feeSummary?.totalPayable || 0);
   const totalPaid = Number(dashboardData?.feeSummary?.totalPaid || 0);
   const totalPending = Number(dashboardData?.feeSummary?.pendingBalance || 0);
@@ -87,16 +88,8 @@ export default function StudentDashboard({ view = 'overview' }) {
   const attendancePct = safeAttendance.length > 0 ? ((presentDays / safeAttendance.length) * 100).toFixed(1) : null;
   const unreadCount = safeNotifications.filter((n) => !isRead(n)).length;
 
-  const classLabel =
-    profile?.className ||
-    profile?.classIdObj?.name ||
-    profile?.classId?.name ||
-    (typeof profile?.currentClassId === 'string' ? profile.currentClassId.replace('class_', 'Class ') : '—');
-  const sectionLabel =
-    profile?.sectionName ||
-    profile?.sectionIdObj?.name ||
-    profile?.sectionId?.name ||
-    (typeof profile?.currentSectionId === 'string' ? profile.currentSectionId.replace(/.*_/, '') : '—');
+  const classLabel = academicName(profile?.className, typeof profile?.classIdObj === 'object' ? profile.classIdObj : null, typeof profile?.classId === 'object' ? profile.classId : null) || '—';
+  const sectionLabel = academicName(profile?.sectionName, typeof profile?.sectionIdObj === 'object' ? profile.sectionIdObj : null, typeof profile?.sectionId === 'object' ? profile.sectionId : null) || '—';
   const displayName = profile?.fullName || user?.fullName || user?.name || 'Student';
   const firstName = String(displayName).trim().split(/\s+/)[0] || 'Student';
   const initials =
@@ -171,7 +164,7 @@ export default function StudentDashboard({ view = 'overview' }) {
             {greeting}, {firstName}
           </h1>
           <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--e-ink-muted)' }}>
-            {classLabel !== '—' ? `Class ${classLabel}` : 'Class —'} · {sectionLabel !== '—' ? `Section ${sectionLabel}` : 'Section —'} · Roll {profile?.rollNumber || '—'}
+            {classLabel === '—' ? 'Class —' : /^class\b/i.test(classLabel) ? classLabel : `Class ${classLabel}`} · {sectionLabel === '—' ? 'Section —' : /^section\b/i.test(sectionLabel) ? sectionLabel : `Section ${sectionLabel}`} · Roll {profile?.rollNumber || '—'}
           </p>
         </div>
         <button
@@ -193,7 +186,7 @@ export default function StudentDashboard({ view = 'overview' }) {
         </button>
       </header>}
 
-      {showMarksheets && <header><p className="erp-eyebrow">Academic records</p><h1 className="erp-title mt-2">My Marksheets</h1><p className="mt-1 text-sm" style={{ color: 'var(--e-ink-muted)' }}>View, download and print your published result.</p></header>}
+      {showMarksheets && <header className="border-b border-neutral-300 bg-white px-5 py-4 text-black"><p className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Academic records</p><h1 className="mt-1 text-2xl font-bold">My Marksheets</h1><p className="mt-1 text-sm text-neutral-600">View, download and print your published result.</p></header>}
       {showNotifications && <header><p className="erp-eyebrow">School updates</p><h1 className="erp-title mt-2">Notifications</h1><p className="mt-1 text-sm" style={{ color: 'var(--e-ink-muted)' }}>Read and manage your recent updates.</p></header>}
 
       {/* Student Profile Drawer / Modal */}
@@ -295,14 +288,14 @@ export default function StudentDashboard({ view = 'overview' }) {
         <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => generateMarksheetPDF(latestResult, schoolSettings, false)}
-                className="erp-btn erp-btn-primary"
+                className="inline-flex items-center gap-2 rounded border border-black bg-black px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
               >
                 <Download className="h-3.5 w-3.5" />
                 Download marksheet
               </button>
               <button
                 onClick={() => generateMarksheetPDF(latestResult, schoolSettings, true)}
-                className="erp-btn erp-btn-ghost"
+                className="inline-flex items-center gap-2 rounded border border-neutral-400 bg-white px-3 py-2 text-xs font-semibold text-black hover:bg-neutral-100"
               >
                 <Printer className="h-3.5 w-3.5" />
                 Print
@@ -415,90 +408,14 @@ export default function StudentDashboard({ view = 'overview' }) {
 
       {/* Latest published result */}
       {showMarksheets && (latestResult ? (
-        <Card>
-          <CardHeader
-            title={
-              <span className="inline-flex items-center gap-2">
-                <Award className="h-4 w-4" style={{ color: 'var(--e-brass-ink)' }} /> Published academic marksheet
-              </span>
-            }
-            description={latestResult.publishedAt && !Number.isNaN(Date.parse(latestResult.publishedAt)) ? `Official statement published on ${new Date(latestResult.publishedAt).toLocaleDateString('en-GB')}` : 'Publication date unavailable'}
-            actions={
-              <Badge tone={isPass ? 'positive' : 'negative'}>
-                {isPass ? 'Qualified / passed' : 'Failed / needs improvement'}
-              </Badge>
-            }
-          />
-
-          <div className="grid grid-cols-2 gap-px sm:grid-cols-4" style={{ background: 'var(--e-rule)' }}>
-            {[
-              { label: 'Grand score', value: latestResult.grandTotalObtained, suffix: ` / ${latestResult.grandTotalMax}` },
-              { label: 'Percentage', value: `${latestResult.percentage}%`, accent: 'var(--e-pine)' },
-              { label: 'Overall grade', value: latestResult.grade, accent: 'var(--e-brass-ink)' },
-              { label: 'Class rank', value: latestResult.rank ? `#${latestResult.rank}` : 'N/A' },
-            ].map((item) => (
-              <div key={item.label} className="px-4 py-3.5" style={{ background: 'var(--e-surface)' }}>
-                <p className="erp-stat-label !normal-case !tracking-normal">{item.label}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums" style={{ color: item.accent || 'var(--e-ink)' }}>
-                  {item.value}
-                  {item.suffix && (
-                    <span className="text-[11px] font-normal" style={{ color: 'var(--e-ink-muted)' }}>{item.suffix}</span>
-                  )}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="erp-table-wrap">
-            <table className="erp-table">
-              <thead>
-                <tr>
-                  <th>Subject</th>
-                  <th className="num">ST1 (20)</th>
-                  <th className="num">ST2 (20)</th>
-                  <th className="num">ST3 (20)</th>
-                  <th className="num">Final (80)</th>
-                  <th className="num">Practical (20)</th>
-                  <th className="num">Total</th>
-                  <th className="num">Grade</th>
-                  <th className="num">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(latestResult.subjectResults || []).map((sub, i) => (
-                  <tr key={i}>
-                    <td className="strong">{sub.subjectName}</td>
-                    <td className="num font-mono">{sub.st1Marks ?? '-'}</td>
-                    <td className="num font-mono">{sub.st2Marks ?? '-'}</td>
-                    <td className="num font-mono">{sub.st3Marks ?? '-'}</td>
-                    <td className="num font-mono">{sub.finalTheoryMarks ?? '-'}</td>
-                    <td className="num font-mono">{sub.practicalMarks ?? '-'}</td>
-                    <td className="num strong tabular-nums">
-                      {sub.obtainedTotal}
-                      <span className="text-[10px] font-normal" style={{ color: 'var(--e-ink-muted)' }}> / {sub.maxTotal}</span>
-                    </td>
-                    <td className="num strong" style={{ color: 'var(--e-brass-ink)' }}>{sub.grade}</td>
-                    <td className="num">
-                      <Badge tone={sub.status === 'PASS' ? 'positive' : 'negative'}>{sub.status}</Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex justify-end px-[18px] py-3.5">
-            <button
-              onClick={() => setPreviewResult(latestResult)}
-              className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold hover:underline"
-              style={{ color: 'var(--e-pine)' }}
-            >
-              <Eye className="h-4 w-4" />
-              Open marksheet modal &amp; verified view
-              <ArrowRight className="h-3 w-3" />
+        <div className="space-y-4">
+          <StudentResultSheet result={latestResult} schoolSettings={schoolSettings} />
+          <div className="flex justify-end">
+            <button type="button" onClick={() => setPreviewResult(latestResult)} className="inline-flex items-center gap-2 rounded border border-neutral-400 bg-white px-3 py-2 text-xs font-semibold text-black hover:bg-neutral-100">
+              <Eye className="h-4 w-4" /> Open marksheet modal &amp; verified view <ArrowRight className="h-4 w-4" />
             </button>
           </div>
-        </Card>
+        </div>
       ) : resultsLoading ? <div role="status">Loading results…</div> : resultsError ? <div role="alert">Unable to load results. <button type="button" onClick={() => refetchResults()}>Retry</button></div> : !studentId ? <div role="status">Student profile is required to view results.</div> : (
         <Card>
           <EmptyState icon={Award} title="No published results yet">
@@ -508,7 +425,7 @@ export default function StudentDashboard({ view = 'overview' }) {
         </Card>
       ))}
 
-      {showMarksheets && <MarksheetModal
+      {showMarksheets && <StudentMarksheetModal
         isOpen={Boolean(previewResult)}
         result={previewResult}
         schoolSettings={schoolSettings}

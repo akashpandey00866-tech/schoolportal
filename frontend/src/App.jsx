@@ -67,6 +67,7 @@ const Reports = lazy(() => import('./pages/accounts/Reports.jsx'));
 
 // Teacher Pages
 const TeacherDashboard = lazy(() => import('./pages/teacher/TeacherDashboard'));
+const TeacherSalarySlips = lazy(() => import('./pages/teacher/TeacherSalarySlips'));
 const MarksEntrySheet = lazy(() => import('./pages/teacher/MarksEntrySheet'));
 const TeacherResultsReview = lazy(() => import('./pages/teacher/TeacherResultsReview'));
 const TeacherPromotionRequest = lazy(() => import('./pages/teacher/TeacherPromotionRequest'));
@@ -253,6 +254,7 @@ export default function App() {
               {/* Teacher Portal */}
               <Route path="/teacher" element={<ProtectedRoute allowedRoles={['teacher']} />}>
                 <Route index element={<TeacherDashboard />} />
+                <Route path="salary-slips" element={<TeacherSalarySlips />} />
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
                 <Route path="promotions" element={<TeacherPromotionRequest />} />

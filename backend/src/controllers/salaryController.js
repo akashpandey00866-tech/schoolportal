@@ -13,6 +13,42 @@ const { recordAudit } = require('../services/auditService');
 
 const VALID_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
 
+// Only return the fields needed to present a slip. In particular, bank account
+// details and payroll-internal references do not belong in the teacher portal.
+const teacherSlipFields = ['id', 'slipNumber', 'employeeName', 'designation', 'department', 'month', 'year', 'financialYear', 'basicSalary', 'allowances', 'deductions', 'netSalary', 'paymentMethod', 'paymentDate', 'transactionId', 'status', 'remarks'];
+
+async function getMySalarySlips(req, res) {
+  if (req.user?.role !== 'teacher') return res.status(403).json({ success: false, message: 'Teacher access required.' });
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    let teacherId = req.user.teacherId;
+    let records;
+    if (isMongoConnected()) {
+      const mongoose = require('mongoose');
+      if (!teacherId && req.user._id) {
+        const linked = await Teacher.findOne({ userId: req.user._id }).select('_id').lean();
+        teacherId = linked?._id;
+      }
+      if (!teacherId || !mongoose.isValidObjectId(teacherId)) return res.json({ success: true, data: [] });
+      const docs = await StaffSalary.find({ teacherId }).sort({ year: -1, month: -1 });
+      records = docs.map(doc => doc.toJSON());
+    } else {
+      if (!teacherId && (req.user.id || req.user.uid)) {
+        const linked = await db.collection(COLLECTIONS.TEACHERS).where('userId', '==', req.user.id || req.user.uid).get();
+        teacherId = linked.docs[0]?.id;
+      }
+      if (!teacherId) return res.json({ success: true, data: [] });
+      const snapshot = await db.collection(COLLECTIONS.STAFF_SALARIES).where('teacherId', '==', String(teacherId)).get();
+      records = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => Number(b.year) - Number(a.year) || Number(b.month) - Number(a.month));
+    }
+    const data = records.map(record => Object.fromEntries(teacherSlipFields.filter(key => record[key] !== undefined).map(key => [key, record[key]])));
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error('[Salary] Could not load teacher slips:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not load salary slips.' });
+  }
+}
+
 async function createSalaryRecord(req, res) {
   try {
     const user = req.user;
@@ -323,6 +359,7 @@ async function getTeachersForSalary(req, res) {
 }
 
 module.exports = {
+  getMySalarySlips,
   createSalaryRecord,
   getAllSalaryRecords,
   getSalaryById,

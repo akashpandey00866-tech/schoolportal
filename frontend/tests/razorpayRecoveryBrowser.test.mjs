@@ -100,10 +100,12 @@ test('admin receipt history shows paise and the stored gateway total', async () 
     const path = new URL(route.request().url()).pathname;
     let data = {};
     if (path === '/api/accounts/fee-payments') data = [
-      { id: 'p1', receiptNumber: 'REC-1', studentName: 'Test Student', amount: 1, platformFeePaise: 2, gatewayAmountPaise: 102, newPendingBalance: 3729.4, paymentMethod: 'razorpay', status: 'COMPLETED', paymentTimestamp: '2026-12-26T12:30:00.000Z' },
+      { id: 'p1', studentId: 'student-1', studentFeeId: 'fee-1', receiptNumber: 'REC-1', studentName: 'Test Student', amount: 1, platformFeePaise: 2, gatewayAmountPaise: 102, newPendingBalance: 3729.4, paymentMethod: 'razorpay', status: 'COMPLETED', paymentTimestamp: '2026-12-26T12:30:00.000Z' },
       { id: 'p2', receiptNumber: 'REC-OLD', studentName: 'Test Student', amount: 20.5, newPendingBalance: 0, paymentMethod: 'razorpay', status: 'COMPLETED' },
       { id: 'p3', receiptNumber: 'REC-PENDING', studentName: 'Test Student', amount: 2, newPendingBalance: 10, paymentMethod: 'razorpay', status: 'CREATED', paymentTimestamp: '2026-12-26T12:30:00.000Z' },
     ];
+    if (path === '/api/accounts/student-fees/fee-1') data = { academicYear: '2026-27', tuitionFee: 100, netPayable: 100 };
+    if (path === '/api/students/student-1') data = { fullName: 'Test Student', guardianName: 'Test Guardian', address: 'Test Address' };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, user, data }) });
   });
   try {
@@ -120,5 +122,13 @@ test('admin receipt history shows paise and the stored gateway total', async () 
     assert.doesNotMatch(await oldRow.innerText(), /Gateway total/);
     assert.equal(await oldRow.getByRole('cell').nth(3).innerText(), '—');
     assert.equal(await page.getByRole('row').filter({ hasText: 'REC-PENDING' }).getByRole('cell').nth(3).innerText(), '—');
+    await row.getByTitle('View Receipt').click();
+    const dialog = page.getByRole('dialog', { name: 'Fee receipt preview' });
+    await dialog.getByTitle('Fee receipt PDF preview').waitFor();
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'PDF' }).click();
+    assert.equal((await download).suggestedFilename(), 'Receipt-REC-1.pdf');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert.equal(await page.getByRole('dialog', { name: 'Fee receipt preview' }).count(), 0);
   } finally { await page.close(); }
 });

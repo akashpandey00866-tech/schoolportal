@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Download, Eye } from 'lucide-react';
+import { Plus, Download, Eye, X } from 'lucide-react';
 import api from '../../services/api';
-import { downloadSalarySlipPDF } from '../../services/salarySlipPdfService';
+import { downloadSalarySlipPDF, generateSalarySlipPDF } from '../../services/salarySlipPdfService';
+import { useReceiptSchoolSettings } from '../../hooks/useReceiptSchoolSettings';
 import {
   PageHeader,
   Card,
@@ -13,6 +14,7 @@ import {
 } from '../../components/erp/ErpUI';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const detailMoney = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? 'Not available' : `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
@@ -33,6 +35,9 @@ export default function SalaryManagement() {
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState(null);
   const [schoolSettings, setSchoolSettings] = useState({});
+  const receiptSchoolSettings = useReceiptSchoolSettings(schoolSettings);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const [error, setError] = useState('');
 
   const now = new Date();
@@ -71,6 +76,20 @@ export default function SalaryManagement() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (!selected) return undefined;
+    setPreviewError('');
+    let url = '';
+    try {
+      url = URL.createObjectURL(generateSalarySlipPDF(selected, receiptSchoolSettings).output('blob'));
+      setPreviewUrl(url);
+    } catch {
+      setPreviewUrl('');
+      setPreviewError('Could not prepare salary slip preview.');
+    }
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [selected, receiptSchoolSettings]);
 
   const selectedTeacher = teachers.find((t) => t.id === form.teacherId);
 
@@ -363,11 +382,11 @@ export default function SalaryManagement() {
                     </td>
                     <td className="text-right">
                       <div className="flex items-center justify-end space-x-1.5">
-                        <button onClick={() => setSelected(s)} className="erp-icon-btn" title="View Details">
+                        <button onClick={() => { setPreviewUrl(''); setSelected(s); }} className="erp-icon-btn" title="View Details">
                           <Eye className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => downloadSalarySlipPDF(s, schoolSettings)}
+                          onClick={() => downloadSalarySlipPDF(s, receiptSchoolSettings)}
                           className="erp-icon-btn"
                           style={{ color: 'var(--e-positive)' }}
                           title="Download Slip"
@@ -387,32 +406,38 @@ export default function SalaryManagement() {
       {/* Detail Modal */}
       {selected && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(10, 20, 16, 0.55)', backdropFilter: 'blur(3px)' }}>
-          <div className="erp relative w-full max-w-sm overflow-hidden rounded-xl border shadow-xl" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }} role="dialog" aria-modal="true" aria-label={`Salary Slip - ${selected.slipNumber}`}>
-            <div className="flex items-center justify-between px-4 py-3 border-b" style={{ background: 'var(--e-positive)', color: 'var(--e-on-pine)', borderColor: 'var(--e-rule)' }}>
+          <div className="erp relative flex h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border shadow-xl" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)' }} role="dialog" aria-modal="true" aria-label={`Salary Slip - ${selected.slipNumber}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3" style={{ color: 'var(--e-ink)', borderColor: 'var(--e-rule)' }}>
               <h2 className="text-sm font-bold">Salary Slip - {selected.slipNumber}</h2>
               <p className="text-xs">{selected.employeeName} - {MONTHS[selected.month]} {selected.year}</p>
               <button onClick={() => setSelected(null)} className="erp-icon-btn" aria-label="Close details"><X className="w-4 h-4" /></button>
             </div>
-            <div className="p-4 space-y-2">
+            <div className="min-h-0 flex-1 bg-slate-100 p-2 dark:bg-slate-800">
+              {previewUrl ? <iframe title="Salary slip PDF preview" src={previewUrl} className="h-full w-full rounded border border-slate-200 bg-white" /> : <p role={previewError ? 'alert' : 'status'} className="p-4 text-sm text-slate-600">{previewError || 'Preparing salary slip preview…'}</p>}
+            </div>
+            <details className="border-t px-4 py-2 text-xs" style={{ borderColor: 'var(--e-rule)', color: 'var(--e-ink)' }}>
+              <summary className="cursor-pointer font-semibold">Salary details</summary>
+              <div className="max-h-36 space-y-2 overflow-y-auto py-2">
               {[
                 ['Designation', selected.designation],
-                ['Basic Salary', fmt(selected.basicSalary)],
-                ['Allowances', fmt(selected.allowances)],
-                ['Deductions', fmt(selected.deductions)],
-                ['Net Salary', fmt(selected.netSalary)],
+                ['Basic Salary', detailMoney(selected.basicSalary)],
+                ['Allowances', detailMoney(selected.allowances)],
+                ['Deductions', detailMoney(selected.deductions)],
+                ['Net Salary', detailMoney(selected.netSalary)],
                 ['Payment Method', selected.paymentMethod?.replace('_', ' ')],
                 ['Payment Date', selected.paymentDate],
-                ['Remarks', selected.remarks || '&mdash;'],
+                ['Remarks', selected.remarks || '—'],
               ].map(([l, v]) => (
                 <div key={l} className="flex items-center justify-between py-1 border-b" style={{ borderColor: 'var(--e-rule)' }}>
                   <span className="text-xs" style={{ color: 'var(--e-ink-muted)' }}>{l}</span>
                   <span className="text-xs font-medium" style={{ color: 'var(--e-ink)' }}>{v}</span>
                 </div>
               ))}
-            </div>
+              </div>
+            </details>
             <div className="px-4 pb-4 flex gap-2">
               <button
-                onClick={() => downloadSalarySlipPDF(selected, schoolSettings)}
+                onClick={() => downloadSalarySlipPDF(selected, receiptSchoolSettings)}
                 className="erp-btn erp-btn-primary flex-1 flex items-center justify-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />

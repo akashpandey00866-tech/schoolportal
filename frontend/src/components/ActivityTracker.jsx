@@ -12,10 +12,11 @@ const categories = new Set(['save', 'submit', 'search', 'filter', 'reset', 'down
 function sendEvent(event) {
   if (import.meta.env.VITE_ACTIVITY_TRACKING_ENABLED !== 'true') return;
   const token = localStorage.getItem('token');
+  const deviceHint = navigator.userAgentData?.mobile === true ? 'mobile' : navigator.maxTouchPoints > 1 ? 'touch' : undefined;
   fetch(`${getApiBaseUrl()}/activity/events`, {
     method: 'POST', keepalive: true,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(event),
+    body: JSON.stringify({ ...event, ...(deviceHint ? { deviceHint } : {}) }),
   }).catch(() => {});
 }
 

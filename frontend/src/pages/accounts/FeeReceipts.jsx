@@ -3,11 +3,15 @@ import { Search, Download, Printer, Eye } from 'lucide-react';
 import api from '../../services/api';
 import { reconcilePayment } from '../../services/razorpayCheckout';
 import { paymentDisplayStatus } from '../../services/paymentStatus.mjs';
-import { downloadReceiptPDF, printReceiptPDF } from '../../services/receiptPdfService';
+import { generateReceiptPDF } from '../../services/receiptPdfService';
+import { getReceiptContext, downloadReceiptWithDetails, printReceiptWithDetails } from '../../services/receiptActions';
+import { useReceiptSchoolSettings } from '../../hooks/useReceiptSchoolSettings';
+import { useAuth } from '../../context/AuthContext';
 import { formatDateForDisplay, getPaymentMethodLabel } from '../../services/feeCalculation';
 
 const formatCurrency = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const formatPaise = (paise) => Number.isSafeInteger(paise) && paise >= 0 ? formatCurrency(paise / 100) : null;
+const formatOptionalCurrency = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? formatCurrency(value) : 'Not available';
 const formatRecordedTime = (payment) => {
   if (!['COMPLETED', 'REFUNDED', 'CANCELLED'].includes(payment.status) || !payment.paymentTimestamp) return '—';
   const date = new Date(payment.paymentTimestamp);
@@ -16,13 +20,19 @@ const formatRecordedTime = (payment) => {
 };
 
 export default function FeeReceipts() {
+  const { user } = useAuth();
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [schoolSettings, setSchoolSettings] = useState({});
+  const receiptSchoolSettings = useReceiptSchoolSettings(schoolSettings);
   const [selected, setSelected] = useState(null);
+  const [selectedFee, setSelectedFee] = useState(null);
+  const [selectedProfile, setSelectedProfile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState('');
   const [notice, setNotice] = useState('');
@@ -51,6 +61,36 @@ export default function FeeReceipts() {
   };
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!selected) return undefined;
+    let active = true;
+    let objectUrl = '';
+    setSelectedFee(null);
+    setSelectedProfile(null);
+    setPreviewUrl('');
+    setPreviewError('');
+    const prepare = async () => {
+      const { fee, profile } = await getReceiptContext(selected, user);
+      try {
+        const doc = generateReceiptPDF(selected, receiptSchoolSettings, fee, profile);
+        objectUrl = URL.createObjectURL(doc.output('blob'));
+        if (active) { setSelectedFee(fee); setSelectedProfile(profile); setPreviewUrl(objectUrl); }
+        else URL.revokeObjectURL(objectUrl);
+      } catch {
+        if (active) setPreviewError('Receipt preview could not be created. Close and try again.');
+      }
+    };
+    prepare();
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [selected, receiptSchoolSettings, user]);
+
+  useEffect(() => {
+    if (!selected) return undefined;
+    const handleEscape = event => { if (event.key === 'Escape') setSelected(null); };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [selected]);
 
   const handleSearch = (e) => { e.preventDefault(); load(1); };
   const checkOrder = async (orderId) => {
@@ -82,14 +122,14 @@ export default function FeeReceipts() {
           <label htmlFor="receipt-search" className="sr-only">Search receipt</label>
           <input type="text" id="receipt-search" name="search" value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Search receipt no, student name, enrollment..."
-            className="w-64 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500" />
+            className="w-64 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-teal-500" />
           <div className="flex items-center gap-2">
             <label htmlFor="receipt-from-date" className="sr-only">From date</label>
             <input type="date" id="receipt-from-date" name="fromDate" value={fromDate} onChange={e => setFromDate(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
+              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
             <span className="text-xs text-slate-400">to</span>
             <input type="date" id="receipt-to-date" name="toDate" value={toDate} onChange={e => setToDate(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none" />
+              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
           </div>
           <button type="submit" className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-medium">
             <Search className="w-3.5 h-3.5" /> Search
@@ -144,11 +184,11 @@ export default function FeeReceipts() {
                           className="p-1 rounded text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40">
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => downloadReceiptPDF(p, schoolSettings, null)} title="Download PDF"
+                        <button onClick={() => downloadReceiptWithDetails(p, receiptSchoolSettings, user)} title="Download PDF"
                           className="p-1 rounded text-teal-600 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/40">
                           <Download className="w-3.5 h-3.5" />
                         </button>
-                        <button onClick={() => printReceiptPDF(p, schoolSettings, null)} title="Print Receipt"
+                        <button onClick={() => printReceiptWithDetails(p, receiptSchoolSettings, user)} title="Print Receipt"
                           className="p-1 rounded text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
                           <Printer className="w-3.5 h-3.5" />
                         </button></>}
@@ -171,61 +211,37 @@ export default function FeeReceipts() {
 
       {/* Receipt Detail Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="bg-teal-600 px-5 py-4">
-              <h2 className="text-sm font-bold text-white">Receipt — {selected.receiptNumber}</h2>
-              <p className="text-xs text-teal-100 mt-0.5">{selected.studentName}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-5">
+          <div role="dialog" aria-modal="true" aria-label="Fee receipt preview" className="flex h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+              <div><h2 className="text-sm font-bold text-slate-900 dark:text-white">Receipt — {selected.receiptNumber}</h2><p className="text-xs text-slate-500">{selected.studentName}</p></div>
+              <button type="button" onClick={() => setSelected(null)} className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">Close</button>
             </div>
-            <div className="p-5 space-y-2">
-              {[
-                ['Transaction ID', selected.transactionId],
-                ['Payment Date', formatDateForDisplay(selected.paymentDate)],
-                ['Recorded At (IST)', formatRecordedTime(selected)],
-                ['Order Created', formatDateForDisplay(selected.createdAt)],
-                ['Enrollment No', selected.studentEnrollment],
-                ['Total Fee', formatCurrency(selected.totalFee)],
-                ['Previous Paid', formatCurrency(selected.previousPaidAmount)],
-                ['Amount Paid', formatCurrency(selected.amount)],
-                ...(formatPaise(selected.platformFeePaise) !== null && formatPaise(selected.gatewayAmountPaise) !== null ? [
-                  ['Platform Fee', formatPaise(selected.platformFeePaise)],
-                  ['Gateway Total', formatPaise(selected.gatewayAmountPaise)],
-                ] : []),
-                ['Remaining Balance', formatCurrency(selected.newPendingBalance)],
-                ['Payment Method', getPaymentMethodLabel(selected.paymentMethod)],
-                ['Ref Number', selected.razorpayPaymentId || selected.transactionRef || '—'],
-                ['Collected By', selected.collectedByName || '—'],
-                ['Remarks', selected.remarks || '—'],
-              ].map(([l, v]) => {
-                // Skip "Order Created" if it's the same as "Payment Date" (within 1 minute)
-                const isOrderCreated = l === 'Order Created';
-                const shouldSkip = isOrderCreated && 
-                  selected.createdAt && 
-                  selected.paymentDate && 
-                  Math.abs(new Date(selected.createdAt) - new Date(selected.paymentDate + 'T00:00:00')) < 60000;
-                
-                if (shouldSkip) return null;
-                
-                return (
-                  <div key={l} className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                    <span className="text-xs text-slate-500">{l}</span>
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200 max-w-40 text-right">{v}</span>
-                  </div>
-                );
-              })}
+            <div className="min-h-0 flex-1 bg-slate-100 p-2 dark:bg-slate-800">
+              {previewUrl ? <iframe title="Fee receipt PDF preview" src={previewUrl} className="h-full w-full rounded border border-slate-200 bg-white" /> : <p role={previewError ? 'alert' : 'status'} className="p-4 text-sm text-slate-600">{previewError || 'Preparing receipt preview…'}</p>}
             </div>
-            <div className="px-5 pb-5 flex gap-2">
-              <button onClick={() => downloadReceiptPDF(selected, schoolSettings, null)}
+            <details className="border-t border-slate-200 px-4 py-2 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200">
+              <summary className="cursor-pointer font-semibold">Receipt details</summary>
+              <dl className="mt-2 grid max-h-36 grid-cols-1 gap-x-4 gap-y-2 overflow-y-auto sm:grid-cols-2">
+                {[
+                  ['Student', selected.studentName || 'Not available'], ['Enrollment', selected.studentEnrollment || 'Not available'],
+                  ['Transaction ID', selected.transactionId || 'Not available'], ['Payment date', formatDateForDisplay(selected.paymentDate)],
+                  ['Recorded at (IST)', formatRecordedTime(selected)], ['Order created', formatDateForDisplay(selected.createdAt)],
+                  ['School fee paid', formatOptionalCurrency(selected.amount)], ['Platform fee', formatPaise(selected.platformFeePaise) || 'Not available'],
+                  ['Gateway total', formatPaise(selected.gatewayAmountPaise) || 'Not available'], ['Remaining balance', formatOptionalCurrency(selected.newPendingBalance)],
+                  ['Payment method', getPaymentMethodLabel(selected.paymentMethod) || 'Not available'], ['Reference', selected.razorpayPaymentId || selected.transactionRef || 'Not available'],
+                  ['Collected by', selected.collectedByName || 'Not available'], ['Remarks', selected.remarks || 'Not available'],
+                ].map(([label, value]) => <div key={label}><dt className="text-slate-500">{label}</dt><dd className="break-words font-medium">{value}</dd></div>)}
+              </dl>
+            </details>
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-700">
+              <button onClick={() => downloadReceiptWithDetails(selected, receiptSchoolSettings, user, selectedFee, selectedProfile)}
                 className="flex-1 py-2 text-xs font-medium bg-teal-600 hover:bg-teal-700 text-white rounded-lg flex items-center justify-center gap-1.5">
                 <Download className="w-3.5 h-3.5" /> PDF
               </button>
-              <button onClick={() => printReceiptPDF(selected, schoolSettings, null)}
+              <button onClick={() => printReceiptWithDetails(selected, receiptSchoolSettings, user, selectedFee, selectedProfile)}
                 className="flex-1 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg flex items-center justify-center gap-1.5">
                 <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-              <button onClick={() => setSelected(null)}
-                className="flex-1 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg">
-                Close
               </button>
             </div>
           </div>

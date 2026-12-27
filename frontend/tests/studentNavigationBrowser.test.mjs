@@ -41,6 +41,29 @@ test('academic history shows unavailable and error states without invented class
     assert.equal(await page.getByText('No archived marksheets available.').count(), 0);
   } finally { await page.close(); }
 });
+
+test('student marksheet does not display unresolved class and session IDs as names', async () => {
+  const page = await browser.newPage();
+  const user = { id: 'student-user', studentId: 'student-1', role: 'student', fullName: 'Test Student', portalAccess: ['student'] };
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'test'); localStorage.setItem('user', JSON.stringify(user)); localStorage.setItem('active_portal', 'student');
+  }, user);
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    let data = {};
+    if (path === '/api/students/me') data = { id: 'student-1', currentClassId: 'class_missing', currentSectionId: 'sec_missing' };
+    if (path === '/api/results') data = [{ id: 'r1', studentName: 'Test Student', classId: 'class_missing', sectionId: 'sec_missing', sessionId: 'session_missing', subjectResults: [] }];
+    if (path === '/api/attendance' || path === '/api/notifications') data = [];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, user, data }) });
+  });
+  try {
+    await page.goto(`${baseUrl}/student/marksheets`);
+    const sheet = page.getByRole('article', { name: 'Academic marksheet' });
+    await sheet.waitFor();
+    for (const label of ['Class', 'Section', 'Session']) assert.match(await sheet.locator('div').filter({ has: page.getByText(label, { exact: true }) }).first().innerText(), /—/);
+    assert.doesNotMatch(await sheet.innerText(), /class_missing|sec_missing|session_missing/);
+  } finally { await page.close(); }
+});
 after(async () => { await browser?.close(); await vite?.close(); });
 
 test('student cards open only their chosen page and preserve the existing actions', async () => {
@@ -70,6 +93,13 @@ test('student cards open only their chosen page and preserve the existing action
     const links = page.getByRole('navigation', { name: 'Student sections' }).getByRole('link');
     assert.equal(await links.count(), sections.length);
     for (let i = 0; i < sections.length; i++) assert.match(await links.nth(i).innerText(), new RegExp(sections[i]));
+    const boxes = await Promise.all(Array.from({ length: sections.length }, (_, i) => links.nth(i).boundingBox()));
+    assert.equal(boxes[0].y, boxes[1].y);
+    assert.equal(boxes[1].y, boxes[2].y);
+    assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x);
+    assert.ok(boxes[3].y > boxes[0].y);
+    assert.equal(boxes[3].y, boxes[4].y);
+    assert.equal(boxes[4].y, boxes[5].y);
     assert.equal(await page.getByText('95%').count(), 0);
     assert.equal(await page.getByText('School notice').count(), 0);
     for (const [name, path] of [['Fee Details', '/student/fees'], ['Online Payments', '/student/online-payments'], ['My Attendance', '/student/attendance'], ['Academic History', '/student/history']]) {

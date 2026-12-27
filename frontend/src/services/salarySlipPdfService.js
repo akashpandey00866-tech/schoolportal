@@ -1,153 +1,102 @@
 import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { displayDate, displayMoney, displayValue } from './pdfLayout';
+import { getPaymentMethodLabel } from './feeCalculation';
+
+const margin = { left: 7, right: 7, bottom: 17 };
+const ink = [0, 0, 0];
+const text = value => displayValue(value, 'Not available');
+const styles = { font: 'helvetica', fontSize: 8.5, textColor: ink, cellPadding: 1.4, overflow: 'linebreak', valign: 'top' };
+const months = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function line(doc, y) {
+  doc.setDrawColor(0); doc.setLineWidth(0.25);
+  doc.line(margin.left, y, doc.internal.pageSize.getWidth() - margin.right, y);
+}
 
 export function generateSalarySlipPDF(salary, schoolSettings = {}) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
-  const pageW = doc.internal.pageSize.getWidth();
-  const margin = 12;
-  const contentW = pageW - margin * 2;
-  let y = 10;
-
-  const schoolName = schoolSettings.schoolName || 'St. Xavier Public Senior Secondary School';
-  const schoolAddress = schoolSettings.address || 'Knowledge Park III, Greater Noida, UP';
-
-  // Header
-  doc.setFillColor(16, 185, 129); // emerald-500
-  doc.rect(0, 0, pageW, 22, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text(schoolName, pageW / 2, y + 5, { align: 'center' });
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.text(schoolAddress, pageW / 2, y + 11, { align: 'center' });
-  y = 26;
-
-  // Title Banner
-  doc.setFillColor(241, 245, 249);
-  doc.rect(margin, y, contentW, 8, 'F');
-  doc.setTextColor(30, 41, 59);
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.text('SALARY SLIP', pageW / 2, y + 5.5, { align: 'center' });
-  y += 12;
-
-  const months = ['', 'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December'];
-
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-
-  const drawField = (label, value, xL, xV, yPos) => {
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(100, 116, 139);
-    doc.text(label, xL, yPos);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(15, 23, 42);
-    doc.text(String(value || '-'), xV, yPos);
-  };
-
-  const leftCol = margin;
-  const rightCol = pageW / 2 + 5;
-
-  drawField('Slip No:', salary.slipNumber, leftCol, leftCol + 16, y);
-  drawField('Pay Period:', `${months[salary.month]} ${salary.year}`, rightCol, rightCol + 22, y);
-  y += 7;
-
-  // Divider
-  doc.setDrawColor(226, 232, 240);
-  doc.line(margin, y, pageW - margin, y);
-  y += 5;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 41, 59);
-  doc.setFontSize(8.5);
-  doc.text('EMPLOYEE DETAILS', leftCol, y);
-  y += 5;
-
-  drawField('Name:', salary.employeeName, leftCol, leftCol + 14, y);
-  drawField('Payment Date:', salary.paymentDate, rightCol, rightCol + 26, y);
-  y += 6;
-  drawField('Designation:', salary.designation, leftCol, leftCol + 22, y);
-  drawField('Method:', salary.paymentMethod.replace('_', ' ').toUpperCase(), rightCol, rightCol + 18, y);
-  y += 6;
-  if (salary.department) {
-    drawField('Department:', salary.department, leftCol, leftCol + 22, y);
-    y += 6;
-  }
-
-  // Divider
-  doc.line(margin, y, pageW - margin, y);
-  y += 5;
-
-  // Salary Breakdown
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 41, 59);
-  doc.text('EARNINGS & DEDUCTIONS', leftCol, y);
-  y += 5;
-
-  // Table header
-  doc.setFillColor(248, 250, 252);
-  doc.rect(margin, y, contentW, 7, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('Earnings', leftCol + 2, y + 4.5);
-  doc.text('Amount (₹)', pageW / 2 - 2, y + 4.5, { align: 'right' });
-  doc.text('Deductions', pageW / 2 + 3, y + 4.5);
-  doc.text('Amount (₹)', pageW - margin - 2, y + 4.5, { align: 'right' });
-  y += 9;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Basic Salary', leftCol + 2, y);
-  doc.text(`₹${salary.basicSalary.toLocaleString('en-IN')}`, pageW / 2 - 2, y, { align: 'right' });
-  doc.text('PF / Tax Deductions', pageW / 2 + 3, y);
-  doc.text(`₹${salary.deductions.toLocaleString('en-IN')}`, pageW - margin - 2, y, { align: 'right' });
-  y += 5.5;
-  doc.text('Allowances', leftCol + 2, y);
-  doc.text(`₹${salary.allowances.toLocaleString('en-IN')}`, pageW / 2 - 2, y, { align: 'right' });
-  y += 7;
-
-  // Total row
-  doc.setDrawColor(226, 232, 240);
-  doc.line(margin, y, pageW - margin, y);
-  y += 3;
-
-  doc.setFillColor(240, 253, 244);
-  doc.rect(margin, y, contentW, 8, 'F');
-  doc.setFont('helvetica', 'bold');
+  if (!salary) throw new Error('A salary record is required to generate a slip.');
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const width = doc.internal.pageSize.getWidth();
+  const centre = width / 2;
+  const period = months[Number(salary.month)] && salary.year ? `${months[Number(salary.month)]} ${salary.year}` : 'Not available';
+  doc.setTextColor(...ink); doc.setFont('helvetica', 'normal'); doc.setFontSize(12);
+  const school = doc.splitTextToSize(displayValue(schoolSettings.schoolName, 'School'), 145);
+  doc.text(school, centre, 11, { align: 'center' });
+  let headerY = 11 + school.length * 5;
   doc.setFontSize(9);
-  doc.setTextColor(22, 163, 74);
-  doc.text('NET SALARY PAYABLE', leftCol + 2, y + 5.5);
-  doc.text(`₹${salary.netSalary.toLocaleString('en-IN')}`, pageW - margin - 2, y + 5.5, { align: 'right' });
-  y += 14;
-
-  if (salary.remarks) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Remarks: ${salary.remarks}`, leftCol, y);
-    y += 7;
+  for (const value of [schoolSettings.address, schoolSettings.phone, schoolSettings.email && `E-Mail: ${schoolSettings.email}`].filter(Boolean)) {
+    const lines = doc.splitTextToSize(displayValue(value), 150);
+    doc.text(lines, centre, headerY, { align: 'center' }); headerY += lines.length * 4;
   }
-
-  // Footer
-  doc.setDrawColor(226, 232, 240);
-  doc.line(margin, y, pageW - margin, y);
-  y += 5;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
-  doc.setTextColor(100, 116, 139);
-  doc.text('Authorized Signatory', pageW - margin - 20, y + 10, { align: 'center' });
-  doc.line(pageW - margin - 38, y + 12, pageW - margin - 2, y + 12);
-  doc.text('Accounts Department', pageW - margin - 20, y + 16, { align: 'center' });
-  doc.text('This is a computer-generated salary slip.', pageW / 2, y + 22, { align: 'center' });
-
+  const logo = schoolSettings.logoDataUrl || schoolSettings.logoUrl;
+  if (typeof logo === 'string' && /^data:image\/(png|jpeg|jpg);base64,/i.test(logo)) {
+    try { doc.addImage(logo, /^data:image\/png/i.test(logo) ? 'PNG' : 'JPEG', 9, 7, 18, 18, undefined, 'FAST'); } catch { /* School name remains visible if the image is invalid. */ }
+  }
+  headerY = Math.max(headerY + 2, 28); line(doc, headerY);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Salary Slip', centre, headerY + 6, { align: 'center' });
+  doc.setLineWidth(0.2); doc.line(centre - 10, headerY + 7, centre + 10, headerY + 7);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(18);
+  const slipLines = doc.splitTextToSize(text(salary.slipNumber), 120);
+  doc.text(slipLines, 8, headerY + 13);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+  doc.text('Employee Copy', width - 8, headerY + 10, { align: 'right' });
+  doc.text(`Status: ${text(salary.status)}`, width - 8, headerY + 15, { align: 'right' });
+  const infoY = headerY + 18 + Math.max(0, slipLines.length - 1) * 8;
+  line(doc, infoY);
+  autoTable(doc, {
+    startY: infoY + 1, margin, theme: 'plain', styles,
+    columnStyles: { 0: { cellWidth: 26, fontStyle: 'bold' }, 1: { cellWidth: 42 }, 2: { cellWidth: 29, fontStyle: 'bold' }, 3: { cellWidth: 39 }, 4: { cellWidth: 24, fontStyle: 'bold' }, 5: { cellWidth: 36 } },
+    body: [
+      ['Slip No', text(salary.slipNumber), 'Pay Period', period, 'Payment Date', displayDate(salary.paymentDate)],
+      ['Employee Name', text(salary.employeeName), 'Designation', text(salary.designation), 'Department', text(salary.department)],
+      ['Financial Year', text(salary.financialYear), 'Payment Method', text(getPaymentMethodLabel(salary.paymentMethod)), 'Status', text(salary.status)],
+      ['Transaction ID', text(salary.transactionId), 'Processed By', text(salary.processedByName), 'Print Date', displayDate(new Date())],
+    ],
+  });
+  const start = doc.lastAutoTable.finalY + 4; line(doc, start - 1);
+  autoTable(doc, {
+    startY: start, margin, theme: 'plain',
+    head: [['Earnings', 'Amount', 'Deductions', 'Amount']],
+    body: [
+      ['Basic Salary', displayMoney(salary.basicSalary), 'Deductions', displayMoney(salary.deductions)],
+      ['Allowances', displayMoney(salary.allowances), '', ''],
+    ],
+    styles, headStyles: { textColor: ink, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 60 }, 1: { cellWidth: 38, halign: 'right' }, 2: { cellWidth: 60 }, 3: { cellWidth: 38, halign: 'right' } },
+    didDrawCell: data => {
+      if (data.column.index !== 3) return;
+      doc.setDrawColor(0); doc.setLineWidth(0.15); doc.setLineDashPattern(data.section === 'head' ? [] : [0.6, 0.8], 0);
+      doc.line(margin.left, data.cell.y + data.cell.height, width - margin.right, data.cell.y + data.cell.height); doc.setLineDashPattern([], 0);
+    },
+  });
+  autoTable(doc, {
+    startY: doc.lastAutoTable.finalY + 3, margin, theme: 'plain',
+    body: [['Net salary', displayMoney(salary.netSalary)]],
+    styles: { ...styles, fontStyle: 'bold', fontSize: 10 },
+    columnStyles: { 0: { cellWidth: 150, halign: 'right' }, 1: { cellWidth: 46, halign: 'right' } },
+  });
+  const transactionStart = doc.lastAutoTable.finalY + 5; line(doc, transactionStart - 1);
+  autoTable(doc, {
+    startY: transactionStart, margin, theme: 'plain',
+    head: [['Payment Method', 'Transaction ID', 'Payment Date', 'Net Amount']],
+    body: [[text(getPaymentMethodLabel(salary.paymentMethod)), text(salary.transactionId), displayDate(salary.paymentDate), displayMoney(salary.netSalary)]],
+    styles, headStyles: { fontStyle: 'bold', textColor: ink },
+    columnStyles: { 0: { cellWidth: 40 }, 1: { cellWidth: 64 }, 2: { cellWidth: 44 }, 3: { cellWidth: 48, halign: 'right' } },
+  });
+  line(doc, doc.lastAutoTable.finalY + 1);
+  autoTable(doc, { startY: doc.lastAutoTable.finalY + 4, margin, theme: 'plain', body: [['Remarks', text(salary.remarks)]], styles, columnStyles: { 0: { cellWidth: 24, fontStyle: 'bold' } } });
+  for (let page = 1; page <= doc.getNumberOfPages(); page++) {
+    doc.setPage(page); doc.setDrawColor(85); doc.setLineWidth(0.3);
+    doc.roundedRect(3.5, 3.5, width - 7, doc.internal.pageSize.getHeight() - 7, 3, 3, 'S');
+    doc.setTextColor(...ink); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+    doc.text('This is a computer-generated salary slip.', margin.left, doc.internal.pageSize.getHeight() - 7);
+    doc.text(`Page ${page} of ${doc.getNumberOfPages()}`, width - margin.right, doc.internal.pageSize.getHeight() - 7, { align: 'right' });
+  }
   return doc;
 }
 
 export function downloadSalarySlipPDF(salary, schoolSettings) {
   const doc = generateSalarySlipPDF(salary, schoolSettings);
-  doc.save(`SalarySlip-${salary.slipNumber}.pdf`);
+  doc.save(`SalarySlip-${salary.slipNumber || 'payment'}.pdf`);
 }

@@ -8,6 +8,8 @@ const { isMongoConnected } = require('../config/database');
 const ActivityEvent = require('../models/ActivityEvent');
 const { normalizeIp } = require('../utils/clientIp');
 const { setBlocked, listBlocked } = require('../services/ipBlockService');
+const { activityDevice } = require('../utils/activityDevice');
+const { activityStudentClasses } = require('../services/activityStudentClasses');
 
 const router = express.Router();
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -19,12 +21,6 @@ for (const prefix of ['/accounts', '/admin/accounts']) {
 const actions = new Set(['navigate', 'save', 'submit', 'search', 'filter', 'reset', 'download', 'print', 'refresh', 'open', 'close', 'other']);
 const enabled = () => process.env.ACTIVITY_TRACKING_ENABLED === 'true';
 const eventLimiter = rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false });
-
-function deviceType(ua) {
-  if (!ua || /bot|spider|crawler|curl|undici|node\.js/i.test(ua)) return 'unknown';
-  if (/ipad|tablet/i.test(ua)) return 'tablet';
-  return /mobile|iphone|android/i.test(ua) ? 'mobile' : 'desktop';
-}
 
 // Only allow-listed names and paths are accepted. No form fields, query strings,
 // tokens, raw browser fingerprints or arbitrary button text are stored.
@@ -39,7 +35,7 @@ router.post('/events', eventLimiter, (req, res, next) => {
   const ip = normalizeIp(req.ip);
   if (!ip) return res.status(400).json({ success: false, message: 'Client IP unavailable.' });
   const now = new Date();
-  const event = { type, page, action, ip, userId: String(req.user?.id || '').slice(0, 80), userName: String(req.user?.fullName || req.user?.name || '').slice(0, 100), role: req.user?.role || 'visitor', device: deviceType(req.headers['user-agent']), createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + RETENTION_MS).toISOString() };
+  const event = { type, page, action, ip, userId: String(req.user?.id || '').slice(0, 80), userName: String(req.user?.fullName || req.user?.name || '').slice(0, 100), role: req.user?.role || 'visitor', device: activityDevice(req.headers['user-agent'], req.headers['sec-ch-ua-mobile'], req.body?.deviceHint), createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + RETENTION_MS).toISOString() };
   try {
     if (isMongoConnected()) {
       // Ensure TTL protection is in place before retaining personal activity data.
@@ -110,7 +106,15 @@ router.get('/summary', async (_req, res) => {
       byUser = [...users.values()].slice(0, 100);
       byAction = [...actionsCount].map(([key, count]) => { const [page, action] = JSON.parse(key); return { page, action, count }; }).sort((a, b) => b.count - a.count);
     }
-    return res.json({ success: true, data: { enabled: enabled(), retentionDays: 7, retentionReady, totals, byIp, byUser, byAction, events: rows, blocked: await listBlocked(), sampleLimit: 500 } });
+    let studentClasses = new Map();
+    let studentClassesAvailable = true;
+    try { studentClasses = await activityStudentClasses(byUser, isMongoConnected()); }
+    catch (error) {
+      studentClassesAvailable = false;
+      console.warn('[Activity] Student class lookup failed:', error.code || error.name);
+    }
+    byUser = byUser.map(row => ({ ...row, studentClassName: row.role === 'student' ? studentClasses.get(String(row.userId || '')) || null : null }));
+    return res.json({ success: true, data: { enabled: enabled(), retentionDays: 7, retentionReady, studentClassesAvailable, totals, byIp, byUser, byAction, events: rows, blocked: await listBlocked(), sampleLimit: 500 } });
   } catch (_) { return res.status(503).json({ success: false, message: 'Activity data unavailable.' }); }
 });
 

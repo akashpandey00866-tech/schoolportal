@@ -3,7 +3,9 @@ import { Link, useLocation } from 'react-router-dom';
 import { Search, CreditCard, Download, CheckCircle, AlertCircle, Filter, X, ChevronDown, Plus } from 'lucide-react';
 import api from '../../services/api';
 import { paymentDisplayStatus } from '../../services/paymentStatus.mjs';
-import { downloadReceiptPDF } from '../../services/receiptPdfService';
+import { downloadReceiptWithDetails } from '../../services/receiptActions';
+import { useReceiptSchoolSettings } from '../../hooks/useReceiptSchoolSettings';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, PAYMENT_METHOD_LABELS } from '../../services/feeCalculation';
 import {
   PageHeader,
@@ -32,12 +34,14 @@ const DATE_RANGE_OPTIONS = [
 ];
 
 export default function FeeCollection() {
+  const { user } = useAuth();
   const location = useLocation();
   const [step, setStep] = useState(1);
   const [studentSearch, setStudentSearch] = useState('');
   const [studentFees, setStudentFees] = useState([]);
   const [selectedFee, setSelectedFee] = useState(null);
   const [schoolSettings, setSchoolSettings] = useState({});
+  const receiptSchoolSettings = useReceiptSchoolSettings(schoolSettings);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
@@ -490,7 +494,7 @@ export default function FeeCollection() {
             </div>
           </div>
           <div className="flex gap-3 justify-center pt-2">
-            <button onClick={() => downloadReceiptPDF(lastReceipt, schoolSettings, null)} className="erp-btn erp-btn-primary">
+            <button onClick={() => downloadReceiptWithDetails(lastReceipt, receiptSchoolSettings, user, selectedFee)} className="erp-btn erp-btn-primary">
               <Download className="w-3.5 h-3.5" />
               <span>Download Receipt</span>
             </button>
@@ -590,7 +594,7 @@ export default function FeeCollection() {
                     </td>
                     <td className="text-right">
                       {p.status === 'COMPLETED' ? (
-                        <button onClick={() => downloadReceiptPDF(p, schoolSettings, null)} className="erp-btn erp-btn-ghost text-xs">
+                        <button onClick={() => downloadReceiptWithDetails(p, receiptSchoolSettings, user)} className="erp-btn erp-btn-ghost text-xs">
                           <Download className="w-3.5 h-3.5" />
                           <span>PDF</span>
                         </button>

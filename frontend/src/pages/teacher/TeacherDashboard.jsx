@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Clock,
   Calendar,
+  Receipt,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -66,6 +67,7 @@ export default function TeacherDashboard() {
       accent: 'var(--e-brass-ink)',
       soft: 'var(--e-brass-soft)',
     },
+    ...(user?.role === 'teacher' ? [{ title: 'My salary slips', body: 'View & download slips', to: '/teacher/salary-slips', cta: 'Open', icon: Receipt, accent: 'var(--e-pine)', soft: 'var(--e-pine-soft)' }] : []),
   ];
 
   return (
@@ -270,11 +272,12 @@ export default function TeacherDashboard() {
         </div>
       )}
 
-      <section aria-label="Quick actions" className="grid grid-cols-3 gap-2 sm:gap-4">
+      <section aria-label="Quick actions" className={`grid grid-cols-2 gap-2 sm:gap-4 ${quickActions.length === 4 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
         {quickActions.map((action) => {
           const Icon = action.icon;
           return (
-            <Card key={action.title} className="flex flex-col justify-between">
+            <Link key={action.title} to={action.to} className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{ outlineColor: 'var(--e-pine)' }}>
+            <Card className="flex h-full flex-col justify-between">
               <div className="erp-card-body">
                 <span
                   className="mb-3 grid h-9 w-9 place-items-center rounded-lg"
@@ -289,15 +292,15 @@ export default function TeacherDashboard() {
                 </p>
               </div>
               <div className="px-[18px] pb-[18px]">
-                <Link
-                  to={action.to}
+                <span
                   className="inline-flex items-center gap-1 text-[11.5px] font-semibold hover:underline"
                   style={{ color: action.accent }}
                 >
                   {action.cta} <ArrowUpRight className="h-3 w-3" />
-                </Link>
+                </span>
               </div>
             </Card>
+            </Link>
           );
         })}
       </section>

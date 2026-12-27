@@ -56,6 +56,8 @@ test('activity accepts only safe events and restricts visibility to super admin'
   assert.ok(data.events.some((event) => event.role === 'student'));
   assert.ok(data.events.some((event) => event.role === 'student' && event.device === 'mobile'));
   assert.ok(data.byUser.some((account) => account.role === 'student' && account.clicks === 1));
+  assert.ok(data.byUser.some((account) => account.role === 'student' && account.studentClassName === 'Class 10'));
+  assert.ok(data.byUser.filter((account) => account.role !== 'student').every((account) => account.studentClassName === null));
   assert.ok(data.byAction.some((event) => event.page === '/student' && event.action === 'save' && event.count === 1));
   assert.ok(data.events.every((event) => event.ip === '127.0.0.1'));
   assert.ok(data.events.every((event) => !Object.hasOwn(event, 'secret')));
@@ -72,4 +74,27 @@ test('IP blocks protect API access, prevent self-blocking and can be reversed', 
   assert.equal((await call('/api/public', { forwarded: '203.0.113.5' })).status, 403);
   assert.equal((await call('/api/activity/blocks', { token: ownerToken, method: 'DELETE', body: { ip: '203.0.113.5' } })).status, 200);
   assert.equal((await call('/api/public', { forwarded: '203.0.113.5' })).status, 200);
+});
+
+test('activity records device evidence without storing browser hints', async () => {
+  const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X)';
+  assert.equal((await call('/api/activity/events', { method: 'POST', token: studentToken, userAgent: desktopUa, body: { type: 'page_view', page: '/student/fees', deviceHint: 'touch' } })).status, 204);
+  assert.equal((await call('/api/activity/events', { method: 'POST', token: studentToken, userAgent: desktopUa, body: { type: 'page_view', page: '/student/history', deviceHint: 'mobile' } })).status, 204);
+  const { data } = await (await call('/api/activity/summary', { token: ownerToken })).json();
+  assert.ok(data.events.some(event => event.page === '/student/fees' && event.device === 'unknown'));
+  assert.ok(data.events.some(event => event.page === '/student/history' && event.device === 'mobile'));
+  assert.ok(data.events.every(event => !Object.hasOwn(event, 'deviceHint')));
+});
+
+test('activity account class is resolved from the linked profile, never guessed from an ID', async () => {
+  const student = db.collection('students').doc('std_001');
+  await student.update({ currentClassId: 'class_missing' });
+  try {
+    const { data } = await (await call('/api/activity/summary', { token: ownerToken })).json();
+    const account = data.byUser.find(row => row.role === 'student');
+    assert.ok(account);
+    assert.equal(account.studentClassName, null);
+  } finally {
+    await student.update({ currentClassId: 'class_10' });
+  }
 });

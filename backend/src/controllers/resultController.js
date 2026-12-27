@@ -153,7 +153,8 @@ async function getResults(req, res) {
         return (a.studentName || '').localeCompare(b.studentName || '');
       });
 
-      const data = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : (req.user.role === 'student' && !req.user.isOwner ? await withAcademicNames(results, { mongo: true }) : results);
+      const scopedResults = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results;
+      const data = await withAcademicNames(scopedResults, { mongo: true });
       return res.json({ success: true, count: results.length, data });
     }
 
@@ -189,7 +190,8 @@ async function getResults(req, res) {
       return (a.studentName || '').localeCompare(b.studentName || '');
     });
 
-    const data = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : (req.user.role === 'student' && !req.user.isOwner ? await withAcademicNames(results, { mongo: false }) : results);
+    const scopedResults = teacherAssignments ? results.map(r => teacherResultView(r, teacherAssignments)) : results;
+    const data = await withAcademicNames(scopedResults, { mongo: false });
     return res.json({ success: true, count: results.length, data });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
@@ -237,7 +239,8 @@ async function getResultById(req, res) {
       result = teacherResultView(result, assignments);
     }
 
-    return res.json({ success: true, data: result });
+    const [withNames] = await withAcademicNames([result], { mongo: isMongoConnected() });
+    return res.json({ success: true, data: withNames });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
   }

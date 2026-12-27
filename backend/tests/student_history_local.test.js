@@ -45,3 +45,24 @@ test('local student history resolves real reference names without exposing other
   assert.equal(result.sessionName, '2023-24');
   assert.equal(results.data.some(item => item.id === 'other-history-result'), false);
 });
+
+test('teacher result class names resolve without exposing unassigned subject marks', async () => {
+  await db.collection(COLLECTIONS.RESULTS).doc('teacher-class-result').set({
+    studentId, studentName: 'Test Student', classId: 'class_10', sectionId: 'sec_10_A', sessionId: 'session_2025_2026',
+    subjectResults: [{ subjectId: 'sub_mth_10', subjectName: 'Math' }, { subjectId: 'sub_eng_10', subjectName: 'English' }],
+  });
+  const loginRes = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: 'ramesh.gupta@school.edu', password: 'password123' }) });
+  assert.equal(loginRes.status, 200);
+  const teacherToken = (await loginRes.json()).token;
+  const headers = { Authorization: `Bearer ${teacherToken}` };
+  const response = await fetch(`${base}/results?classId=class_10`, { headers });
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  const result = data.find(row => row.id === 'teacher-class-result');
+  assert.equal(result.className, 'Class 10');
+  assert.equal(result.sectionName, 'A');
+  assert.deepEqual(result.subjectResults.map(subject => subject.subjectName), ['Math']);
+  const single = await (await fetch(`${base}/results/teacher-class-result`, { headers })).json();
+  assert.equal(single.data.className, 'Class 10');
+  assert.deepEqual(single.data.subjectResults.map(subject => subject.subjectName), ['Math']);
+});

@@ -15,7 +15,8 @@ import { useAuth } from '../../context/AuthContext';
 import { payFeeWithRazorpay, reconcilePayment } from '../../services/razorpayCheckout';
 import { paymentDisplayStatus } from '../../services/paymentStatus.mjs';
 import { queryClient } from '../../queryClient.mjs';
-import { downloadReceiptPDF } from '../../services/receiptPdfService';
+import { downloadReceiptWithDetails } from '../../services/receiptActions';
+import { useReceiptSchoolSettings } from '../../hooks/useReceiptSchoolSettings';
 import StatusBadge from '../../components/StatusBadge';
 import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel, getPaymentStatusLabel, formatPaymentTimestamp, formatOrderCreatedTimestamp, getPaymentStatusStyles } from '../../services/feeCalculation';
 
@@ -29,6 +30,7 @@ export default function StudentOnlinePayments() {
   const [fees, setFees] = useState([]);
   const [payments, setPayments] = useState([]);
   const [schoolSettings, setSchoolSettings] = useState({});
+  const receiptSchoolSettings = useReceiptSchoolSettings(schoolSettings);
   const [razorpayStatus, setRazorpayStatus] = useState({ configured: false, mode: 'test' });
   const [confirmDevelopmentLivePayment, setConfirmDevelopmentLivePayment] = useState(false);
 
@@ -406,7 +408,7 @@ export default function StudentOnlinePayments() {
                       <td className="px-4 py-3 text-right">
                         {displayStatus === 'SUCCESSFUL' ? (
                           <button
-                            onClick={() => downloadReceiptPDF(p, schoolSettings, null)}
+                            onClick={() => downloadReceiptWithDetails(p, receiptSchoolSettings, user, fees.find(f => String(f.id || f._id) === String(p.studentFeeId)) || null, profile)}
                             className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
                           >
                             <Download className="w-3.5 h-3.5" /> PDF
