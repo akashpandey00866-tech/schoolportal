@@ -11,24 +11,26 @@ export default function ZoomControl({
   const [pos, setPos] = useState({ x: null, y: null });
   const dragRef = useRef(null);
 
-  const handlePointerDown = (e) => {
-    if (e.target.closest('button')) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+  const startDrag = (clientX, clientY, target, currentTarget, pointerId) => {
+    if (target.closest('button')) return;
+    const rect = currentTarget.getBoundingClientRect();
     dragRef.current = {
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
+      offsetX: clientX - rect.left,
+      offsetY: clientY - rect.top,
     };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (pointerId !== undefined) {
+      currentTarget.setPointerCapture?.(pointerId);
+    }
   };
 
-  const handlePointerMove = (e) => {
+  const moveDrag = (clientX, clientY) => {
     if (!dragRef.current) return;
-    const x = Math.max(8, Math.min(window.innerWidth - 110, e.clientX - dragRef.current.offsetX));
-    const y = Math.max(8, Math.min(window.innerHeight - 44, e.clientY - dragRef.current.offsetY));
+    const x = Math.max(8, Math.min(window.innerWidth - 120, clientX - dragRef.current.offsetX));
+    const y = Math.max(8, Math.min(window.innerHeight - 44, clientY - dragRef.current.offsetY));
     setPos({ x, y });
   };
 
-  const handlePointerUp = () => {
+  const endDrag = () => {
     dragRef.current = null;
   };
 
@@ -39,15 +41,24 @@ export default function ZoomControl({
 
   return (
     <div
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      className="fixed z-40 flex cursor-grab touch-none select-none items-center gap-1 rounded-full border px-2 py-1 text-[11px] shadow-md backdrop-blur active:cursor-grabbing"
+      onPointerDown={(e) => startDrag(e.clientX, e.clientY, e.target, e.currentTarget, e.pointerId)}
+      onPointerMove={(e) => moveDrag(e.clientX, e.clientY)}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        if (t) startDrag(t.clientX, t.clientY, e.target, e.currentTarget);
+      }}
+      onTouchMove={(e) => {
+        const t = e.touches[0];
+        if (t) moveDrag(t.clientX, t.clientY);
+      }}
+      onTouchEnd={endDrag}
+      className="fixed z-40 flex cursor-grab touch-none select-none items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] shadow-md backdrop-blur active:cursor-grabbing"
       style={{ ...posStyle, background: bg, borderColor: border, color }}
       title="Drag to move"
     >
-      <span className="px-0.5 text-[10px] opacity-50" aria-hidden="true">⋮⋮</span>
+      <span className="px-1 text-xs opacity-60" aria-hidden="true">⋮⋮</span>
       <button
         type="button"
         onClick={() => onZoomChange(Math.max(0.7, Number((zoom - 0.1).toFixed(2))))}
