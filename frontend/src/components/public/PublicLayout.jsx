@@ -53,113 +53,58 @@ export default function PublicLayout({ school = {}, active = 'home', children, m
     ['privacy', 'terms', 'refund', 'fees'].includes(item.key)
   );
 
+  const menuButton = useRef(null);
+  useEffect(() => {
+    if (!minimal || !menuOpen) return;
+    const close = event => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [minimal, menuOpen]);
+
   if (minimal) {
-    const legalLinks = policyLinks.filter((item) => ['privacy', 'terms'].includes(item.key));
-
-    return (
-      <div className={`public-site public-site--mobile-dock theme-${themeKey} min-h-screen`}>
-        <header className="ps-header">
-          <div className="ps-container">
-            <div className="flex h-16 items-center justify-between gap-3">
-              <Link to="/" className="flex min-w-0 items-center gap-2.5" aria-label={`${name} home`}>
-                {logoUrl ? (
-                  <img
-                    src={logoUrl}
-                    alt={`${name} logo`}
-                    width="32"
-                    height="32"
-                    className="h-8 w-8 shrink-0 rounded-md object-cover"
-                  />
-                ) : (
-                  <span
-                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md"
-                    style={{ background: 'var(--pine)', color: 'var(--on-pine)' }}
-                  >
-                    <GraduationCap size={18} strokeWidth={1.5} />
-                  </span>
-                )}
-                <span className="truncate text-[15px] font-medium" style={{ color: 'var(--ink)' }}>
-                  {name}
-                </span>
-              </Link>
-              <nav className="hidden items-center gap-1 lg:flex" aria-label="Main navigation">
-                {PRIMARY_LINKS.map(item => <Link key={item.key} to={item.to} className="ps-nav-link" aria-current={active === item.key ? 'page' : undefined}>{item.label}</Link>)}
-                <Link to="/notices" className="ps-nav-link">Notices</Link>
-              </nav>
-              <div className="flex shrink-0 items-center gap-2">
-                <Link to="/login" className="ps-btn ps-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 text-sm"><LogIn size={16} strokeWidth={1.5} />Login</Link>
-                <button type="button" className="grid h-11 w-11 place-items-center rounded-md lg:hidden" style={{ border: '1px solid var(--rule)', color: 'var(--ink)' }} onClick={() => setMenuOpen(value => !value)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen}>{menuOpen ? <X size={18} /> : <Menu size={18} />}</button>
-              </div>
-            </div>
-          </div>
-          {menuOpen && <div className="ps-mobile-menu lg:hidden"><nav className="ps-container flex flex-col py-3" aria-label="Mobile navigation">{NAV_LINKS.map(item => <Link key={item.key} to={item.to} className="flex min-h-[44px] items-center rounded-md px-2 py-2.5 text-[15px]" style={{ color: 'var(--ink)' }} aria-current={active === item.key ? 'page' : undefined}>{item.label}</Link>)}</nav></div>}
-        </header>
-
-        <main>{children}</main>
-
-        {active === 'home' && <footer style={{ background: 'var(--pine-deep)', color: 'var(--on-pine)' }}>
-          <div className="ps-container py-10 sm:py-12">
-            <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between md:gap-12">
-              <div className="min-w-0 md:max-w-xs">
-                <div className="flex items-center gap-2.5">
-                  {logoUrl ? (
-                    <img
-                      src={logoUrl}
-                      alt={`${name} logo`}
-                      width="32"
-                      height="32"
-                      className="h-8 w-8 shrink-0 rounded-md object-cover"
-                    />
-                  ) : (
-                    <GraduationCap size={20} strokeWidth={1.5} className="shrink-0" style={{ color: 'var(--brass)' }} />
-                  )}
-                  <p className="min-w-0 break-words text-lg font-medium">{name}</p>
-                </div>
-                <p className="mt-3 text-sm leading-6" style={{ color: 'rgba(255,255,255,.66)' }}>
-                  Published school information, notices and admission enquiries.
-                </p>
-              </div>
-
-              <nav
-                aria-label="Footer navigation"
-                className="grid grid-cols-2 gap-x-6 sm:grid-cols-3 md:flex md:max-w-2xl md:flex-wrap md:justify-end md:gap-x-5"
-              >
-                {NAV_LINKS.map((item) => (
-                  <Link
-                    key={item.key}
-                    to={item.to}
-                    className="ps-footer-link inline-flex min-h-[40px] items-center text-sm"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-
-            <div
-              className="mt-8 flex flex-col gap-2 border-t pt-5 text-xs sm:flex-row sm:items-center sm:justify-between"
-              style={{ borderColor: 'rgba(255,255,255,.14)', color: 'rgba(255,255,255,.5)' }}
-            >
-              <p className="break-words">
-                © {new Date().getFullYear()} {name}. All rights reserved.
-              </p>
-              <div className="flex flex-wrap items-center gap-x-5">
-                {legalLinks.map((item) => (
-                  <Link
-                    key={item.key}
-                    to={item.to}
-                    className="ps-footer-link inline-flex min-h-[40px] items-center"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        </footer>}
-        <PublicMobileNav />
-      </div>
-    );
+    return <div className="school-home public-site--mobile-dock">
+      <a className="home-skip" href="#school-main">Skip to main content</a>
+      <header>
+        <div className="home-wrap home-top">
+          <Link to="/" className="home-brand" aria-label={name + ' home'}>
+            {logoUrl && <img src={logoUrl} alt="" onError={event => event.currentTarget.hidden = true} />}
+            <GraduationCap aria-hidden="true" size={38} />
+            <span>{name}</span>
+          </Link>
+          <nav aria-label="Main navigation">{PRIMARY_LINKS.filter(item => item.key !== 'home').map(item =>
+            <Link key={item.key} to={item.to}>{item.key === 'about' ? 'About' : item.label}</Link>)}
+            <Link to="/notices">Notices</Link>
+          </nav>
+          <Link className="home-button" to="/login">Login <LogIn size={17}/></Link>
+          <button ref={menuButton} type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
+            {menuOpen ? <X/> : <Menu/>}
+          </button>
+        </div>
+        {menuOpen && <nav className="home-wrap home-menu" aria-label="Mobile navigation">
+          {NAV_LINKS.map(item => <Link key={item.key} to={item.to} onClick={() => setMenuOpen(false)}>{item.label}</Link>)}
+          <Link to="/fee-structure">Fee structure</Link>
+        </nav>}
+      </header>
+      <main id="school-main">{children}</main>
+      <footer><div className="home-wrap">
+        <div><h2>{name}</h2><p>{school.address}</p>
+          {phoneHref && <a href={phoneHref}>{school.phone}</a>}
+          {school.email && <a href={'mailto:' + school.email}>{school.email}</a>}
+          <p>{[school.workingDays, school.schoolTimings].filter(Boolean).join(' / ')}</p>
+          {/^https?:\/\//i.test(school.locationUrl) && <a href={school.locationUrl} target="_blank" rel="noreferrer">Get directions</a>}
+        </div>
+        <nav aria-label="Footer navigation">{NAV_LINKS.map(item => <Link key={item.key} to={item.to}>{item.label}</Link>)}</nav>
+        <nav aria-label="School policies">{policyLinks.map(item => <Link key={item.key} to={item.to}>{item.label}</Link>)}</nav>
+        <small>&copy; {new Date().getFullYear()} {name}. All rights reserved.</small>
+      </div></footer>
+      <PublicMobileNav />
+    </div>;
   }
 
   return (

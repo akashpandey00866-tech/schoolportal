@@ -17,7 +17,7 @@ const DEFAULT_SETTINGS = {
   enableRankDisplay: true,
   principalName: 'Dr. S. K. Sharma, M.Sc., Ph.D.',
   principalSignatureText: 'Authorized Signatory / Principal',
-  tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
+  homeTitle: '', homeAccent: '', homeHidden: [], tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
 };
 
 const ALLOWED_FIELDS = new Set(Object.keys(DEFAULT_SETTINGS));
@@ -46,6 +46,17 @@ async function getSettings(req, res) {
 async function updateSettings(req, res) {
   try {
     const rawUpdates = req.body || {};
+    const sections = new Set(['banner','notices','about','principal','facilities','gallery','news','admissions','illustrations']);
+    for (const field of ['homeTitle', 'homeAccent']) {
+      const text = rawUpdates[field];
+      if (text !== undefined && (typeof text !== 'string' || text.length > 60)) {
+        return res.status(400).json({ success: false, message: 'Headlines must be at most 60 characters.' });
+      }
+    }
+    const hidden = rawUpdates.homeHidden;
+    if (hidden !== undefined && (!Array.isArray(hidden) || hidden.length > sections.size || hidden.some(key => !sections.has(key)))) {
+      return res.status(400).json({ success: false, message: 'Invalid homepage sections.' });
+    }
     const updates = {};
     for (const [k, v] of Object.entries(rawUpdates)) {
       if (ALLOWED_FIELDS.has(k)) {

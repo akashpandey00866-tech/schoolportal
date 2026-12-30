@@ -1,43 +1,47 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getApiBaseUrl } from '../config';
 
-const emptySite = { school: {}, classes: [], session: null };
 const endpoints = ['/public', '/public/announcements', '/public-content'];
 
 export function useLandingData() {
-  const [site, setSite] = useState(emptySite);
-  const [announcements, setAnnouncements] = useState([]);
-  const [facilities, setFacilities] = useState([]);
-  const [gallery, setGallery] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [failedSources, setFailedSources] = useState([]);
-  const [retryCount, setRetryCount] = useState(0);
-  const retry = useCallback(() => setRetryCount(count => count + 1), []);
+  const [data, setData] = useState({});
+  const [failedSources, setFailed] = useState([]);
+  const [attempt, setAttempt] = useState(0);
+  const [pending, setPending] = useState(endpoints);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const load = async () => {
-      setLoading(true);
-      const results = await Promise.allSettled(endpoints.map(async endpoint => {
-        const response = await fetch(`${getApiBaseUrl()}${endpoint}`, { signal: controller.signal });
-        if (!response.ok) throw new Error('Could not load public information');
-        const payload = await response.json();
-        if (payload.success === false) throw new Error('Could not load public information');
-        return payload;
-      }));
-      if (controller.signal.aborted) return;
-      const [profile, notices, content] = results;
-      setSite(profile.status === 'fulfilled' ? profile.value.data || emptySite : emptySite);
-      setAnnouncements(notices.status === 'fulfilled' && Array.isArray(notices.value.data) ? notices.value.data : []);
-      const items = content.status === 'fulfilled' && Array.isArray(content.value.data) ? content.value.data : [];
-      setFacilities(items.filter(item => item.type === 'facility' && item.published));
-      setGallery(items.filter(item => item.type === 'gallery' && item.published && item.imageUrl));
-      setFailedSources(results.flatMap((result, index) => result.status === 'rejected' ? [endpoints[index]] : []));
-      setLoading(false);
+    let active = true;
+    const controllers = endpoints.map(() => new AbortController());
+    setFailed([]);
+    setPending(endpoints);
+    endpoints.forEach(async (path, index) => {
+      const controller = controllers[index];
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const response = await fetch(getApiBaseUrl() + path, { signal: controller.signal });
+        if (!response.ok) throw new Error('Request failed');
+        const result = await response.json();
+        if (result.success === false || (index ? !Array.isArray(result.data) : !result.data?.school)) {
+          throw new Error('Invalid public data');
+        }
+        if (active) setData(old => ({ ...old, [path]: result.data }));
+      } catch {
+        if (active) setFailed(old => [...old, path]);
+      } finally {
+        clearTimeout(timer);
+        if (active) setPending(old => old.filter(item => item !== path));
+      }
+    });
+    return () => {
+      active = false;
+      controllers.forEach(controller => controller.abort());
     };
-    load();
-    return () => controller.abort();
-  }, [retryCount]);
+  }, [attempt]);
 
-  return { site, announcements, facilities, gallery, loading, failedSources, retry };
+  return {
+    site: data['/public'] || {},
+    announcements: data['/public/announcements'] || [],
+    items: (data['/public-content'] || []).filter(item => item.published),
+    pending, failedSources, retry: () => setAttempt(value => value + 1),
+  };
 }

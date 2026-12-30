@@ -1,203 +1,147 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  FileText,
-  GraduationCap,
-  LogIn,
-  MapPin,
-  Phone,
-} from 'lucide-react';
+import { ArrowRight, BookOpen, Building2, Images, Megaphone, Phone, Plus } from 'lucide-react';
 import PublicLayout from '../components/public/PublicLayout';
-import ZoomControl from '../components/ZoomControl';
-import { Folio, SectionHeading } from '../components/public/PublicUI';
 import { useLandingData } from '../hooks/useLandingData';
 import './landing.css';
 
-export default function LandingPage() {
-  const { site, announcements, facilities, gallery, loading, failedSources, retry } = useLandingData();
-  const [imageFailed, setImageFailed] = useState(false);
-  const [zoom, setZoom] = useState(0.85);
-  useEffect(() => setImageFailed(false), [gallery]);
+const shortcuts = [
+  [BookOpen, 'Academics', '/academics'], [Building2, 'Facilities', '/facilities'],
+  [Images, 'Gallery', '/gallery'], [Phone, 'Contact', '/contact'],
+];
 
+function Photo({ sources = [], illustration, hero = false }) {
+  const [broken, setBroken] = useState([]);
+  const source = sources.find(item => item?.imageUrl && !broken.includes(item.imageUrl));
+  if (!source && !illustration) return null;
+  const base = '/landing/' + illustration;
+  const picture = source
+    ? <img src={source.imageUrl} alt={!hero && source.type === 'gallery' ? '' : source.title || ''} loading={hero ? 'eager' : 'lazy'}
+        onError={() => setBroken(old => [...old, source.imageUrl])} />
+    : <><img src={base + '-640.webp'} srcSet={base + '-640.webp 640w, ' + base + '-1200.webp 1200w'}
+        sizes="(max-width: 760px) 100vw, 50vw" loading={hero ? 'eager' : 'lazy'}
+        alt={hero ? 'Illustration of students building a model wind turbine' : 'Illustration of a science lab'} />
+        <small>AI illustration</small></>;
+  return source?.type === 'gallery' && hero
+    ? <Link className="home-image landing-photo" to="/gallery" aria-label="View school gallery">{picture}</Link>
+    : <figure className="home-image">{picture}</figure>;
+}
+
+function DateLabel({ value }) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return null;
+  return <time dateTime={date.toISOString()}>{date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}</time>;
+}
+
+function Feature({ label, title, body, image, children }) {
+  return <section className="home-wrap home-feature">
+    <div><span className="home-kicker">{label}</span><h2>{title}</h2>
+      {body && <p>{body}</p>}{children}
+    </div>{image}
+  </section>;
+}
+
+export default function LandingPage() {
+  const { site, items, announcements, pending, failedSources, retry } = useLandingData();
   const school = site.school || {};
   const name = school.schoolName || 'School';
-  const classes = site.classes || [];
-  const latestNotices = announcements.slice(0, 3);
-
+  const show = key => !school.homeHidden?.includes(key);
+  const find = type => items.find(item => item.type === type);
+  const gallery = items.filter(item => item.type === 'gallery' && item.imageUrl);
+  const overview = find('overview');
+  const principal = find('principal_message');
+  const admission = find('admission_info');
+  const facilities = items.filter(item => item.type === 'facility');
+  const news = items.filter(item => ['achievement', 'event', 'faculty'].includes(item.type));
+  const latest = announcements[0];
   const metrics = [
-    classes.length > 0 && { value: classes.length, label: 'Published classes' },
-    facilities.length > 0 && { value: facilities.length, label: 'Facilities listed' },
-    announcements.length > 0 && { value: announcements.length, label: 'Notices published' },
-    school.establishmentYear && { value: school.establishmentYear, label: 'Established' },
-  ].filter(Boolean);
-
-  const record = [
-    ['Affiliation', school.affiliationCode],
-    ['Active session', site.session?.name],
-    ['Established', school.establishmentYear],
-    ['Principal', school.principalName],
+    ['Established', school.establishmentYear], ['Active session', site.session?.name],
+    ['Classes', site.classes?.length], ['Affiliation', school.affiliationCode],
   ].filter(([, value]) => value);
+  const cover = { imageUrl: school.coverImageUrl, title: name };
+  const heroPhotos = [cover, ...(show('gallery') ? gallery : []), show('about') && overview];
+  const showIllustrations = show('illustrations') && !pending.includes('/public') && !pending.includes('/public-content');
+  const intro = overview?.body || school.introduction;
+  const message = principal?.body || school.principalMessage;
 
-  const aboutSummary = school.introduction || (failedSources.includes('/public')
-    ? 'The school profile could not be loaded.'
-    : 'The school office has not published an introduction yet. Verified profile details appear here when they are added.');
+  useEffect(() => {
+    const previous = document.title;
+    document.title = name + ' | Admissions, notices and school portal';
+    return () => { document.title = previous; };
+  }, [name]);
 
-  const classSummary =
-    classes.length > 0
-      ? `${classes.length} ${classes.length === 1 ? 'class' : 'classes'} published: ${classes
-          .slice(0, 3)
-          .map((item) => item.name)
-          .join(', ')}${classes.length > 3 ? ', and more.' : '.'}`
-      : failedSources.includes('/public') ? 'Class information could not be loaded.' : 'Class information appears here when the school office publishes it.';
-
-  const facilitySummary =
-    facilities.length > 0
-      ? `${facilities.length} ${facilities.length === 1 ? 'facility' : 'facilities'} listed: ${facilities
-          .slice(0, 3)
-          .map((item) => item.title)
-          .join(', ')}${facilities.length > 3 ? ', and more.' : '.'}`
-      : failedSources.includes('/public-content') ? 'Facilities could not be loaded.' : 'Facilities appear here when the school office publishes them.';
-
-  const noticeSummary =
-    latestNotices.length > 0
-      ? `${latestNotices.length} recent ${latestNotices.length === 1 ? 'notice' : 'notices'} · Latest: ${latestNotices[0].title}`
-      : failedSources.includes('/public/announcements') ? 'Announcements could not be loaded.' : 'Announcements appear here when the school office publishes them.';
-
-  const contactSummary =
-    [school.address, school.phone, school.email].filter(Boolean).join(' · ') ||
-    (failedSources.includes('/public') ? 'Contact details could not be loaded.' : 'Contact details appear here when the school office publishes them.');
-
-  const highlights = [
-    {
-      key: 'about',
-      title: 'About the school',
-      icon: GraduationCap,
-      body: aboutSummary,
-      to: '/about',
-      linkLabel: 'Read the school profile',
-    },
-    {
-      key: 'academics',
-      title: 'Academics',
-      icon: BookOpen,
-      body: classSummary,
-      to: '/academics',
-      linkLabel: 'Explore academics',
-    },
-    {
-      key: 'facilities',
-      title: 'Facilities',
-      icon: MapPin,
-      body: facilitySummary,
-      to: '/facilities',
-      linkLabel: 'View facilities',
-    },
-    {
-      key: 'notices',
-      title: 'Notice board',
-      icon: CheckCircle2,
-      body: noticeSummary,
-      to: '/notices',
-      linkLabel: 'View all notices',
-    },
-    {
-      key: 'admissions',
-      title: 'Admissions',
-      icon: FileText,
-      body: 'Send an admission enquiry to the school office. Submitting an enquiry does not create a student account or confirm admission.',
-      to: '/admissions',
-      linkLabel: 'Admission enquiry',
-    },
-    {
-      key: 'contact',
-      title: 'Contact & location',
-      icon: Phone,
-      body: contactSummary,
-      to: '/contact',
-      linkLabel: 'Contact the office',
-    },
-  ];
-
-  return (
-    <PublicLayout school={school} active="home" minimal>
-      {!loading && failedSources.length > 0 && <div className="ps-container pt-5"><div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3 text-sm" style={{ borderColor: 'var(--rule)', background: 'var(--paper-raised)', color: 'var(--ink)' }}><span>Some school information could not be loaded.</span><button type="button" className="ps-btn ps-btn-ghost ps-btn-sm" onClick={retry}>Try again</button></div></div>}
-      {/* Adapted from the centred 21st education hero using school-published data. */}
-      <section className="landing-hero" aria-labelledby="landing-title">
-        <div className="ps-container">
-          <div className="landing-intro">
-            <Folio>Welcome to our school</Folio>
-            <h1 id="landing-title" className="landing-title">{name}</h1>
-            <p className="landing-lede">{school.tagline || 'School information, notices and admissions, with one secure sign-in.'}</p>
-            <div className="landing-actions">
-              <Link to="/admissions" className="ps-btn ps-btn-primary"><FileText size={17} strokeWidth={1.5} /> Admission enquiry</Link>
-              {/* Login button kept in header only */}
-            </div>
-          </div>
-          <div className={`landing-overview${gallery.length && !imageFailed ? ' has-photo' : ''}`}>
-            {gallery.length > 0 && !imageFailed && <Link to="/gallery" className="landing-photo" aria-label="View school gallery"><img src={gallery[0].imageUrl} alt={gallery[0].title || 'Photograph published by the school'} onError={() => setImageFailed(true)} /><span>View school gallery <ArrowRight size={16} /></span></Link>}
-            <div className="landing-overview-content">
-              <div className="landing-overview-head"><div><span className="ps-small">School at a glance</span><h2>{name}</h2></div><GraduationCap size={24} strokeWidth={1.4} aria-hidden="true" /></div>
-              {loading ? <div className="landing-overview-skeleton" role="status" aria-label="Loading school information">{[1, 2, 3].map(row => <div className="ps-skeleton h-5 w-full" key={row} />)}</div> : metrics.length > 0 ? <div className="landing-metrics">{metrics.map(metric => <div key={metric.label}><strong>{metric.value}</strong><span>{metric.label}</span></div>)}</div> : record.length > 0 ? <dl className="landing-record">{record.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <p className="landing-empty">{failedSources.includes('/public') ? 'The school profile could not be loaded.' : 'The school office has not published profile details yet.'}</p>}
-              <div className="landing-shortcuts"><Link to="/academics">Academics <ArrowRight size={15} /></Link><Link to="/notices">Notice board <ArrowRight size={15} /></Link><Link to="/contact">Contact <ArrowRight size={15} /></Link></div>
-            </div>
-          </div>
+  return <PublicLayout school={school} active="home" minimal>
+    {pending.length > 0 && <span className="sr-only" role="status" aria-label="Loading school information">Loading</span>}
+    {!!failedSources.length && <div role="alert" className="home-wrap home-alert">
+      {failedSources.includes('/public/announcements') ? 'Announcements could not be loaded.' : 'Some school information could not be loaded.'}
+      <button onClick={retry}>Try again</button>
+    </div>}
+    {latest && show('banner') && <div className="home-banner">
+      <Link className="home-wrap" to="/notices"><Megaphone aria-hidden="true" />
+        <DateLabel value={latest.publishedAt} /><span>Latest: {latest.title}</span>
+        <strong>All notices</strong><ArrowRight aria-hidden="true" /></Link>
+    </div>}
+    <section className="home-wrap home-hero">
+      <div>
+        <span className="home-kicker">Life at {name}</span>
+        <h1>{school.homeTitle || 'Big ideas.'}<br /><em>{school.homeAccent || 'Busy hands.'}</em></h1>
+        <p>{school.tagline || 'Explore our classrooms, discover school life and plan your first visit.'}</p>
+        <div className="landing-actions">
+          <Link className="home-button" to="/admissions">Admission enquiry <ArrowRight size={20} /></Link>
+          <Link to="/fee-structure">Fee structure</Link>
         </div>
-      </section>
+      </div>
+      {!showIllustrations && pending.length > 0 && !heroPhotos.some(photo => photo?.imageUrl)
+        ? <div className="home-image" aria-hidden="true" />
+        : <Photo sources={heroPhotos} hero illustration={showIllustrations && 'workshop'} />}
+    </section>
 
-      {/* Key highlights */}
-      <section className="ps-section landing-highlights">
-        <div className="ps-container">
-          <SectionHeading
-            index="01"
-            title="Key highlights"
-            lede="A quick overview of the school and its published information."
-          />
-          <div className="landing-highlights-list mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:mt-10">
-            {loading ? <div className="ps-card p-6 md:col-span-2" role="status" aria-label="Loading school highlights"><div className="ps-skeleton h-5 w-1/3" /><div className="ps-skeleton mt-4 h-4 w-full" /><div className="ps-skeleton mt-3 h-4 w-2/3" /></div> : highlights.map((item) => {
-              const Icon = item.icon;
-              return (
-                <article
-                  key={item.key}
-                  className="ps-card landing-highlight flex h-full min-w-0 flex-col p-5 sm:p-6"
-                >
-                  <span
-                    className="landing-highlight-icon grid h-10 w-10 shrink-0 place-items-center rounded-lg"
-                    style={{ background: 'var(--paper-deep)', color: 'var(--pine)' }}
-                  >
-                    <Icon size={19} strokeWidth={1.5} />
-                  </span>
-                  <h3
-                    className="landing-highlight-title mt-3 break-words text-base font-medium sm:text-lg"
-                    style={{ color: 'var(--ink)' }}
-                  >
-                    {item.title}
-                  </h3>
-                  <Link
-                    to={item.to}
-                    className="landing-highlight-link mt-auto inline-flex min-h-[44px] w-fit items-center gap-2 pt-3 text-sm font-medium"
-                    style={{ color: 'var(--pine)' }}
-                  >
-                    {item.linkLabel}
-                    <ArrowRight size={15} strokeWidth={1.5} />
-                  </Link>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-      <ZoomControl
-        zoom={zoom}
-        onZoomChange={setZoom}
-        defaultZoom={0.85}
-        bg="var(--surface, #ffffff)"
-        border="var(--rule, #e2e8f0)"
-        color="var(--ink, #0f172a)"
-      />
-      <style>{`.landing-page-zoom { zoom: ${zoom}; } .landing-highlight-title { font-family: 'Dancing Script', 'Fraunces', cursive; font-size: 1.35rem; }`}</style>
-    </PublicLayout>
-  );
+    {show('notices') && !!announcements.length && <section className="home-board">
+      <div className="home-wrap">
+        <div className="home-row"><h2>Notice board</h2><Link to="/notices">View all <ArrowRight size={19}/></Link></div>
+        {announcements.slice(0, 3).map(item => <details key={item.id || item.title}>
+          <summary><DateLabel value={item.publishedAt} />{item.title}<Plus size={19} /></summary>
+          <p>{item.summary || <Link to="/notices">View all notices</Link>}</p>
+        </details>)}
+      </div>
+    </section>}
+    <nav className="home-wrap landing-shortcuts" aria-label="School links">
+      {shortcuts.map(([Icon,label,path]) => <Link key={path} to={path}><Icon aria-hidden="true" />{label}</Link>)}
+    </nav>
+
+    {show('about') && <Feature label="About us" title={overview?.title || name} body={intro}
+      image={<Photo sources={[overview]} />}>
+      {!metrics.length && !intro && !pending.includes('/public') && !failedSources.includes('/public') &&
+        <p>The school office has not published profile details yet.</p>}
+      {!!metrics.length && <dl>{metrics.map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+      <Link to="/about">School profile <ArrowRight size={18}/></Link>
+    </Feature>}
+
+    {show('principal') && (message || principal) && <Feature label="From the principal"
+      title={principal?.title || school.principalName || "Principal's message"} body={message}
+      image={<Photo sources={[principal]} />} />}
+    {show('facilities') && <Feature label="Campus life" title="Facilities"
+      image={<Photo sources={facilities.filter(item => /science|lab/i.test(item.title)).concat(facilities)}
+        illustration={showIllustrations && 'lab'} />}>
+      {facilities.slice(0, 4).map(item => <div key={item.id || item.title}><h3>{item.title}</h3><p>{item.body}</p></div>)}
+      <Link to="/facilities">Explore facilities <ArrowRight size={18}/></Link>
+    </Feature>}
+    {show('gallery') && !!gallery.length && <section className="home-wrap home-collection">
+      <div className="home-row"><h2>School gallery</h2><Link to="/gallery">View all <ArrowRight size={18}/></Link></div>
+      <div>{gallery.slice(0, 3).map(item => <Link key={item.id || item.imageUrl} to="/gallery">
+        <Photo sources={[item]} />{item.title}</Link>)}</div>
+    </section>}
+    {show('news') && !!news.length && <section className="home-wrap home-collection">
+      <h2>School community</h2>
+      <div>{news.map(item => <article key={item.id || item.title}><Photo sources={[item]} />
+        <span className="home-kicker">{item.type}</span><h3>{item.title}</h3><p>{item.body}</p></article>)}</div>
+    </section>}
+    {show('admissions') && <div className="home-admissions">
+      <Feature label="Admissions" title={admission?.title || 'Get in touch'}
+        body={admission?.body || school.admissionInformation} image={<Photo sources={[admission]} />}>
+        <div className="landing-actions"><Link className="home-button" to="/admissions">Admission enquiry <ArrowRight size={20}/></Link>
+          <Link to="/contact">Contact the office</Link></div>
+      </Feature>
+    </div>}
+  </PublicLayout>;
 }

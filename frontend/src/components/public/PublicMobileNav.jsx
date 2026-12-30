@@ -1,20 +1,14 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, FileText, Home, LogIn, Phone } from 'lucide-react';
+import { Bell, Home, IndianRupee, Phone } from 'lucide-react';
 import './public-mobile-nav.css';
 
-const links = [
-  { label: 'Home', to: '/', icon: Home },
-  { label: 'Academics', to: '/academics', icon: BookOpen },
-  { label: 'Login', to: '/login', icon: LogIn, primary: true },
-  { label: 'Admissions', to: '/admissions', icon: FileText },
-  { label: 'Contact', to: '/contact', icon: Phone },
-];
+const links = [[Home, 'Home', '/'], [Bell, 'Notices', '/notices'], [IndianRupee, 'Fees', '/fee-structure'], [Phone, 'Contact', '/contact']];
 
 export default function PublicMobileNav() {
   return <nav className="public-mobile-nav" aria-label="Quick navigation">
-    {links.map(({ label, to, icon: Icon, primary }) => <Link key={to} to={to} className={`public-mobile-nav__link${primary ? ' is-primary' : ''}`} aria-current={to === '/' ? 'page' : undefined}>
-      <span className="public-mobile-nav__icon"><Icon size={19} strokeWidth={1.8} aria-hidden="true" /></span><span>{label}</span>
+    {links.map(([Icon, label, path]) => <Link key={path} to={path} aria-current={path === '/' ? 'page' : undefined}>
+      <Icon size={21} aria-hidden="true"/>{label}
     </Link>)}
   </nav>;
 }

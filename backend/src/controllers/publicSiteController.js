@@ -8,9 +8,9 @@ const mongoose = require('mongoose');
 
 const DEFAULT_SETTINGS = {
   schoolName: 'St. Xavier Public Senior Secondary School', affiliationCode: '', schoolCode: '',
-  address: '', phone: '', email: '', website: '', logoUrl: '', principalName: '', tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
+  address: '', phone: '', email: '', website: '', logoUrl: '', principalName: '', homeTitle: '', homeAccent: '', homeHidden: [], tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
 };
-const publicSettings = (settings = {}) => { const profile = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((key) => [key, settings[key] ?? DEFAULT_SETTINGS[key]])); if (!profile.publicProfilePublished) for (const key of ['tagline','coverImageUrl','introduction','history','vision','mission','principalMessage','establishmentYear','schoolTimings','workingDays','recognitionDetails','locationUrl','socialLinks','admissionInformation']) profile[key] = DEFAULT_SETTINGS[key]; return profile; };
+const publicSettings = (settings = {}) => { const profile = Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((key) => [key, settings[key] ?? DEFAULT_SETTINGS[key]])); if (!profile.publicProfilePublished) for (const key of ['homeTitle','homeAccent','tagline','coverImageUrl','introduction','history','vision','mission','principalMessage','establishmentYear','schoolTimings','workingDays','recognitionDetails','locationUrl','socialLinks','admissionInformation']) profile[key] = DEFAULT_SETTINGS[key]; return profile; };
 
 async function getPublicSite(req, res) {
   try {

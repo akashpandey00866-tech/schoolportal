@@ -191,3 +191,64 @@ test('owner can inspect activity and block or unblock an IP on mobile', async ()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.close();
 });
+
+test('homepage controls save only edited fields and drive mobile and desktop content', async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(15000);
+  const user = { id: 'test-admin', role: 'super_admin', isOwner: true, fullName: 'Test Admin', email: 'admin@example.test' };
+  await page.addInitScript(value => {
+    localStorage.setItem('token', 'test-token');
+    localStorage.setItem('user', JSON.stringify(value));
+    localStorage.setItem('active_portal', 'admin');
+  }, user);
+  const school = { schoolName: 'Green Valley International Senior Secondary School', publicProfilePublished: true };
+  let changes;
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    let data = [];
+    if (path === '/api/settings') {
+      if (route.request().method() === 'PUT') {
+        changes = route.request().postDataJSON();
+        Object.assign(school, changes);
+      }
+      data = school;
+    }
+    if (path === '/api/public') data = { school, classes: [] };
+    if (path === '/api/public/announcements') data = [{ title: 'Science fair', summary: 'Visit the exhibition.', publishedAt: '2026-01-12' }];
+    if (path === '/api/public-content') data = [
+      { type: 'principal_message', title: 'Welcome', body: 'Our school community', published: true },
+      { type: 'event', title: 'Draft event', published: false },
+    ];
+    return route.fulfill({ json: path === '/api/auth/me' ? { success: true, user } : { success: true, data } });
+  });
+  await page.goto(baseUrl + '/admin/public-website', { waitUntil: 'domcontentloaded' });
+  await page.getByText('Edit homepage and visibility').click();
+  await page.getByLabel('Headline, first line').fill('Explore together.');
+  await page.getByLabel('Latest notice strip').uncheck();
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByText(/Saved. Open the website/).waitFor();
+  assert.deepEqual(changes, { homeTitle: 'Explore together.', homeHidden: ['banner'] });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: /Explore together/ }).waitFor();
+  await page.getByText('Our school community').waitFor();
+  assert.equal(await page.getByText('Draft event').count(), 0);
+  assert.equal(await page.locator('.home-banner').count(), 0);
+  await page.getByText('Science fair').click();
+  await page.getByText('Visit the exhibition.').waitFor();
+  await page.getByLabel('Open menu').click();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Open menu').waitFor();
+  await page.mouse.move(1, 1);
+  await page.locator('header button').blur();
+  for (const width of [320,390,768,1051,1366]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'overflow at ' + width);
+    assert.ok(await page.locator('.home-top nav a:visible, .home-top .home-button').evaluateAll(links =>
+      links.every(link => link.offsetHeight <= 56)), 'single-line navigation at ' + width);
+    if (process.env.UI_AUDIT_SCREENSHOTS && [390,1366].includes(width)) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({path: resolve(process.env.UI_AUDIT_SCREENSHOTS, 'school-' + width + '.png')});
+    }
+  }
+  await page.close();
+});
