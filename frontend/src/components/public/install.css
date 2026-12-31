@@ -1,0 +1,18 @@
+.install-app { margin-top: 8px; }
+.install-app button {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 0 14px; font-size: 14px; font-weight: 700; color: var(--green);
+  background: var(--mint); border: 1px solid var(--line); border-radius: 12px;
+}
+.install-app button:hover { border-color: currentColor; }
+.install-app dialog {
+  width: min(440px, 92vw); margin: auto; padding: 22px; border-radius: 18px;
+  background: var(--page); color: var(--ink); text-align: left; max-height: 90dvh; overflow: auto;
+}
+.install-app dialog::backdrop { background: #0c201cb0; }
+.install-app dialog > div { display: flex; align-items: center; gap: 12px; }
+.install-app dialog img { border-radius: 12px; }
+.install-app dialog button { margin-left: auto; padding: 0 11px; }
+.school-home .install-app h2 { font-size: 21px; }
+.school-home .install-app p { font-size: 16px; margin: 16px 0 0; }
+.school-home .install-app p:last-child { font-size: 14px; }

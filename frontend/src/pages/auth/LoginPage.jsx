@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { appearanceVars, readAppearance } from '../../components/public/Appearance';
 import AuthShell from '../../components/erp/AuthShell';
 import OtpInput from '../../components/OtpInput';
 import { validateEmail } from '../../utils/emailValidation';
@@ -373,7 +374,9 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthShell>
+    <div className="public-login" style={appearanceVars(readAppearance())}>
+      <Link to="/" className="login-back">← School home</Link>
+      <AuthShell>
       {!forgotMode ? (
             <form className="space-y-4" onSubmit={handleSubmit}>
               {error && (
@@ -394,7 +397,7 @@ export default function LoginPage() {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="school-identifier" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Email Address or Enrollment Number
                 </label>
                 <div className="relative rounded-lg shadow-xs">
@@ -403,12 +406,12 @@ export default function LoginPage() {
                   </div>
                   <input
                     type="text"
-                    name="identifier"
+                    id="school-identifier" name="identifier"
                     required
                     autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="Email address or Enrollment ID (e.g. ENR-2025-001)"
+                    placeholder="Email or enrollment number"
                     className="block w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                   />
                 </div>
@@ -416,7 +419,7 @@ export default function LoginPage() {
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label htmlFor="school-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Password
                   </label>
                   <button
@@ -433,7 +436,7 @@ export default function LoginPage() {
                   </div>
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    name="password"
+                    id="school-password" name="password"
                     required
                     autoComplete="current-password"
                     value={password}
@@ -1015,6 +1018,7 @@ export default function LoginPage() {
               )}
             </div>
           )}
-    </AuthShell>
+      </AuthShell>
+    </div>
   );
 }

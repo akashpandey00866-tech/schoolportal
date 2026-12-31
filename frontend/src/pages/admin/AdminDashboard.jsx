@@ -190,8 +190,8 @@ export default function AdminDashboard() {
           { label: 'Accounts', to: '/admin/accounts', icon: Wallet },
           { label: 'Users', to: '/admin/users', icon: ShieldCheck },
           { label: 'Settings', to: '/admin/settings', icon: TrendingUp },
-          { label: 'Website', to: '/admin/public-website', icon: Building2 },
-          { label: 'School Info', to: '/admin/school-profile', icon: GraduationCap },
+          { label: 'Website Content', to: '/admin/public-website', icon: Building2 },
+          { label: 'Website Design', to: '/admin/school-profile', icon: GraduationCap },
           { label: 'Audit Logs', to: '/admin/audit-logs', icon: History },
           { label: 'Activity', to: '/admin/activity', icon: AlertCircle },
         ].map((item) => {

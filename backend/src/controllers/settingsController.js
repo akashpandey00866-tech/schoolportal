@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   enableRankDisplay: true,
   principalName: 'Dr. S. K. Sharma, M.Sc., Ph.D.',
   principalSignatureText: 'Authorized Signatory / Principal',
+  homePalette: 'emerald', homeLayout: 'split', aboutLayout: 'editorial', galleryLayout: 'panorama', siteDepth: true,
   homeTitle: '', homeAccent: '', homeHidden: [], tagline: '', coverImageUrl: '', introduction: '', history: '', vision: '', mission: '', principalMessage: '', establishmentYear: '', schoolTimings: '', workingDays: '', recognitionDetails: '', locationUrl: '', socialLinks: {}, admissionInformation: '', publicProfilePublished: false,
 };
 
@@ -46,6 +47,17 @@ async function getSettings(req, res) {
 async function updateSettings(req, res) {
   try {
     const rawUpdates = req.body || {};
+    const layouts = ['split', 'editorial', 'panorama'];
+    const options = {
+      homePalette: ['emerald', 'plum', 'ocean', 'copper'],
+      homeLayout: layouts, aboutLayout: layouts,
+      galleryLayout: ['panorama', 'grid'], siteDepth: [true, false],
+    };
+    for (const [field, valid] of Object.entries(options)) {
+      if (rawUpdates[field] !== undefined && !valid.includes(rawUpdates[field])) {
+        return res.status(400).json({ success: false, message: 'Invalid website appearance option.' });
+      }
+    }
     const sections = new Set(['banner','notices','about','principal','facilities','gallery','news','admissions','illustrations']);
     for (const field of ['homeTitle', 'homeAccent']) {
       const text = rawUpdates[field];

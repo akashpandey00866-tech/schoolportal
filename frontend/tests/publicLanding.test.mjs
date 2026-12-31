@@ -225,12 +225,18 @@ test('homepage controls save only edited fields and drive mobile and desktop con
   await page.getByText('Edit homepage and visibility').click();
   await page.getByLabel('Headline, first line').fill('Explore together.');
   await page.getByLabel('Latest notice strip').uncheck();
+  await page.getByLabel('Plum & rose').check();
+  await page.getByLabel('Homepage layout').selectOption('panorama');
+  await page.getByLabel('Gallery layout').selectOption('grid');
+  await page.getByLabel(/Subtle 3D/).uncheck();
+  if (process.env.UI_AUDIT_SCREENSHOTS) await page.screenshot({path:resolve(process.env.UI_AUDIT_SCREENSHOTS,'design-admin.png')});
   await page.getByRole('button', { name: 'Save profile' }).click();
   await page.getByText(/Saved. Open the website/).waitFor();
-  assert.deepEqual(changes, { homeTitle: 'Explore together.', homeHidden: ['banner'] });
+  assert.deepEqual(changes, { homeTitle: 'Explore together.', homeHidden: ['banner'], homePalette:'plum', homeLayout:'panorama', galleryLayout:'grid', siteDepth:false });
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: /Explore together/ }).waitFor();
   await page.getByText('Our school community').waitFor();
+  await page.locator('[data-layout="panorama"][data-depth="false"]').waitFor();
   assert.equal(await page.getByText('Draft event').count(), 0);
   assert.equal(await page.locator('.home-banner').count(), 0);
   await page.getByText('Science fair').click();
@@ -239,7 +245,7 @@ test('homepage controls save only edited fields and drive mobile and desktop con
   await page.keyboard.press('Escape');
   await page.getByLabel('Open menu').waitFor();
   await page.mouse.move(1, 1);
-  await page.locator('header button').blur();
+  await page.getByRole('button', { name: 'Open menu' }).blur();
   for (const width of [320,390,768,1051,1366]) {
     await page.setViewportSize({ width, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'overflow at ' + width);
@@ -250,5 +256,138 @@ test('homepage controls save only edited fields and drive mobile and desktop con
       await page.screenshot({path: resolve(process.env.UI_AUDIT_SCREENSHOTS, 'school-' + width + '.png')});
     }
   }
+  await page.close();
+});
+
+test('public appearance persists through About and Login without affecting portal preferences', async () => {
+  const page = await browser.newPage({ viewport: {width: 375,height: 812} });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === '/api/public' ? {
+      school: {schoolName:'Green Valley International School',history:'Our story',mission:'Learn together',vision:'Curiosity',principalMessage:'Welcome to school'},
+      classes:[{id:'c1',name:'Class 1'}]
+    } : path === '/api/public-content' ? [{published:true,title:'Science lab',type:'facility',id:'f1'}] : [];
+    return route.fulfill({json:{success:true,data}});
+  });
+  const snapshot = async name => {
+    if (process.env.UI_AUDIT_SCREENSHOTS) await page.screenshot({path:resolve(process.env.UI_AUDIT_SCREENSHOTS,name+'.png')});
+  };
+  await page.goto(baseUrl, { waitUntil:'domcontentloaded' });
+  await page.getByText('Playground',{exact:true}).waitFor();
+  await page.getByLabel('Customize look').click();
+  for (const color of ['Ocean & coral', 'Copper & cream', 'Emerald & gold']) {
+    await page.getByRole('button', {name: color}).click();
+    assert.equal(await page.getByRole('button', {name: color}).getAttribute('aria-pressed'), 'true');
+  }
+  await page.getByText('Plum & rose').click();
+  await page.getByText('Editorial',{exact:true}).click();
+  await page.waitForTimeout(250);
+  await snapshot('appearance');
+  await page.getByRole('button',{name:'Done'}).click();
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('[data-layout="editorial"]').waitFor();
+  assert.equal(await page.locator('.school-home').evaluate(e => getComputedStyle(e).getPropertyValue('--green').trim()),'#822857');
+  await page.getByRole('button',{name:'Open menu'}).click();
+  await page.getByRole('navigation',{name:'Mobile navigation'}).getByText('About School').click();
+  await page.getByText('Our story').waitFor();
+  await page.getByText('Welcome to school').waitFor();
+  await snapshot('about-mobile');
+  for (const width of [320,768,1200,1440]) {
+    await page.setViewportSize({width,height:855});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth),false,'About '+width);
+  }
+  await snapshot('about-desktop');
+  await page.getByLabel('Customize look').click();
+  await page.getByText('Panorama',{exact:true}).click();
+  await page.keyboard.press('Escape');
+  await page.locator('.home-brand').click();
+  await page.locator('[data-layout="panorama"] .home-hero .home-image img').waitFor();
+  await snapshot('panorama');
+  await page.getByLabel('Customize look').click();
+  await page.getByRole('button',{name:'Reset'}).click();
+  await page.getByRole('button',{name:'Done'}).click();
+  assert.equal(await page.locator('.school-home').getAttribute('data-layout'),'split');
+  for (const path of ['facilities','academics','gallery','contact','admissions','notices','fee-structure','login']) {
+    await page.setViewportSize({width:360,height:820});
+    await page.goto(baseUrl+'/'+path,{waitUntil:'domcontentloaded'});
+    await page.locator(path === 'login' ? '#school-password' : 'main h1').first().waitFor();
+    await page.waitForTimeout(180);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth),false,path);
+    if (path === 'login') await snapshot('login-mobile');
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
+test('school defaults, structured menus and gallery work with browser overrides', async () => {
+  const page = await browser.newPage({ viewport: {width: 1366,height: 855} });
+  page.setDefaultTimeout(10000);
+  const school = {schoolName:'Green Valley International School', homePalette:'copper', homeLayout:'editorial', siteDepth:false};
+  await page.route('http://127.0.0.1:5099/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path === '/api/public' ? {school, classes:[]} : path === '/api/public-content' ?
+      ['lab','library','playground'].map((name,id) => ({id, type:'gallery',published:true,title:name,imageUrl:'/landing/'+name+'-640.webp'})) : [];
+    return route.fulfill({json:{success:true,data}});
+  });
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-layout="editorial"][data-depth="false"]').waitFor();
+  await page.getByLabel('Customize look').click();
+  await page.getByRole('button',{name:'Modern split'}).click();
+  await page.getByRole('button',{name:'Reset'}).click();
+  await page.getByRole('button',{name:'Done'}).click();
+  assert.equal(await page.locator('.school-home').getAttribute('data-layout'),'editorial');
+  assert.equal(await page.locator('.school-home').evaluate(el=>el.style.getPropertyValue('--green')),'#9a421c');
+  const nav = page.getByRole('navigation',{name:'Main navigation'});
+  await nav.getByRole('button',{name:'Admissions'}).click();
+  assert.equal(await nav.getByRole('link',{name:'Fee structure'}).getAttribute('href'),'/fee-structure');
+  await page.keyboard.press('Escape');
+  assert.equal(await nav.getByRole('button',{name:'Admissions'}).getAttribute('aria-expanded'),'false');
+  await nav.getByRole('button',{name:'Our school'}).click();
+  await nav.getByRole('link',{name:'Gallery'}).click();
+  const first = page.locator('[data-layout="panorama"] .school-gallery button').first();
+  await first.waitFor();
+  assert.ok((await first.boundingBox()).width > 800);
+  await first.click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  await page.close();
+});
+
+test('install app supports manual help, Chrome prompt, dismissal and installed mode', async () => {
+  const page = await browser.newPage({viewport:{width:360,height:800}});
+  page.setDefaultTimeout(10000);
+  await page.route('http://127.0.0.1:5099/api/**', route => route.fulfill({json:{success:true,data:route.request().url().endsWith('/public') ? {school:{schoolName:'Sample School'}} : []}}));
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  const button = page.getByRole('button',{name:'Install app'});
+  await button.waitFor();
+  const manifest = await page.evaluate(async()=> {
+    const data = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+    const sizes = await Promise.all(data.icons.map(async icon=>{
+      const img = new Image();
+      img.src = icon.src;
+      await img.decode();
+      return [img.naturalWidth,img.naturalHeight];
+    }));
+    return [data.start_url,data.display,sizes];
+  });
+  assert.deepEqual(manifest,['/','standalone',[[192,192],[512,512]]]);
+  await button.click();
+  await page.getByRole('dialog',{name:'Install School Portal'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{
+    const event = new Event('beforeinstallprompt',{cancelable:true});
+    event.prompt = () => {window.promptCalled = true;};
+    event.userChoice = Promise.resolve({outcome:'dismissed'});
+    window.dispatchEvent(event);
+  });
+  await button.click();
+  assert.equal(await page.evaluate(()=>window.promptCalled),true);
+  assert.equal(await button.isVisible(),true);
+  await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')));
+  await button.waitFor({state:'hidden'});
   await page.close();
 });

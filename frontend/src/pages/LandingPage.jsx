@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpen, Building2, Images, Megaphone, Phone, Plus } from 'lucide-react';
 import PublicLayout from '../components/public/PublicLayout';
 import { useLandingData } from '../hooks/useLandingData';
-import './landing.css';
+import InstallApp from '../components/public/InstallApp';
+import Campus from '../components/public/Campus';
 
 const shortcuts = [
   [BookOpen, 'Academics', '/academics'], [Building2, 'Facilities', '/facilities'],
@@ -83,13 +84,14 @@ export default function LandingPage() {
     </div>}
     <section className="home-wrap home-hero">
       <div>
-        <span className="home-kicker">Life at {name}</span>
+        <span className="home-kicker">{[site.session?.name, school.establishmentYear && 'Est. ' + school.establishmentYear].filter(Boolean).join(' / ') || 'Welcome to our school'}</span>
         <h1>{school.homeTitle || 'Big ideas.'}<br /><em>{school.homeAccent || 'Busy hands.'}</em></h1>
-        <p>{school.tagline || 'Explore our classrooms, discover school life and plan your first visit.'}</p>
+        <p>{school.tagline || 'Explore classes, check fees and plan a visit with the school office.'}</p>
         <div className="landing-actions">
           <Link className="home-button" to="/admissions">Admission enquiry <ArrowRight size={20} /></Link>
           <Link to="/fee-structure">Fee structure</Link>
         </div>
+        <InstallApp />
       </div>
       {!showIllustrations && pending.length > 0 && !heroPhotos.some(photo => photo?.imageUrl)
         ? <div className="home-image" aria-hidden="true" />
@@ -120,12 +122,7 @@ export default function LandingPage() {
     {show('principal') && (message || principal) && <Feature label="From the principal"
       title={principal?.title || school.principalName || "Principal's message"} body={message}
       image={<Photo sources={[principal]} />} />}
-    {show('facilities') && <Feature label="Campus life" title="Facilities"
-      image={<Photo sources={facilities.filter(item => /science|lab/i.test(item.title)).concat(facilities)}
-        illustration={showIllustrations && 'lab'} />}>
-      {facilities.slice(0, 4).map(item => <div key={item.id || item.title}><h3>{item.title}</h3><p>{item.body}</p></div>)}
-      <Link to="/facilities">Explore facilities <ArrowRight size={18}/></Link>
-    </Feature>}
+    {show('facilities') && <Campus items={facilities} illustrations={showIllustrations} />}
     {show('gallery') && !!gallery.length && <section className="home-wrap home-collection">
       <div className="home-row"><h2>School gallery</h2><Link to="/gallery">View all <ArrowRight size={18}/></Link></div>
       <div>{gallery.slice(0, 3).map(item => <Link key={item.id || item.imageUrl} to="/gallery">

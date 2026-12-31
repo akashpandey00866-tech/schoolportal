@@ -27,7 +27,7 @@ export default function GalleryPage() {
 
         setSite(siteData.data || emptySite);
         setGallery(
-          (contentData.data || []).filter((item) => item.type === 'gallery' && item.published)
+          (contentData.data || []).filter((item) => item.type === 'gallery' && item.published && item.imageUrl)
         );
       } catch (error) {
         console.error('Failed to fetch gallery page data:', error);
@@ -65,7 +65,7 @@ export default function GalleryPage() {
       <section className="ps-section" style={{ borderBottom: '1px solid var(--rule)' }}>
         <div className="ps-container">
           {gallery.length > 0 ? (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+            <div className="school-gallery grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
               {gallery.map((item, index) => (
                 <button
                   key={item.id}
@@ -79,7 +79,7 @@ export default function GalleryPage() {
                     src={item.imageUrl}
                     alt={item.title || 'School photograph'}
                     className="h-full w-full object-cover"
-                    loading="lazy"
+                    loading={index === 0 ? 'eager' : 'lazy'}
                   />
                   {item.title && (
                     <span className="absolute inset-x-0 bottom-0 bg-black/55 px-3 py-2 text-left text-xs text-white">
@@ -117,7 +117,7 @@ export default function GalleryPage() {
 
       {selected && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4"
           style={{ background: 'rgba(10, 16, 13, 0.94)' }}
           role="dialog"
           aria-modal="true"
