@@ -2,6 +2,9 @@ import React, {useEffect, useRef} from 'react';
 import {NavLink, Navigate, Outlet, useLocation} from 'react-router-dom';
 import {LayoutGrid, CalendarDays, ClipboardCheck, BarChart3, History, BookOpen, Calculator,
   Users, NotebookPen, TrendingUp, Ellipsis, X} from 'lucide-react';
+import {useQuery} from '@tanstack/react-query';
+import {useAuth} from '../../context/AuthContext';
+import api from '../../services/api';
 import './register.css';
 import './attendance-pages.css';
 
@@ -22,7 +25,15 @@ export default function AttendanceLayout({role}) {
   const dialog=useRef(null);
   const base='/'+role+'/attendance';
   const current=pathname.slice(base.length+1).replace(/\/$/,'');
-  const items=pages[role];
+  const {user}=useAuth();
+  const dayAccess=useQuery({
+    queryKey:['attendance','day-access',user?.id || user?._id || user?.teacherId],
+    enabled:role==='teacher',
+    queryFn:async()=> (await api.get('/attendance/lectures',{params:{mode:'day'}})).data.data.options.some(o=>o.isClassTeacher),
+    retry:false,
+  });
+  const subjectOnly=role==='teacher' && dayAccess.data===false;
+  const items=subjectOnly ? pages.teacher.filter(([path])=>path!=='mark') : pages[role];
   const extra=items.slice(3);
   const active=extra.find(([path])=>path===current);
   useEffect(()=>{
@@ -44,14 +55,14 @@ export default function AttendanceLayout({role}) {
       <Icon size={17} aria-hidden="true"/><span>{label}</span>
     </NavLink>;
   }
-  return <div className="attendance-module att-routes">
+  return <div className="attendance-module att-routes" data-subject-only={subjectOnly}>
     <nav className="att-route-bar" aria-label="Attendance pages">{items.map(item)}</nav>
     <div className="attendance-content" tabIndex={-1}><Outlet/></div>
     <nav className="att-mobile-nav" aria-label="Attendance navigation">
       {items.slice(0,3).map(item)}
       <button type="button" aria-label="More attendance pages" aria-haspopup="dialog"
         aria-current={active?'page':undefined} onClick={()=>dialog.current.showModal()}>
-        <Ellipsis size={19}/><span>{active?.[1] || 'More'}</span>
+        <Ellipsis size={19}/><span>More</span>
       </button>
     </nav>
     <dialog className="att-route-menu" ref={dialog} aria-label="Attendance pages"

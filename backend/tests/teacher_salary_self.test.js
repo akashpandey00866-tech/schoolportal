@@ -12,7 +12,7 @@ const config = require('../src/config/env');
 const { db, COLLECTIONS } = require('../src/config/firebase');
 const app = require('../src/server');
 let server, base;
-const token = uid => jwt.sign({ uid }, config.jwtSecret);
+const token = uid => jwt.sign({ uid }, config.jwtSecret, {expiresIn:'5m'});
 const headers = uid => ({ Authorization: `Bearer ${token(uid)}` });
 
 before(async () => {

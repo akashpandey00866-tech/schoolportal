@@ -44,7 +44,7 @@ export function AttendanceCalendar({
   compact = false
 } = {}) {
   const today = new Date();
-  const todayStr = today.toISOString().split('T')[0];
+  const todayStr = today.toLocaleDateString('en-CA');
   
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
@@ -61,7 +61,7 @@ export function AttendanceCalendar({
   }, [attendance]);
   
   const handleMonthChange = (delta) => {
-    const newMonth = new Date(currentMonth);
+    const newMonth = new Date(year, month, 1);
     newMonth.setMonth(newMonth.getMonth() + delta);
     onMonthChange?.(newMonth);
   };
@@ -81,7 +81,7 @@ export function AttendanceCalendar({
     <div className={`bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 ${className}`}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-1 sm:gap-3">
           {showMonthNavigation && (
             <button
               onClick={() => handleMonthChange(-1)}
@@ -93,7 +93,7 @@ export function AttendanceCalendar({
               </svg>
             </button>
           )}
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white min-w-[180px] text-center">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white min-w-0 flex-1 sm:min-w-[140px] text-center">
             {currentMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' })}
           </h3>
           {showMonthNavigation && (
@@ -136,7 +136,7 @@ export function AttendanceCalendar({
           {/* Days of the month */}
           {[...Array(daysInMonth)].map((_, i) => {
             const day = i + 1;
-            const dateStr = new Date(year, month, day).toISOString().split('T')[0];
+            const dateStr = new Date(year, month, day).toLocaleDateString('en-CA');
             const dayAttendance = attendanceMap[dateStr];
             const isToday = dateStr === todayStr;
             const status = dayAttendance?.status;
@@ -155,14 +155,16 @@ export function AttendanceCalendar({
             const bgClass = status ? STATUS_BG[status] : 'bg-white dark:bg-slate-800';
             
             return (
-              <div
+              <button type="button"
+                aria-label={dateStr}
+                disabled={!onDateClick}
                 key={day}
                 className={`relative aspect-square p-1 rounded ${ringClass} border border-slate-200 dark:border-slate-700 ${bgClass}`}
-                onClick={() => mode === 'mark' && onDateClick?.(dateStr)}
+                onClick={() => onDateClick?.(dateStr)}
               >
                 <span className={`text-slate-900 dark:text-white ${isToday ? 'text-indigo-700 dark:text-indigo-300 font-bold' : ''}`}>{day}</span>
                 {dotClass && <div className={`w-1.5 h-1.5 rounded-full mt-1 mx-auto ${dotClass}`} />}
-              </div>
+              </button>
             );
           })}
         

@@ -48,6 +48,13 @@ app.use(helmet({
   xssFilter: true,
 }));
 
+// Fail safe for every API route. Curated public GET handlers below explicitly
+// replace this with a short public cache policy; everything else is no-store.
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
 // CORS - Fail fast in production if not configured
 function normalizeOrigin(value) {
   if (typeof value !== 'string') return '';
@@ -116,7 +123,9 @@ app.options('*', cors(corsOptions));
 
 // Logging
 if (config.nodeEnv !== 'test') {
-  app.use(morgan('dev'));
+  // Keep query strings, reset links and identifiers out of request logs.
+  morgan.token('route-pattern', req=>req.route?.path || 'unmatched');
+  app.use(morgan(':method :route-pattern :status :response-time ms'));
 }
 
 // ----- Razorpay webhook raw body capture (must be BEFORE json parser) -----
@@ -214,13 +223,6 @@ app.use('/api', (req, res, next) => {
 // responses must never be cached before authentication/authorization.
 const longCacheMiddleware = responseCacheMiddleware({ ttl: 10 * 60 * 1000 });
 
-// Fail safe for every API route. Curated public GET handlers below explicitly
-// replace this with a short public cache policy; everything else is no-store.
-app.use('/api', (req, res, next) => {
-  res.set('Cache-Control', 'no-store');
-  next();
-});
-
 // Any successful write can change public school content. Invalidate the small
 // public cache on mutations; private responses are never entered into it.
 app.use('/api', (req, res, next) => {
@@ -249,7 +251,7 @@ registerApiRoutes(app, { admissionLimiter, curatedPublicCache });
 app.use((req, res) => {
   res.status(404).json({
     success: false,
-    message: `API endpoint not found: ${req.method} ${req.originalUrl}`
+    message: 'API endpoint not found.'
   });
 });
 

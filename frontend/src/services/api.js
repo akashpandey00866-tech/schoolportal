@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { getApiBaseUrl } from '../config';
-import { attachStoredToken } from './authHeader.mjs';
+import { attachStoredToken, assertApiOrigin } from './authHeader.mjs';
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
@@ -11,6 +11,7 @@ const api = axios.create({
 
 // Request interceptor: attach bearer token
 api.interceptors.request.use((config) => {
+  assertApiOrigin(api.getUri(config), api.defaults.baseURL, window.location.href);
   return attachStoredToken(config, localStorage.getItem('token'));
 }, (error) => Promise.reject(error));
 

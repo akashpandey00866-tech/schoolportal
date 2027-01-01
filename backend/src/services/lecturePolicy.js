@@ -4,11 +4,12 @@ const statuses = new Set(['PRESENT','ABSENT','LATE','HALF_DAY','LEAVE','EXCUSED'
 function allowedSubject(teacher, section, subject) {
   if (!teacher || teacher.status !== 'active' || !section || !subject ||
       !subject.isActive || !section.isActive || String(subject.classId) !== String(section.classId)) return false;
-  if (String(section.classTeacherId) === String(teacher._id)) return true;
   return teacher.assignedClasses.some(item =>
     String(item.classId) === String(section.classId) &&
     (!item.sectionId || String(item.sectionId) === String(section._id)) &&
-    String(item.subjectId) === String(subject._id));
+    (item.subjectId
+      ? String(item.subjectId) === String(subject._id)
+      : !item.isClassTeacher && (teacher.assignedSubjects || []).some(id => String(id) === String(subject._id))));
 }
 
 function validRoster(records, students) {

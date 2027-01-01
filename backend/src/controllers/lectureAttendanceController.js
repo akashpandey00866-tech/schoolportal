@@ -15,11 +15,11 @@ const conflict = res => fail(res,409,'This period or roster changed. Refresh bef
 const send = (res,data) => res.json({success:true,data});
 const today = () => new Date(Date.now()+19800000).toISOString().slice(0,10);
 
-async function staffOptions(user, session) {
+async function staffOptions(user, session, fullDay = false) {
   const admin = user.isOwner || ['admin','super_admin'].includes(user.role);
   const teacher = !admin && user.role === 'teacher' && await Teacher.findOne({
     ...(user.teacherId ? { _id:user.teacherId } : {userId:user._id || user.uid}), status:'active',
-  }).select('assignedClasses status').lean();
+  }).select('assignedClasses assignedSubjects status').lean();
   if (!teacher && !admin) return [];
   const [classes,sections,subjects] = await Promise.all([
     ClassModel.find({isActive:true}).select('name').sort({gradeLevel:1}).lean(),
@@ -30,10 +30,12 @@ async function staffOptions(user, session) {
   for (const cls of classes) {
     const classId = String(cls._id);
     for (const section of sections.filter(s => String(s.classId) === classId)) {
+      const isClassTeacher = Boolean(teacher && String(section.classTeacherId)===String(teacher._id));
+      if (fullDay && !admin && !isClassTeacher) continue;
       const available = subjects.filter(s => String(s.classId) === classId &&
-        (admin || allowedSubject(teacher,section,s)));
+        (admin || fullDay || allowedSubject(teacher,section,s)));
       if (available.length) options.push({
-        isClassTeacher:Boolean(teacher && String(section.classTeacherId)===String(teacher._id)),
+        isClassTeacher,
         classId, sectionId:String(section._id), label:cls.name+' / '+section.name,
         subjects:available.map(s => ({id:String(s._id),name:s.name})),
       });
@@ -71,17 +73,17 @@ async function markGeneral(req,res) {
   const {user,body} = req;
   if (!isMongoConnected()) return fail(res,503,'General attendance requires MongoDB.');
   const {classId,sectionId,sessionId,date,records} = body;
-  if (user.role !== 'teacher' || user.isOwner || !validId(sectionId)) {
-    return fail(res,403,'Only the assigned class teacher can submit general attendance.');
+  if ((!user.isOwner && !['admin','super_admin','teacher'].includes(user.role)) || !validId(sectionId)) {
+    return fail(res,403,'Only the class teacher or an admin can mark a full day.');
   }
   const session = await Session.findOne({isActive:true,isArchived:{$ne:true}}).lean();
   if (!session || String(session._id)!==sessionId ||
       !validSlot({date,period:1,revision:0},session,today()) || body.subjectId) {
     return fail(res,400,'Select a valid day in the active session. Use Lectures for individual subjects.');
   }
-  const options = await staffOptions(user,session);
-  const option = options.find(o=>o.classId===classId && o.sectionId===sectionId && o.isClassTeacher);
-  if (!option) return fail(res,403,'Only the assigned class teacher can submit for this section with active subjects.');
+  const options = await staffOptions(user,session,true);
+  const option = options.find(o=>o.classId===classId && o.sectionId===sectionId);
+  if (!option) return fail(res,403,'Select a section with active subjects where you are the class teacher or admin.');
   const scope = {classId,sectionId,sessionId};
   const roster = await Student.find({...scope,status:'active'}).select('_id').lean();
   if (!validRoster(records,roster)) return fail(res,400,'Refresh and mark each active student exactly once.');
@@ -127,6 +129,11 @@ async function lectureRegister(req,res) {
       const docs = await Lecture.find(scope)
         .select('date sectionId period subjectId records.$').populate('subjectId','name').sort({date:-1,period:-1}).lean();
       return send(res,{...base,rows:ownRows(await withGeneral(docs,scope,studentId),studentId)});
+    }
+    // The day picker lists all subjects for the section. It cannot grant
+    // permission to read or mark individual lectures.
+    if (!writing && input.mode === 'day' && input.sectionId === undefined) {
+      return send(res,{...base,options:await staffOptions(req.user,session,true)});
     }
     const options = await staffOptions(req.user,session);
     if (!writing && input.sectionId === undefined) return send(res,{...base,options});

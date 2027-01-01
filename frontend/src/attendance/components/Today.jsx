@@ -58,11 +58,10 @@ export function Today({sheets, groups, admin=false}) {
           <span className="reg-initial">{g.sectionName || <ClipboardList size={18}/>}</span>
           <div><strong>{g.className || 'Class'} {g.sectionName}</strong><small>{g.marked?summary.count+' / '+summary.total+' attended':'Awaiting attendance'}</small></div>
           {g.marked ? <div className="reg-rate"><b>{percent(summary.rate)}</b><div className="lec-track"><span style={{width:(summary.rate||0)+'%',background:'var(--e-accent-text)'}}/></div></div> :
-            !admin && g.isClassTeacher ? <Link className="reg-btn" to={'/teacher/attendance/mark?section='+key(g.sectionId)}>Mark <ChevronRight size={15}/></Link> : <span className="reg-pill pending">Pending</span>}
+            (admin || g.isClassTeacher) ? <Link className="reg-btn" to={(admin?'/admin':'/teacher')+'/attendance/mark?section='+key(g.sectionId)}>Mark <ChevronRight size={15}/></Link> : <span className="reg-pill pending">Pending</span>}
         </div>;
       })}
       {!visible.length && <div className="reg-empty">{search?'No matching classes.':filter==='Pending' && all.length?'All sections submitted.':'No sections to show.'}</div>}
     </section>
   </>;
 }
-

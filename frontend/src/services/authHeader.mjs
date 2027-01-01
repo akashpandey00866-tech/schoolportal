@@ -10,3 +10,13 @@ export function attachStoredToken(config, token) {
   }
   return config;
 }
+
+// The shared client only sends school credentials to its configured API.
+export function assertApiOrigin(requestUrl, baseURL, pageUrl) {
+  const allowed = new URL(baseURL || '/', pageUrl);
+  const target = new URL(requestUrl || '', pageUrl);
+  if (!['http:', 'https:'].includes(target.protocol) || target.origin !== allowed.origin ||
+      target.username || target.password) {
+    throw new Error('Unexpected API destination.');
+  }
+}

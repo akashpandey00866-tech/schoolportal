@@ -19,8 +19,10 @@ const STATUS_SHORTCUTS = [
 export default function TeacherAttendanceMark() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const admin=Boolean(user?.isOwner || ['admin','super_admin'].includes(user?.role));
+  const base=admin?'/admin/attendance':'/teacher/attendance';
   const [register,setRegister]=useState(null);
-  const options=register?.options.filter(o=>o.isClassTeacher) || [];
+  const options=register?.options.filter(o=>admin || o.isClassTeacher) || [];
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -71,11 +73,13 @@ export default function TeacherAttendanceMark() {
 
   const selected=options.find(o=>o.sectionId===filters.sectionId);
   const loadReferenceData = async () => {
-    if (user?.role !== 'teacher') return;
+    if (!admin && user?.role !== 'teacher') return;
     try {
-      const {data:{data}}=await api.get('/attendance/lectures');
-      const mine=data.options.filter(o=>o.isClassTeacher);
-      const first=mine.find(o=>o.sectionId===new URLSearchParams(window.location.search).get('section')) || mine[0];
+      const {data:{data}}=await api.get('/attendance/lectures',{params:{mode:'day'}});
+      const mine=data.options.filter(o=>admin || o.isClassTeacher);
+      const requested=new URLSearchParams(window.location.search).get('section');
+      const first=requested ? mine.find(o=>o.sectionId===requested) : mine[0];
+      if (requested && !first) setError('This section is unavailable. Select another section.');
       setRegister(data);
       if (first) setFilters({sessionId:data.sessionId,classId:first.classId,sectionId:first.sectionId,
         date:data.end && data.end<data.today ? data.end : data.today});
@@ -218,10 +222,10 @@ export default function TeacherAttendanceMark() {
   if (loading) {
     return <div role="status" aria-label="Loading attendance" className="space-y-4"><div className="h-8 w-48 bg-slate-200 rounded animate-pulse" /><div className="h-24 bg-slate-200 rounded-xl animate-pulse" /><div className="h-64 bg-slate-200 rounded-xl animate-pulse" /></div>;
   }
-  if (user?.role!=='teacher' || (register && !options.length)) return <section className="att-panel">
-    <h1 className="text-xl font-bold">General attendance</h1>
-    <p className="my-4">Only the assigned class teacher can mark a full day. An active session and active subjects are required.</p>
-        <Link className="att-btn" to={user?.role==='teacher'?'/teacher/attendance/lectures':'/admin/attendance/lectures'}>Mark subject lectures</Link>
+  if ((!admin && user?.role!=='teacher') || (register && !options.length)) return <section className="att-panel">
+    <h1 className="text-xl font-bold">Full-day attendance</h1>
+    <p className="my-4">{admin?'No sections with active subjects in this session.':'Only class teachers and admins can mark a full day. Use Lectures for your assigned subjects.'}</p>
+        <Link className="att-btn" to={base+'/lectures'}>Mark subject lectures</Link>
   </section>;
   const locked=showExisting || saving || sessionConflict;
   const visible=students.filter(s=>(!statusFilter || getStudentAttendance(s.id)===statusFilter) &&
@@ -230,10 +234,10 @@ export default function TeacherAttendanceMark() {
   const discard=()=>!hasUnsavedChanges || window.confirm('Discard changes to this register?');
   return <div className="reg-page att-page reg-mark-page">
     <header className="reg-head">
-      <div><div className="reg-label">Class teacher / {register?.sessionName}</div><h1>General attendance</h1></div>
+      <div><div className="reg-label">{admin?'Admin':'Class teacher'} / {register?.sessionName}</div><h1>Full-day attendance</h1></div>
       <div className="reg-actions">
-        <Link className="reg-btn reg-back" to="/teacher/attendance"><ArrowLeft size={16}/>Overview</Link>
-        <Link className="reg-btn" to="/teacher/attendance/lectures"><NotebookPen size={16}/>Lectures</Link>
+        <Link className="reg-btn reg-back" to={base}><ArrowLeft size={16}/>Overview</Link>
+        <Link className="reg-btn" to={base+'/lectures'}><NotebookPen size={16}/>Lectures</Link>
       </div>
     </header>
     {error && <div className="att-banner" role="alert">{error}</div>}
@@ -243,15 +247,16 @@ export default function TeacherAttendanceMark() {
         <div className="reg-fields">
           <label className="att-field">Class and section<select disabled={saving} value={filters.sectionId} onChange={e=>{
             if (!discard()) return;
+            setError('');
             const option=options.find(o=>o.sectionId===e.target.value);
-            setFilters(f=>({...f,classId:option.classId,sectionId:option.sectionId}));
-          }}>{options.map(o=><option key={o.sectionId} value={o.sectionId}>{o.label}</option>)}</select></label>
+            setFilters(f=>({...f,sessionId:register.sessionId,classId:option.classId,sectionId:option.sectionId}));
+          }}>{!selected && <option value="" disabled>Select section</option>}{options.map(o=><option key={o.sectionId} value={o.sectionId}>{o.label}</option>)}</select></label>
           <label className="att-field">Date<input type="date" disabled={saving} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
             min={register?.start || undefined} max={register?.end && register.end<register.today ? register.end : register?.today} required/></label>
         </div>
         {selected && <details><summary>{selected.subjects.length} {selected.subjects.length===1?'subject':'subjects'} &middot; {showExisting?'Day locked':'One submission only'}</summary>
           <p>{selected.subjects.map(s=>s.name).join(', ')}</p>
-          <small>Individual period marks take precedence.</small></details>}
+          <small>If a period is already marked, its marks are kept.</small></details>}
       </section>
       <section className="reg-card reg-roster">
         <div className="reg-head">

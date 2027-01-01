@@ -26,3 +26,15 @@
  .att-next{gap:9px}
  .att-next a{padding:13px}
 }
+
+.att-routes .att-chart{min-width:0;overflow:hidden}
+.att-routes .att-chart-grid>*{min-width:0}
+.att-routes .attendance-content .space-y-6>div:first-child a{min-height:44px}
+.att-routes .att-mobile-nav button[aria-current] span{font-weight:750;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:640px){
+  .att-routes .att-two-col .att-panel{min-width:0}
+  .att-routes .att-two-col .att-panel>.rounded-xl{padding:8px}
+  .att-routes .attendance-content .space-y-6>div:first-child>div{flex-wrap:wrap}
+}
+
+.att-routes[data-subject-only="true"] a[href="/teacher/attendance/mark"]{display:none}

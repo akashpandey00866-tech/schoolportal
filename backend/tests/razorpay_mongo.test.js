@@ -25,8 +25,8 @@ before(async () => {
   const user = await User.create({ firebaseUid: 'test-student-uid', email: 'test-student@example.test', fullName: 'Test Student', role: 'student', isActive: true, studentId: student._id, portalAccess: ['student'] });
   const owner = await User.create({ firebaseUid: 'test-owner-uid', email: 'test-owner@example.test', fullName: 'Test Owner', role: 'super_admin', isActive: true, portalAccess: ['admin'] });
   fee = await StudentFee.create({ studentId: student._id, studentName: 'Test Student', studentEnrollment: 'TEST-DECIMAL-001', academicYear: '2026-27', netPayable: 100, pendingBalance: 100, paidAmount: 0 });
-  token = jwt.sign({ uid: user.firebaseUid, email: user.email }, config.jwtSecret);
-  ownerToken = jwt.sign({ uid: owner.firebaseUid, email: owner.email }, config.jwtSecret);
+  token = jwt.sign({ uid: user.firebaseUid, email: user.email }, config.jwtSecret, {expiresIn:'5m'});
+  ownerToken = jwt.sign({ uid: owner.firebaseUid, email: owner.email }, config.jwtSecret, {expiresIn:'5m'});
   global.__MOCK_RAZORPAY_CLIENT = {
     orders: {
       create: async opts => { order = { id: 'order_repl_test', amount: opts.amount, currency: 'INR', status: 'created' }; return order; },

@@ -12,7 +12,8 @@ test('subject teachers stay within their assignment, section reassignment revoke
   assert.ok(!allowedSubject(teacher,{...section,_id:'b'},subject));
   assert.ok(!allowedSubject(teacher,section,{...subject,_id:'history'}));
   const owner={...teacher,_id:'t',assignedClasses:[]};
-  assert.ok(allowedSubject(owner,section,subject));
+  assert.ok(!allowedSubject(owner,section,subject));
+  assert.ok(allowedSubject({...teacher,assignedClasses:[{classId:'c',sectionId:'a'}],assignedSubjects:['math']},section,subject));
   assert.ok(!allowedSubject(owner,{...section,classTeacherId:'new'},subject));
   assert.ok(!allowedSubject({...owner,status:'inactive'},section,subject));
   assert.ok(!allowedSubject(owner,section,{...subject,classId:'x'}));

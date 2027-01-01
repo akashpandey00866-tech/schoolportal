@@ -189,7 +189,13 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     await db.collection(COLLECTIONS.USERS).doc('security-unlinked').set({ role: 'student', isActive: true, portalAccess: ['student'] });
     await db.collection(COLLECTIONS.STUDENTS).doc('security-orphan-student').set({ fullName: 'Unlinked record' });
     await db.collection(COLLECTIONS.RESULTS).doc('security-orphan-result').set({ studentId: null, workflowStatus: 'PUBLISHED' });
-    const token = jwt.sign({ uid: 'security-unlinked' }, config.jwtSecret);
+    const noExpiry = jwt.sign({ uid: 'security-unlinked' }, config.jwtSecret);
+    const expired = await fetch(baseUrl + '/api/students/security-orphan-student', {
+      headers: {Authorization:'Bearer '+noExpiry},
+    });
+    assert.equal(expired.status,401);
+    assert.match(expired.headers.get('cache-control'),/no-store/);
+    const token = jwt.sign({ uid: 'security-unlinked' }, config.jwtSecret, {expiresIn:'5m'});
     const response = await fetch(`${baseUrl}/api/results/security-orphan-result`, { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(response.status, 403);
     const profile = await fetch(`${baseUrl}/api/students/security-orphan-student`, { headers: { Authorization: `Bearer ${token}` } });

@@ -145,6 +145,7 @@ describe('Phase 0 Firebase linking and Firebase Storage ownership', suiteOptions
   test('unverified Firebase email cannot inherit an existing teacher account', async () => {
     liveFirebaseForTest = true;
     firebaseConfig.auth.verifyIdToken = async () => ({
+      exp: Math.floor(Date.now()/1000)+300,
       uid: unlinkedFirebaseUid,
       email: emails.link,
       name: 'Unverified Claim',
@@ -163,6 +164,7 @@ describe('Phase 0 Firebase linking and Firebase Storage ownership', suiteOptions
   test('verified Firebase email links the same user and preserves role; UID login still works', async () => {
     liveFirebaseForTest = true;
     firebaseConfig.auth.verifyIdToken = async () => ({
+      exp: Math.floor(Date.now()/1000)+300,
       uid: unlinkedFirebaseUid,
       email: emails.link,
       name: 'Verified Teacher',
@@ -178,8 +180,17 @@ describe('Phase 0 Firebase linking and Firebase Storage ownership', suiteOptions
     assert.strictEqual(stored.firebaseUid, unlinkedFirebaseUid);
     assert.strictEqual(stored.role, 'teacher');
 
+    firebaseConfig.auth.verifyIdToken = async () => ({
+      exp: Math.floor(Date.now()/1000)+300,
+      uid: 'different-test-identity', email: emails.link, email_verified: true,
+    });
+    const mismatch = await call('/api/auth/me', { token: 'different-identity-test' });
+    assert.equal(mismatch.status,403);
+    assert.equal((await mismatch.json()).errorCode,'ACCOUNT_LINK_MISMATCH');
+
     // Existing UID mappings do not repeat the email-based linking path.
     firebaseConfig.auth.verifyIdToken = async () => ({
+      exp: Math.floor(Date.now()/1000)+300,
       uid: unlinkedFirebaseUid,
       email: emails.link,
       name: 'Existing UID Mapping',

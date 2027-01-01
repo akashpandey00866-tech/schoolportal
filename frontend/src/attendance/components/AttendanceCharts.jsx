@@ -25,7 +25,7 @@ export default function AttendanceCharts({ documents = [] }) {
     const classId = String(document.classId?._id || document.classId?.id || document.classId || '');
     const sectionId = String(document.sectionId?._id || document.sectionId?.id || document.sectionId || '');
     const key = `${classId}:${sectionId}`;
-    const group = classGroups[key] ||= { name: `${document.className || classId}${document.sectionName ? ` / ${document.sectionName}` : sectionId ? ` / ${sectionId}` : ''}`, total: 0, attended: 0 };
+    const group = classGroups[key] ||= { name: `${document.className || document.classId?.name || 'Class unavailable'}${document.sectionName ? ` / ${document.sectionName}` : sectionId ? ' / Section unavailable' : ''}`, total: 0, attended: 0 };
     const date = document.date ? (byDate[document.date] ||= { date: document.date, total: 0, attended: 0 }) : null;
     (document.records || []).forEach(record => {
       const attended = ['PRESENT', 'LATE', 'HALF_DAY'].includes(record.status);

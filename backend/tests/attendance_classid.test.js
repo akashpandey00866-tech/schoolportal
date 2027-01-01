@@ -288,23 +288,24 @@ describe('Attendance classId normalization', () => {
     assert.equal(response.body.data[0].remarks, '');
   });
 
-  test('teacher can view attendance for an unassigned class', mongoTestOptions, async () => {
+  test('teacher cannot view attendance for an unassigned class', mongoTestOptions, async () => {
     assert.strictEqual(isMongoConnected(), true);
     const res = await request('/api/attendance', {
       token: teacherToken,
       query: { classId: unassignedClass._id.toString() },
     });
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(res.body.success, true);
+    assert.strictEqual(res.status, 403);
+    assert.strictEqual(res.body.success, false);
     assert.ok(attendanceDocument);
   });
 
   test('attendance saves, edits remarks, rejects duplicate students, and restricts unassigned classes', mongoTestOptions, async () => {
-    const post = async body => {
-      const res = await fetch(`${baseUrl}/api/attendance`, { method: 'POST', headers: { Authorization: `Bearer ${teacherToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const post = async (body, token=adminToken) => {
+      const res = await fetch(`${baseUrl}/api/attendance`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       return { status: res.status, body: await res.json() };
     };
     const body = { classId: assignedClass._id.toString(), date: '2026-12-02', records: [{ studentId: attendanceStudent._id.toString(), status: 'LEAVE', remarks: 'Initial' }] };
+    assert.equal((await post(body,teacherToken)).status,403);
     const saved = await post(body);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const edited = await post({ ...body, records: [{ ...body.records[0], remarks: 'Updated' }] });
@@ -345,7 +346,7 @@ describe('Attendance classId normalization', () => {
     }
   });
 
-  test('daily reads remain school-wide but section ownership cannot be bypassed', mongoTestOptions, async () => {
+  test('daily reads, exports and dashboard respect section ownership', mongoTestOptions, async () => {
     const allowedSection = await Section.create({ classId: assignedClass._id, name: 'A' });
     const otherSection = await Section.create({ classId: assignedClass._id, name: 'B' });
     const leaveStudent = await Student.create({ enrollmentNumber: `LEAVE-${suffix}`, fullName: 'Leave Student', email: `leave.${suffix}@schoolportal-verified.example`, classId: assignedClass._id, sectionId: allowedSection._id });
@@ -357,17 +358,26 @@ describe('Attendance classId normalization', () => {
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     assert.equal(allowed.body.data.length, 1);
     const forbidden = await request('/api/attendance', { token: teacherToken, query: { classId: assignedClass._id.toString(), sectionId: otherSection._id.toString(), date: today } });
-    assert.equal(forbidden.status, 200);
+    assert.equal(forbidden.status, 403);
+    for (const endpoint of ['students','export/excel','reports']) {
+      const response = await request('/api/attendance/'+endpoint, {token:teacherToken,
+        query:{classId:String(assignedClass._id),sectionId:String(otherSection._id),type:'daily',fromDate:today,toDate:today}});
+      assert.equal(response.status,403,endpoint);
+    }
     const unscopedRoster = await request('/api/attendance/students', { token: teacherToken, query: { classId: assignedClass._id.toString() } });
-    assert.equal(unscopedRoster.status, 200);
+    assert.equal(unscopedRoster.status, 403);
     const unscopedHistory = await request('/api/attendance/history', { token: teacherToken, query: { classId: assignedClass._id.toString(), date: today } });
-    assert.equal(unscopedHistory.status, 200);
+    assert.equal(unscopedHistory.status, 403);
     const unscopedSave = await fetch(`${baseUrl}/api/attendance`, { method: 'POST', headers: { Authorization: `Bearer ${teacherToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ classId: assignedClass._id, date: today, records: [{ studentId: attendanceStudent._id, status: 'PRESENT' }] }) });
     assert.equal(unscopedSave.status, 403);
     assert.equal(await Attendance.countDocuments({classId:assignedClass._id,sectionId:null,date:today}),0);
     const dashboard = await request('/api/attendance/dashboard/stats', { token: teacherToken });
     assert.equal(dashboard.status, 200, JSON.stringify(dashboard.body));
     assert.equal(dashboard.body.data.todayAttendance.length, 1);
+    const [sheet] = dashboard.body.data.todayAttendance;
+    assert.equal(sheet.className, assignedClass.name);
+    assert.equal(sheet.sectionName, 'A');
+    assert.deepEqual(sheet.records, [{status:'PRESENT'}, {status:'LEAVE'}]);
     assert.equal(dashboard.body.data.todayPresent, 1);
     assert.equal(dashboard.body.data.todayAbsent, 0);
     assert.equal(dashboard.body.data.attendancePercentage, 50);

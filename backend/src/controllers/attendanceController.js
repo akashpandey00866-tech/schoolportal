@@ -95,7 +95,10 @@ function sendInvalidClassId(res) {
 
 async function verifyTeacherClass(user, classId, sectionId = null) {
   if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') return true;
-  return user.role === 'teacher' && Boolean(extractAttendanceClassId(classId));
+  if (user.role !== 'teacher' || !classId) return false;
+  const scope = await getTeacherAttendanceScope(user, classId, sectionId);
+  // Single-register reads must never pick an arbitrary unassigned section.
+  return !scope.error && scope.assignments.some(a => sectionId || !a.sectionId);
 }
 
 async function getTeacherAssignedClasses(user) {
@@ -105,9 +108,9 @@ async function getTeacherAssignedClasses(user) {
     // teacherId is the authoritative academic-profile link on the user. Keep
     // the legacy userId lookup for older records that do not have it populated.
     const teacher = user.teacherId
-      ? await Teacher.findById(user.teacherId).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId')
-      : await Teacher.findOne({ userId: user._id || user.uid }).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
-    if (!teacher) return [];
+      ? await Teacher.findById(user.teacherId).select('assignedClasses status')
+      : await Teacher.findOne({ userId: user._id || user.uid }).select('assignedClasses status');
+    if (!teacher || teacher.status !== 'active') return [];
     const owned = await Section.find({classTeacherId:teacher._id,isActive:true}).populate('classId','name');
     const ownedIds = new Set(owned.map(section => String(section._id)));
     const assignments = [];
@@ -140,9 +143,19 @@ async function getTeacherAssignedClasses(user) {
 // allowlists would accidentally allow class A + section B when only class B +
 // section B is assigned, so response records are also checked pair-by-pair.
 async function getTeacherAttendanceScope(user, classId, sectionId) {
-  // Attendance is the school-wide exception; academic assignments remain
-  // enforced by the marks, students and results controllers.
-  return null;
+  if (user.role !== 'teacher' || user.isOwner) return null;
+  const denied = {error:{status:403,message:'This class or section is not assigned to you.'}};
+  if (sectionId && typeof sectionId !== 'string') return denied;
+  const assignments = [];
+  for (const item of await getTeacherAssignedClasses(user)) {
+    const cls = extractAttendanceClassId(item.classId);
+    const sec = extractAttendanceClassId(item.sectionId);
+    if (!cls || (item.sectionId && !sec) || (classId && classId !== cls)) continue;
+    if (sectionId && sec && sectionId !== sec) continue;
+    assignments.push({classId:cls,sectionId:sectionId || sec || null});
+  }
+  if (!assignments.length && (classId || sectionId)) return denied;
+  return {assignments,empty:!assignments.length,classIds:[...new Set(assignments.map(a=>a.classId))]};
 }
 
 function matchesTeacherAttendanceScope(record, scope) {
@@ -157,8 +170,42 @@ function matchesTeacherAttendanceScope(record, scope) {
   });
 }
 
-async function teacherMayOmitSection(user, classId, sectionId) {
-  return true;
+
+
+// Resolve references before the data reaches the register. Only return the
+// statuses needed for counts, not student identities or private remarks.
+async function dashboardLabels(assignments, sheets) {
+  const entries = [...assignments, ...(sheets || [])];
+  async function names(field, Model, collection) {
+    const ids = [...new Set(entries.map(row => extractAttendanceClassId(row[field])).filter(Boolean))];
+    if (!ids.length) return new Map();
+    if (isMongoConnected()) {
+      const rows = await Model.find({_id:{$in:ids.filter(isMongoObjectIdString)}}).select('name').lean();
+      return new Map(rows.map(row=>[String(row._id),row.name]));
+    }
+    if (!collection) return new Map();
+    return new Map(await Promise.all(ids.map(async id=>{
+      const doc = await db.collection(collection).doc(id).get();
+      return [id,doc.exists ? doc.data().name : ''];
+    })));
+  }
+  const [classes,sections,subjects] = await Promise.all([
+    names('classId',ClassModel,COLLECTIONS.CLASSES),
+    names('sectionId',Section,COLLECTIONS.SECTIONS),
+    names('subjectId',Subject,COLLECTIONS.SUBJECTS),
+  ]);
+  const labels = row => ({
+    className:classes.get(extractAttendanceClassId(row.classId)) || row.className || '',
+    sectionName:sections.get(extractAttendanceClassId(row.sectionId)) || row.sectionName || '',
+  });
+  return {
+    assignedClasses:assignments.map(row=>({...row,...labels(row),
+      subjectName:subjects.get(row.subjectId) || row.subjectName || ''})),
+    todayAttendance:sheets && sheets.map(row=>({
+      id:String(row._id || row.id),date:row.date,classId:row.classId,sectionId:row.sectionId,
+      ...labels(row), records:(row.records || []).map(({status})=>({status})),
+    })),
+  };
 }
 
 async function getTeacherDashboardStats(req, res) {
@@ -192,7 +239,7 @@ async function getTeacherDashboardStats(req, res) {
     }
 
     const today = new Date().toISOString().split('T')[0];
-    const classIds = assignedClasses.map(ac => ac.classId);
+    const classIds = [...new Set(assignedClasses.map(ac => ac.classId).filter(Boolean))];
     const sectionIds = assignedClasses.map(ac => ac.sectionId).filter(Boolean);
 
     let totalStudents = 0;
@@ -218,7 +265,7 @@ async function getTeacherDashboardStats(req, res) {
       const todayAttendanceRecords = (await Attendance.find({
         classId: { $in: classIds },
         date: today,
-      })).filter(record => matchesTeacherAttendanceScope(record, scope));
+      }).select('classId sectionId date records.status').lean()).filter(record => matchesTeacherAttendanceScope(record, scope));
 
       if (todayAttendanceRecords.length > 0) {
         todayAttendance = todayAttendanceRecords;
@@ -324,27 +371,19 @@ async function getTeacherDashboardStats(req, res) {
       ? ((todayPresent / todayTotal) * 100).toFixed(1)
       : 0;
 
-    const classList = assignedClasses.map(ac => ({
-      classId: ac.classId,
-      sectionId: ac.sectionId,
-      subjectId: ac.subjectId,
-      className: ac.className,
-      sectionName: ac.sectionName,
-      subjectName: ac.subjectName,
-      isClassTeacher: ac.isClassTeacher,
-    }));
+    const dashboard = await dashboardLabels(assignedClasses, todayAttendance);
 
     return res.json({
       success: true,
       data: {
         totalClasses: assignedClasses.length,
         totalStudents,
-        todayAttendance,
+        todayAttendance: dashboard.todayAttendance,
         todayPresent,
         todayAbsent,
         attendancePercentage: parseFloat(attendancePercentage),
         pendingAttendance,
-        assignedClasses: classList,
+        assignedClasses: dashboard.assignedClasses,
       },
     });
   } catch (error) {
@@ -379,7 +418,20 @@ async function markAttendance(req, res) {
       }
     }
 
-    if (sectionId) return await markGeneral(req,res);
+    const admin = req.user.isOwner || ['admin','super_admin'].includes(req.user.role);
+    if (!admin && !sectionId) return res.status(403).json({success:false,message:'Select your assigned section.'});
+    if (sectionId && isMongoConnected()) return await markGeneral(req,res);
+    if (!isMongoConnected()) {
+      // The development store has no lecture register. Authorize its daily
+      // register against the same section owner before validating membership.
+      const doc = typeof sectionId === 'string' && sectionId &&
+        await db.collection(COLLECTIONS.SECTIONS).doc(sectionId).get();
+      const section = doc?.exists ? doc.data() : null;
+      if (!section || section.isActive === false || section.classId !== classId ||
+          (!admin && (req.user.role !== 'teacher' || !req.user.teacherId || section.classTeacherId !== req.user.teacherId))) {
+        return res.status(403).json({success:false,message:'Only the class teacher or an admin can mark a full day.'});
+      }
+    }
     // Never allow a sectioned class to bypass ownership by omitting the section.
     if (isMongoConnected() && (typeof classId !== 'string' || !isMongoObjectIdString(classId) ||
         await Section.exists({classId}))) {
@@ -388,7 +440,7 @@ async function markAttendance(req, res) {
 
     // Verify teacher has access to this class/section
     const allowed = await verifyTeacherClass(req.user, classId, sectionId);
-    if (!allowed || !await teacherMayOmitSection(req.user, classId, sectionId)) {
+    if (!allowed) {
       await recordSecurityEvent(req, {
         action: 'UNAUTHORIZED_ATTENDANCE_MARK',
         status: 'DENIED',
@@ -519,7 +571,7 @@ async function markAttendance(req, res) {
     
     const existingSnap = await db.collection(COLLECTIONS.ATTENDANCE).where('classId', '==', classId).where('date', '==', date).get();
     const matches = existingSnap.docs.filter(doc => (doc.data().sectionId || null) === (sectionId || null));
-    if (matches.length > 1) return res.status(409).json({ success: false, message: 'Multiple attendance records already exist for this class, section and date. Resolve duplicates before editing.' });
+    if (matches.length) return res.status(409).json({success:false,message:'Attendance already submitted for this section and date.'});
     const docId = matches[0]?.id || `${classId}_${sectionId || 'all'}_${date}`;
     await db.collection(COLLECTIONS.ATTENDANCE).doc(docId).set({
       ...payload,
@@ -814,7 +866,7 @@ async function getAttendanceHistory(req, res) {
     // Verify teacher access
     if (user.role === 'teacher' && !user.isOwner) {
       const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
-      if (!allowed || !await teacherMayOmitSection(user, parsedClassId.id, sectionId)) {
+      if (!allowed) {
         return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
       }
     }
@@ -1177,7 +1229,7 @@ async function getStudentsForAttendance(req, res) {
     }
     
     const allowed = await verifyTeacherClass(user, classId, sectionId);
-    if (!allowed || !await teacherMayOmitSection(user, classId, sectionId)) {
+    if (!allowed) {
       return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class/section.' });
     }
     
@@ -1219,7 +1271,7 @@ async function getAttendanceBySubject(req, res) {
     }
     
     const allowed = await verifyTeacherClass(user, parsedClassId.id, sectionId);
-    if (!allowed || !await teacherMayOmitSection(user, parsedClassId.id, sectionId)) {
+    if (!allowed) {
       return res.status(403).json({ success: false, message: 'Forbidden: Not assigned to this class.' });
     }
     
@@ -1303,6 +1355,7 @@ async function exportAttendance(req, res) {
       if (toDate) filter.date = { ...filter.date, $lte: toDate };
       if (status) filter['records.status'] = status;
 
+      if (targetStudentId) filter['records.studentId'] = targetStudentId;
       const docsRaw = await Attendance.find(filter).sort({ date: -1 });
       docs = docsRaw.map(d => d.toJSON());
     } else {
@@ -1328,7 +1381,8 @@ async function exportAttendance(req, res) {
 
     // Filter by student if needed
     if (targetStudentId) {
-      docs = docs.filter(d => (d.records || []).some(r => String(r.studentId) === String(targetStudentId)));
+      docs = docs.map(d => ({...d, records:(d.records || []).filter(r=>String(r.studentId)===String(targetStudentId))}))
+        .filter(d=>d.records.length);
     }
 
     // Load student details for enrichment
@@ -1391,6 +1445,7 @@ module.exports = {
   getAttendance,
   getAttendanceHistory,
   getAttendanceReports,
+  getTeacherAttendanceScope,
   getTeacherAssignedClasses: getTeacherAssignedClassesHandler,
   getStudentsForAttendance,
   getAttendanceBySubject,

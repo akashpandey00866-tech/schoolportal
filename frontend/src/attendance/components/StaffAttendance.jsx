@@ -43,8 +43,10 @@ export default function StaffAttendance({admin,children,page='overview'}) {
     <header className="reg-head">
       <div><div className="reg-label">{admin?'School':'Teacher'} / {new Date().toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'long',timeZone:'Asia/Kolkata'})}</div>
         <h1>{titles[page]}</h1></div>
-      {admin ? <Link className="reg-btn solid" to="/admin/classes"><Users size={16}/>Class teachers</Link> :
-        <Link className="reg-btn solid" to={base+'/mark'}><NotebookPen size={16}/>Mark day</Link>}
+      <div className="reg-actions">
+        {admin && <Link className="reg-btn" to="/admin/classes"><Users size={16}/>Class teachers</Link>}
+        <Link className="reg-btn solid" to={base+'/mark'}><NotebookPen size={16}/>Mark day</Link>
+      </div>
     </header>
     {register ? <Register key={page} progress={page==='progress'} canLeave={canLeave} setDirty={setDirty} base={base}/> : children}
     {page==='overview' && <div className="att-next">{tasks.map(([Icon,path,title,hint])=>
@@ -69,7 +71,7 @@ function Register({canLeave,setDirty,progress,base}) {
       {active && <Link className="reg-btn" to={base+(progress?'/lectures':'/progress')+'?section='+active.sectionId}>{progress?'Mark lectures':'View progress'}<ChevronRight size={15}/></Link>}
     </div>
     {active ? <Section progress={progress} key={active.sectionId} id={active.sectionId} canLeave={canLeave} setDirty={setDirty}/> :
-      <p>No sections with active subjects available. Check the session and teacher assignments.</p>}
+      <p>No subjects are assigned for this session. Check with your admin.</p>}
   </>;
 }
 

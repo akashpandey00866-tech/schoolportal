@@ -258,7 +258,7 @@ export default function AdminAttendanceHistory() {
   };
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return 'â€”';
+    if (!dateStr) return '—';
     try {
       return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -270,7 +270,7 @@ export default function AdminAttendanceHistory() {
   };
 
   const formatDateTime = (dateStr) => {
-    if (!dateStr) return 'â€”';
+    if (!dateStr) return '—';
     try {
       return new Date(dateStr).toLocaleString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -308,22 +308,22 @@ export default function AdminAttendanceHistory() {
               <tr key={a.id} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                 <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatDate(a.date)}</td>
                 <td className="px-4 py-3">
-                  <p className="font-medium text-slate-800 dark:text-slate-200">{a.className || a.classId}</p>
-                  <p className="text-[10px] text-slate-400">{a.sectionName || a.sectionId || 'â€”'}</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{a.className || a.classId?.name || 'Class unavailable'}</p>
+                  <p className="text-[10px] text-slate-400">{a.sectionName || a.sectionId?.name || (a.sectionId ? 'Section unavailable' : 'No section')}</p>
                 </td>
                 <td className="px-4 py-3">
                   <p className="font-medium text-slate-800 dark:text-slate-200">{a.studentName || 'Unknown'}</p>
                   <p className="text-[10px] text-slate-400">{a.enrollmentNumber || a.studentEnrollment || a.studentId}</p>
                 </td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{a.enrollmentNumber || a.studentEnrollment || 'â€”'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{a.enrollmentNumber || a.studentEnrollment || '—'}</td>
                 <td className="px-4 py-3">
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${STATUS_COLORS[a.status] || 'bg-slate-100 text-slate-600'}`}>
                     {a.status}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px] max-w-xs truncate">{a.remarks || 'â€”'}</td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.markedByName || a.markedByEmail || 'â€”'}</td>
-                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.createdAt ? formatDateTime(a.createdAt) : 'â€”'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px] max-w-xs truncate">{a.remarks || '—'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.markedByName || a.markedByEmail || '—'}</td>
+                <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-[10px]">{a.createdAt ? formatDateTime(a.createdAt) : '—'}</td>
                 <td className="px-4 py-3">
                   <button
                     onClick={() => {
@@ -689,8 +689,8 @@ export default function AdminAttendanceHistory() {
                             <td className="px-3 py-2">{a.date}</td>
                             <td className="px-3 py-2">{a.studentName}</td>
                             <td className="px-3 py-2 text-slate-400">{a.studentEnrollment}</td>
-                            <td className="px-3 py-2">{a.className || a.classId} / {a.sectionName || a.sectionId}</td>
-                            <td className="px-3 py-2 text-slate-400 text-[10px]">{a.remarks || 'â€”'}</td>
+                            <td className="px-3 py-2">{a.className || a.classId?.name || 'Class unavailable'} / {a.sectionName || a.sectionId?.name || (a.sectionId ? 'Section unavailable' : 'No section')}</td>
+                            <td className="px-3 py-2 text-slate-400 text-[10px]">{a.remarks || '—'}</td>
                           </tr>
                         ))}
                       </tbody>

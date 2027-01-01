@@ -72,7 +72,7 @@ async function authenticate(req, res, next) {
         });
       }
       try {
-        decodedToken = jwt.verify(token, config.jwtSecret);
+        decodedToken = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
       } catch (jwtErr) {
         return res.status(401).json({
           success: false,
@@ -90,6 +90,9 @@ async function authenticate(req, res, next) {
     }
 
     const uid = decodedToken.uid || decodedToken.sub;
+    if (typeof uid !== 'string' || !uid.trim() || !Number.isFinite(decodedToken.exp)) {
+      return res.status(401).json({success:false,message:'Invalid session.',errorCode:'AUTH_TOKEN_INVALID'});
+    }
     const email = (decodedToken.email || '').toLowerCase().trim();
     const isOwnerEmail = Boolean(
       email &&
@@ -221,6 +224,9 @@ async function authenticate(req, res, next) {
       });
     }
 
+    if (isUsingLiveFirebase() && userData.firebaseUid && userData.firebaseUid !== uid) {
+      return res.status(403).json({success:false,message:'Sign in with the linked school account.',errorCode:'ACCOUNT_LINK_MISMATCH'});
+    }
     if (userData.isActive === false) {
       return res.status(403).json({
         success: false,
@@ -251,7 +257,7 @@ async function authenticate(req, res, next) {
 
     return next();
   } catch (error) {
-    console.error('[Auth Middleware Error]:', error);
+    console.error('[Auth Middleware Error]', error.name);
     return res.status(500).json({
       success: false,
       message: 'Internal authentication error.',

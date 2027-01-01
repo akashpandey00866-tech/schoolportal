@@ -206,7 +206,7 @@ export default function App() {
                   <Route path="progress" element={<AdminAttendanceDashboard page="progress" />} />
                   <Route path="classes" element={<AdminAttendanceDashboard page="classes" />} />
                   <Route path="analytics" element={<AdminAttendanceDashboard page="analytics" />} />
-                  <Route path="mark" element={<Navigate to="/admin/attendance/lectures" replace />} />
+                  <Route path="mark" element={<TeacherAttendanceMark />} />
                   <Route path="history" element={<AdminAttendanceHistory />} />
                   <Route path="reports" element={<AdminAttendanceReports />} />
                 </Route>

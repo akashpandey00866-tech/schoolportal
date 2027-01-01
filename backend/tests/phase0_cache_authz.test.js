@@ -281,23 +281,23 @@ describe('Phase 0 cache isolation and route authorization', () => {
     assert.ok(body.data.every((fee) => String(fee.studentId) === 'std_002'));
   });
 
-  test('teachers may access all attendance while student membership remains enforced', async () => {
+  test('teacher attendance is limited to assigned classes and sections', async () => {
     const listRes = await request('/api/attendance', { token: teacherToken });
     assert.strictEqual(listRes.status, 200);
     const list = await listRes.json();
     assert.ok(list.data.length > 0, 'assigned attendance should remain accessible');
-    assert.ok(list.data.some((row) => row.id === 'phase0_other_section'));
-    assert.ok(list.data.some((row) => row.id === 'phase0_other_class'));
+    assert.ok(!list.data.some((row) => row.id === 'phase0_other_section'));
+    assert.ok(!list.data.some((row) => row.id === 'phase0_other_class'));
 
     const wrongSection = await request('/api/attendance?classId=class_10&sectionId=sec_10_B', { token: teacherToken });
-    assert.strictEqual(wrongSection.status, 200);
+    assert.strictEqual(wrongSection.status, 403);
     const wrongClass = await request('/api/attendance?classId=class_other', { token: teacherToken });
-    assert.strictEqual(wrongClass.status, 200);
+    assert.strictEqual(wrongClass.status, 403);
 
     const history = await request('/api/attendance/history?classId=class_10&sectionId=sec_10_B&date=2026-01-05', { token: teacherToken });
-    assert.strictEqual(history.status, 200);
+    assert.strictEqual(history.status, 403);
     const report = await request('/api/attendance/reports?type=daily&classId=class_10&sectionId=sec_10_B&fromDate=2026-01-01&toDate=2026-01-31', { token: teacherToken });
-    assert.strictEqual(report.status, 200);
+    assert.strictEqual(report.status, 403);
     const write = await request('/api/attendance', {
       token: teacherToken,
       method: 'POST',
@@ -305,9 +305,9 @@ describe('Phase 0 cache isolation and route authorization', () => {
     });
     assert.strictEqual(write.status, 403);
     const valid = await request('/api/attendance', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'PRESENT' }] } });
-    assert.equal(valid.status, 200);
+    assert.equal(valid.status, 403);
     const update = await request('/api/attendance', { token: teacherToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'ABSENT', remarks: 'Updated by teacher' }] } });
-    assert.equal(update.status, 200);
+    assert.equal(update.status, 403);
     const studentWrite = await request('/api/attendance', { token: studentToken, method: 'POST', body: { classId: 'class_10', sectionId: 'sec_10_B', date: '2026-01-06', records: [{ studentId: 'other_section_student', status: 'PRESENT' }] } });
     assert.equal(studentWrite.status, 403);
   });
@@ -326,7 +326,7 @@ describe('Phase 0 cache isolation and route authorization', () => {
     assert.ok(filtered.data.every(entry => entry.status === 'ABSENT'));
   });
 
-  test('teacher attendance export includes other classes and sections', async () => {
+  test('teacher attendance export excludes other classes and sections', async () => {
     const res = await request('/api/attendance/export/excel', { token: teacherToken });
     assert.strictEqual(res.status, 200);
     const workbook = new ExcelJS.Workbook();
@@ -337,6 +337,6 @@ describe('Phase 0 cache isolation and route authorization', () => {
       if (rowNumber > 1) exported.push({ classId: row.getCell(2).value, sectionId: row.getCell(3).value });
     });
     assert.ok(exported.length > 0);
-    assert.ok(exported.some((row) => row.classId === 'class_10' && row.sectionId === 'sec_10_B'));
+    assert.ok(exported.every((row) => row.classId === 'class_10' && row.sectionId === 'sec_10_A'));
   });
 });
