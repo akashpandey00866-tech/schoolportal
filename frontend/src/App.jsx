@@ -19,7 +19,8 @@ import './components/erp/mobile-layout.css';
 const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const OwnerSetupPage = lazy(() => import('./pages/auth/OwnerSetupPage'));
 const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
-import LandingPage from './pages/LandingPage';
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const Operations = lazy(() => import('./pages/admin/Operations'));
 
 // Public Pages
 const AboutPage = lazy(() => import('./pages/public/AboutPage'));
@@ -199,6 +200,7 @@ export default function App() {
                 <Route path="public-website" element={<PublicWebsiteManagement />} />
                 <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
+                <Route path="operations" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><Operations /></ProtectedRoute>} />
                 <Route path="activity" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><ActivityPage /></ProtectedRoute>} />
                 <Route path="attendance" element={<AttendanceLayout role="admin"/>}>
                   <Route index element={<AdminAttendanceDashboard />} />

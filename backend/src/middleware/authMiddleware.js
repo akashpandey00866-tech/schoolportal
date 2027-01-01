@@ -103,7 +103,10 @@ async function authenticate(req, res, next) {
     let userData = null;
 
     if (isMongoConnected()) {
-      let mongoUser = await User.findOne({ firebaseUid: uid });
+      // Linked accounts are read-only here. Keep hydrated documents for
+      // owner upgrades and first-time email linking, both of which save.
+      const linked = User.findOne({ firebaseUid: uid });
+      let mongoUser = await (isOwnerEmail ? linked : linked.lean());
       if (!mongoUser && email) {
         // A verified Firebase identity may be linked by UID without changing
         // existing behavior. Email-based first-time linking is different:
@@ -171,7 +174,7 @@ async function authenticate(req, res, next) {
         await mongoUser.save();
       }
 
-      userData = mongoUser.toJSON();
+      userData = mongoUser.toJSON ? mongoUser.toJSON() : { ...mongoUser, id:String(mongoUser._id) };
       userData._id = mongoUser._id;
     } else if (config.nodeEnv === 'test' || config.nodeEnv === 'development') {
       // Local fallback for test and development when MongoDB is not connected
@@ -255,6 +258,10 @@ async function authenticate(req, res, next) {
       permissions: userData.permissions || [],
     };
 
+    if (isMongoConnected() && req.user._id) {
+      const active = await require('../services/deviceSessions').checkSession(req, decodedToken, token, isUsingLiveFirebase());
+      if (!active) return res.status(401).json({ success:false, message:'Session ended. Sign in again.' });
+    }
     return next();
   } catch (error) {
     console.error('[Auth Middleware Error]', error.name);

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { getPortalFromPath, getAllowedPortals } from './erp/portalRoutes';
 import ThemeToggle from './ThemeToggle';
 import {
+  MonitorSmartphone,
   GraduationCap,
   LogOut,
   ChevronDown,
@@ -24,6 +25,7 @@ const PORTALS = {
 };
 
 export default function Navbar({ settings, onToggleSidebar, hideNavigation = false }) {
+  const [devices,setDevices] = useState(false);
   const { user, activePortal, switchPortal, logout } = useAuth();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -185,6 +187,10 @@ export default function Navbar({ settings, onToggleSidebar, hideNavigation = fal
         )}
 
         <ThemeToggle />
+        <button className="erp-icon-btn" type="button" aria-label="Signed-in devices" title="Signed-in devices" onClick={()=>setDevices(true)}>
+          <MonitorSmartphone className="h-4 w-4"/>
+        </button>
+        {devices && <React.Suspense fallback={null}><Devices close={()=>setDevices(false)}/></React.Suspense>}
 
         <div
           className="mx-1 hidden h-7 w-px sm:block"
@@ -223,3 +229,5 @@ export default function Navbar({ settings, onToggleSidebar, hideNavigation = fal
     </header>
   );
 }
+
+const Devices = React.lazy(()=>import('./Devices'));

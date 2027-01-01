@@ -7,6 +7,7 @@ import '../../components/register.css';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { ATTENDANCE_STATUSES } from '../../constants/attendanceStatuses';
+import { dayScope, readDayDraft, saveDayDraft, clearDayDraft } from '../../utils/dayDraft.mjs';
 const STATUS_SHORTCUTS = [
   { key: 'p', value: 'PRESENT' },
   { key: 'a', value: 'ABSENT' },
@@ -46,6 +47,25 @@ export default function TeacherAttendanceMark() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   useRegisterWarning(hasUnsavedChanges && !saving && !showExisting);
   const loadSequence = useRef(0);
+  const [offline,setOffline] = useState(!navigator.onLine);
+  const [draftState,setDraftState] = useState('');
+  const scope = dayScope(user,filters);
+  const loadedScope = useRef(null);
+  useEffect(()=>{
+    const update = () => setOffline(!navigator.onLine);
+    window.addEventListener('online',update);
+    window.addEventListener('offline',update);
+    return ()=>{
+      window.removeEventListener('online',update);
+      window.removeEventListener('offline',update);
+    };
+  },[]);
+  useEffect(()=>{
+    if (!hasUnsavedChanges || !scope || loadedScope.current!==scope || !students.length || showExisting || sessionConflict) return;
+    setDraftState(saveDayDraft(scope,attendance)
+      ? 'Marks saved in this tab for up to 8 hours. Notes stay on this page. Review and submit online.'
+      : 'Keep this page open. Your browser could not save a draft.');
+  },[scope,hasUnsavedChanges,attendance,students,showExisting,sessionConflict]);
 
   useEffect(() => {
     loadReferenceData();
@@ -89,6 +109,8 @@ export default function TeacherAttendanceMark() {
   };
   const loadStudents = async (classId, sectionId, date, sessionId) => {
     const sequence = ++loadSequence.current;
+    loadedScope.current = null;
+    setDraftState('');
     setLoading(true);
     setNote(null);
     setShowExisting(false);
@@ -127,7 +149,16 @@ export default function TeacherAttendanceMark() {
         initialAttendance[id] = r.status;
         initialRemarks[id] = r.remarks || '';
       });
-      setAttendance(initialAttendance);
+      loadedScope.current = scope;
+      if (existing) clearDayDraft(scope);
+      const draft = !existing && readDayDraft(scope,students,ATTENDANCE_STATUSES.map(s=>s.value));
+      if (draft && window.confirm('Restore unsent marks for this section and date? Review all marks before submitting.')) {
+        setAttendance(draft);
+        setHasUnsavedChanges(true);
+      } else {
+        if (draft) clearDayDraft(scope);
+        setAttendance(initialAttendance);
+      }
       setRemarks(initialRemarks);
       setShowExisting(Boolean(existing));
       setSessionConflict(conflict);
@@ -164,6 +195,7 @@ export default function TeacherAttendanceMark() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!navigator.onLine) return setError('Reconnect before submitting.');
     if (showExisting || saving || sessionConflict || !filters.sessionId) return;
     if (!filters.classId || !filters.sectionId || !filters.date) {
       setError('Please select class, section, and date.');
@@ -200,6 +232,8 @@ export default function TeacherAttendanceMark() {
       });
       if (res.data.success) {
         queryClient.invalidateQueries({ queryKey: ['attendance'] });
+        clearDayDraft(scope);
+        setDraftState('');
         setSuccess('General attendance saved. The register is now locked.');
         setHasUnsavedChanges(false);
         setShowExisting(true);
@@ -231,7 +265,7 @@ export default function TeacherAttendanceMark() {
   const visible=students.filter(s=>(!statusFilter || getStudentAttendance(s.id)===statusFilter) &&
     [s.fullName,s.rollNumber,s.enrollmentNumber].some(v=>String(v || '').toLowerCase().includes(searchQuery.trim().toLowerCase())));
   const count=status=>students.filter(s=>getStudentAttendance(s.id)===status).length;
-  const discard=()=>!hasUnsavedChanges || window.confirm('Discard changes to this register?');
+  const discard=()=>{ if(hasUnsavedChanges && !window.confirm('Discard changes to this register?')) return false; clearDayDraft(scope); return true; };
   return <div className="reg-page att-page reg-mark-page">
     <header className="reg-head">
       <div><div className="reg-label">{admin?'Admin':'Class teacher'} / {register?.sessionName}</div><h1>Full-day attendance</h1></div>
@@ -240,18 +274,19 @@ export default function TeacherAttendanceMark() {
         <Link className="reg-btn" to={base+'/lectures'}><NotebookPen size={16}/>Lectures</Link>
       </div>
     </header>
+    {(offline || draftState) && <div className="att-banner" role="status">{offline && 'Offline. Keep this register open. '} {draftState}</div>}
     {error && <div className="att-banner" role="alert">{error}</div>}
     {success && <div className="att-banner" role="status">{success}</div>}
     <form className="att-page" onSubmit={handleSubmit}>
       <section className="reg-card reg-setup">
         <div className="reg-fields">
-          <label className="att-field">Class and section<select disabled={saving} value={filters.sectionId} onChange={e=>{
+          <label className="att-field">Class and section<select disabled={saving || offline} value={filters.sectionId} onChange={e=>{
             if (!discard()) return;
             setError('');
             const option=options.find(o=>o.sectionId===e.target.value);
             setFilters(f=>({...f,sessionId:register.sessionId,classId:option.classId,sectionId:option.sectionId}));
           }}>{!selected && <option value="" disabled>Select section</option>}{options.map(o=><option key={o.sectionId} value={o.sectionId}>{o.label}</option>)}</select></label>
-          <label className="att-field">Date<input type="date" disabled={saving} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
+          <label className="att-field">Date<input type="date" disabled={saving || offline} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
             min={register?.start || undefined} max={register?.end && register.end<register.today ? register.end : register?.today} required/></label>
         </div>
         {selected && <details><summary>{selected.subjects.length} {selected.subjects.length===1?'subject':'subjects'} &middot; {showExisting?'Day locked':'One submission only'}</summary>
@@ -305,9 +340,9 @@ export default function TeacherAttendanceMark() {
       <footer className="reg-card reg-footer">
         <span>{selected?.label} &middot; {students.length} students</span>
         <div className="reg-actions">
-          {!showExisting && <button type="button" className="reg-btn" disabled={saving || !selected || !filters.date} onClick={()=>discard() && loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId)}><RotateCcw size={15}/>Reset</button>}
-          <button className="reg-btn solid" disabled={locked || !selected || !filters.date || !students.length} type="submit">
-            {showExisting ? <><Lock size={16}/>Day locked</> : saving?'Saving...':'Submit full day'}
+          {!showExisting && <button type="button" className="reg-btn" disabled={offline || saving || !selected || !filters.date} onClick={()=>{if(discard()){clearDayDraft(scope);loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId);}}}><RotateCcw size={15}/>Reset</button>}
+          <button className="reg-btn solid" disabled={offline || locked || !selected || !filters.date || !students.length} type="submit">
+            {showExisting ? <><Lock size={16}/>Day locked</> : offline?'Reconnect to submit':saving?'Saving...':'Submit full day'}
           </button>
         </div>
       </footer>

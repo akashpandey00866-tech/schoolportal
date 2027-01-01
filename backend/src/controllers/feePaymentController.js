@@ -399,16 +399,18 @@ async function getAllFeePayments(req, res) {
         }
       }
       
-      const totalDocs = await FeePayment.countDocuments(filter);
-      let docs = await FeePayment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
+      const [totalDocs, docs] = await Promise.all([
+        FeePayment.countDocuments(filter),
+        FeePayment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+      ]);
       let records = docs.map((d) => d.toJSON());
 
       // Populate class and section names
       const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
       const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
       const [classes, sections] = await Promise.all([
-        Class.find({ _id: { $in: classIds } }).select('name'),
-        Section.find({ _id: { $in: sectionIds } }).select('name classId')
+        classIds.length ? Class.find({ _id: { $in: classIds } }).select('name').lean() : [],
+        sectionIds.length ? Section.find({ _id: { $in: sectionIds } }).select('name').lean() : []
       ]);
       const classMap = new Map(classes.map(c => [String(c._id), c.name]));
       const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));

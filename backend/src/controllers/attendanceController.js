@@ -240,7 +240,6 @@ async function getTeacherDashboardStats(req, res) {
 
     const today = new Date().toISOString().split('T')[0];
     const classIds = [...new Set(assignedClasses.map(ac => ac.classId).filter(Boolean))];
-    const sectionIds = assignedClasses.map(ac => ac.sectionId).filter(Boolean);
 
     let totalStudents = 0;
     let todayAttendance = null;
@@ -253,19 +252,15 @@ async function getTeacherDashboardStats(req, res) {
       const Student = require('../models/Student');
       const Attendance = require('../models/Attendance');
 
-      // Total students in assigned classes/sections
-      const students = await Student.find({
-        classId: { $in: classIds },
-        status: 'active',
-      });
       const scope = { assignments: assignedClasses };
+      const [students, daily] = await Promise.all([
+        Student.find({ classId: { $in: classIds }, status: 'active' })
+          .select('classId sectionId -_id').lean(),
+        Attendance.find({ classId: { $in: classIds }, date: today })
+          .select('classId sectionId date records.status').lean(),
+      ]);
       totalStudents = students.filter(student => matchesTeacherAttendanceScope(student, scope)).length;
-
-      // Today's attendance for assigned classes
-      const todayAttendanceRecords = (await Attendance.find({
-        classId: { $in: classIds },
-        date: today,
-      }).select('classId sectionId date records.status').lean()).filter(record => matchesTeacherAttendanceScope(record, scope));
+      const todayAttendanceRecords = daily.filter(record => matchesTeacherAttendanceScope(record, scope));
 
       if (todayAttendanceRecords.length > 0) {
         todayAttendance = todayAttendanceRecords;

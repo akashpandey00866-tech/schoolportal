@@ -5,6 +5,17 @@
  */
 
 const cache = new Map();
+let generation = 0;
+// Only for identical, already-authorized reads. Never retain settled values.
+const pendingReads = new Map();
+function sharePendingRead(key, load) {
+  if (pendingReads.has(key)) return pendingReads.get(key);
+  const pending = Promise.resolve().then(load).finally(() => {
+    if (pendingReads.get(key) === pending) pendingReads.delete(key);
+  });
+  pendingReads.set(key, pending);
+  return pending;
+}
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes default TTL
 const MAX_CACHE_SIZE = 1000; // Maximum number of cached entries
 const MAX_PATTERN_LENGTH = 200;
@@ -126,6 +137,8 @@ function invalidateRoleCache(role) {
 }
 
 function clearCache() {
+  generation++;
+  pendingReads.clear();
   cache.clear();
 }
 
@@ -155,6 +168,7 @@ function responseCacheMiddleware(options = {}) {
       return next();
     }
 
+    const startedAt = generation;
     const cacheKey = keyGenerator(req);
     const cachedData = getCachedResponse(cacheKey);
 
@@ -169,7 +183,7 @@ function responseCacheMiddleware(options = {}) {
     // Override json to cache response
     res.json = (data) => {
       // Only cache successful responses
-      if (res.statusCode >= 200 && res.statusCode < 300 && data?.success !== false) {
+      if (startedAt === generation && res.statusCode >= 200 && res.statusCode < 300 && data?.success !== false) {
         setCachedResponse(cacheKey, data, ttl, req.user?.role || 'anonymous', req.user?._id || 'none');
       }
       return originalJson(data);
@@ -180,6 +194,7 @@ function responseCacheMiddleware(options = {}) {
 }
 
 module.exports = {
+  sharePendingRead,
   responseCacheMiddleware,
   invalidateCache,
   invalidateUserCache,

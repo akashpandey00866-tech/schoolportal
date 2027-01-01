@@ -68,7 +68,7 @@ export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
     { name: 'School Profile & Website Settings', path: '/admin/school-profile', icon: Building2 },
     { name: 'Public Website', path: '/admin/public-website', icon: FileText },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: History },
-    ...(isSuperAdmin ? [{ name: 'Activity & IP Controls', path: '/admin/activity', icon: ShieldCheck }] : []),
+    ...(isSuperAdmin ? [{ name: 'System health', path: '/admin/operations', icon: BarChart3 }, { name: 'Activity & IP Controls', path: '/admin/activity', icon: ShieldCheck }] : []),
     { group: 'Attendance management' },
     { name: 'Attendance Dashboard', path: '/admin/attendance', icon: Calendar },
     { name: 'Attendance History', path: '/admin/attendance/history', icon: History },

@@ -1,3 +1,4 @@
+import { clearDayDraft } from '../attendance/utils/dayDraft.mjs';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
   signInWithEmailAndPassword,
@@ -136,6 +137,7 @@ export function AuthProvider({ children }) {
   }, [token]);
 
   const clearSessionState = async () => {
+    clearDayDraft();
     await queryClient.cancelQueries();
     queryClient.clear();
     if (isFirebaseConfigured && firebaseAuth?.currentUser) {

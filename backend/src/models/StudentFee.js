@@ -71,4 +71,10 @@ studentFeeSchema.index({ studentId: 1, status: 1 });
 studentFeeSchema.index({ sessionId: 1, classId: 1, status: 1 });
 studentFeeSchema.index({ classId: 1, sectionId: 1, sessionId: 1, status: 1 });
 
+// Support both branches of the student history lookup in newest-first order.
+studentFeeSchema.index({ studentId: 1, createdAt: -1 });
+studentFeeSchema.index({ legacyStudentId: 1, createdAt: -1 }, {
+  partialFilterExpression: { legacyStudentId: { $type: 'string' } },
+});
+
 module.exports = mongoose.model('StudentFee', studentFeeSchema);

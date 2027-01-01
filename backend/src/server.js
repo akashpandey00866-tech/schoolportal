@@ -3,6 +3,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const config = require('./config/env');
+const operations = require('./services/operations');
 
 const { connectMongoDB, getDatabaseStatus, isMongoConnected } = require('./config/database');
 const { isUsingLiveFirebase } = require('./config/firebase');
@@ -50,6 +51,7 @@ app.use(helmet({
 
 // Fail safe for every API route. Curated public GET handlers below explicitly
 // replace this with a short public cache policy; everything else is no-store.
+app.use('/api', operations.measure);
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
@@ -239,12 +241,16 @@ app.use('/api', (req, res, next) => {
   return next();
 });
 
+// Only compress curated public responses. Keep private and token responses out.
+const compressPublic = require('compression')({ threshold: 2048, level: 3 });
 function curatedPublicCache(req, res, next) {
   if (req.method !== 'GET') return next();
   res.set('Cache-Control', 'public, max-age=300');
-  return longCacheMiddleware(req, res, next);
+  return compressPublic(req, res, () => longCacheMiddleware(req, res, next));
 }
 
+app.get('/api/operations', require('./middleware/authMiddleware'),
+  require('./middleware/roleMiddleware').requireSuperAdmin, operations.health);
 registerApiRoutes(app, { admissionLimiter, curatedPublicCache });
 
 // 404 handler
@@ -280,15 +286,12 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, () => {
+    if (mongoOk) require('./services/scheduledBackup').start();
     console.log(`====================================================`);
     console.log(` SCHOOL PORTAL BACKEND SERVICE ACTIVE`);
     console.log(` Port: ${PORT}`);
-    console.log(` Owner / Super Admin: ${config.ownerEmail}`);
     console.log(` Environment: ${config.nodeEnv}`);
     console.log(` MongoDB: ${mongoOk ? 'CONNECTED' : config.mongodb.uri ? 'CONFIGURED BUT UNAVAILABLE' : 'LOCAL FALLBACK (NO URI)'}`);
-    if (mongoOk) {
-      console.log(` Database: ${config.mongodb.dbName}`);
-    }
     console.log(` Firebase: ${isUsingLiveFirebase() ? 'LIVE' : 'JWT FALLBACK'}`);
     console.log(` Razorpay: ${config.razorpay.keyId ? 'CONFIGURED' : 'NOT CONFIGURED'}`);
     console.log(` Health: http://localhost:${PORT}/api/health`);

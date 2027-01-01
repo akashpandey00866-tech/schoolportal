@@ -26,13 +26,24 @@ async function staffOptions(user, session, fullDay = false) {
     Section.find({isActive:true}).select('name classId classTeacherId isActive').sort({name:1}).lean(),
     Subject.find({isActive:true,sessionId:{$in:[session._id,null]}}).select('name classId isActive').sort({name:1}).lean(),
   ]);
+  const byClass = rows => {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = String(row.classId);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    return groups;
+  };
+  const sectionsByClass = byClass(sections);
+  const subjectsByClass = byClass(subjects);
   const options = [];
   for (const cls of classes) {
     const classId = String(cls._id);
-    for (const section of sections.filter(s => String(s.classId) === classId)) {
+    for (const section of sectionsByClass.get(classId) || []) {
       const isClassTeacher = Boolean(teacher && String(section.classTeacherId)===String(teacher._id));
       if (fullDay && !admin && !isClassTeacher) continue;
-      const available = subjects.filter(s => String(s.classId) === classId &&
+      const available = (subjectsByClass.get(classId) || []).filter(s =>
         (admin || fullDay || allowedSubject(teacher,section,s)));
       if (available.length) options.push({
         isClassTeacher,

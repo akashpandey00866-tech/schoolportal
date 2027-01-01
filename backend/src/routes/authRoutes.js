@@ -34,6 +34,9 @@ router.post('/forgot-password/send-link', sendLinkLimiter, authController.sendRe
 router.post('/forgot-password/reset-with-link', passwordSubmitLimiter, authController.resetPasswordWithLink);
 
 // Protected Firebase / JWT Session Routes
+const devices = require('../services/deviceSessions');
+router.get('/devices', authenticate, devices.list);
+router.delete('/devices/:id', authenticate, devices.remove);
 router.post('/session', authenticate, authController.createFirebaseSession);
 router.post('/logout', authenticate, authController.logout);
 router.get('/me', authenticate, authController.getCurrentUser);

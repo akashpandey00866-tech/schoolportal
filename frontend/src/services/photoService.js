@@ -37,7 +37,7 @@ export { validatePhotoFile };
  * @returns {Promise<{ downloadURL: string, path: string, publicId: string }>}
  */
 export async function uploadProfilePhoto(file, userId, role, onProgress) {
-  if (!isFirebaseConfigured || !window.firebaseStorage) {
+  if (!isFirebaseConfigured || !firebaseStorage) {
     throw new Error('Firebase Storage is not configured');
   }
 
@@ -46,11 +46,13 @@ export async function uploadProfilePhoto(file, userId, role, onProgress) {
     throw new Error(validation.error);
   }
 
-  const path = generatePhotoPath(window.currentUser?.id || userId, role, file.name);
-  const storageRef = ref(window.firebaseStorage, path);
+  const optimizer = await import('./smallerPhoto.mjs').catch(()=>null);
+  if (optimizer) file = await optimizer.smallerPhoto(file);
+  const path = generatePhotoPath(userId, role, file.name);
+  const storageRef = ref(firebaseStorage, path);
 
   return new Promise((resolve, reject) => {
-    const uploadTask = uploadBytesResumable(ref(window.firebaseStorage, path), file);
+    const uploadTask = uploadBytesResumable(storageRef, file);
 
     uploadTask.on('state_changed',
       (snapshot) => {
@@ -88,7 +90,7 @@ export async function uploadProfilePhoto(file, userId, role, onProgress) {
  * @returns {Promise<boolean>}
  */
 export async function deleteProfilePhoto(photoPath) {
-  if (!isFirebaseConfigured || !window.firebaseStorage) {
+  if (!isFirebaseConfigured || !firebaseStorage) {
     console.warn('[PhotoService] Firebase Storage not configured, skipping delete');
     return false;
   }
@@ -96,7 +98,7 @@ export async function deleteProfilePhoto(photoPath) {
   if (!photoPath) return false;
 
   try {
-    const photoRef = ref(window.firebaseStorage, photoPath);
+    const photoRef = ref(firebaseStorage, photoPath);
     await deleteObject(photoRef);
     return true;
   } catch (error) {

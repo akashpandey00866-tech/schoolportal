@@ -81,20 +81,27 @@ feePaymentSchema.index({ paymentMethod: 1, paymentDate: -1 });
 feePaymentSchema.index({ collectedBy: 1, paymentDate: -1 });
 feePaymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
-// Unique index on transactionId for non-cancelled payments only (allows cancelled duplicates for audit trail)
+// Partial indexes support positive predicates. Keep every non-reversed
+// schema status covered, including new ones added later.
 feePaymentSchema.index(
   { transactionId: 1 },
-  { unique: true, partialFilterExpression: { status: { $nin: ['CANCELLED', 'REFUNDED'] } } }
+  { unique: true, partialFilterExpression: { status: { $in: feePaymentSchema.path('status').enumValues.filter(value => !['CANCELLED', 'REFUNDED'].includes(value)) } } }
 );
 
 // Partial unique indexes for Razorpay IDs - only enforce uniqueness for non-null, non-empty values
 feePaymentSchema.index(
   { razorpayOrderId: 1 },
-  { unique: true, partialFilterExpression: { razorpayOrderId: { $exists: true, $ne: null, $ne: '' } } }
+  { unique: true, partialFilterExpression: { razorpayOrderId: { $type: 'string', $gt: '' } } }
 );
 feePaymentSchema.index(
   { razorpayPaymentId: 1 },
-  { unique: true, partialFilterExpression: { razorpayPaymentId: { $exists: true, $ne: null, $ne: '' } } }
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string', $gt: '' } } }
 );
+
+// Support both branches of the student history lookup in newest-first order.
+feePaymentSchema.index({ studentId: 1, createdAt: -1 });
+feePaymentSchema.index({ legacyStudentId: 1, createdAt: -1 }, {
+  partialFilterExpression: { legacyStudentId: { $type: 'string' } },
+});
 
 module.exports = mongoose.model('FeePayment', feePaymentSchema);

@@ -1201,6 +1201,7 @@ async function getCurrentUser(req, res) {
 
 async function logout(req, res) {
   try {
+    if (req.deviceSession) await require('../services/deviceSessions').revoke(req, req.deviceSession);
     if (!isUsingLiveFirebase()) {
       const authHeader = req.headers.authorization || '';
       const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';

@@ -22,7 +22,7 @@ async function getTeacherAssignments(user) {
     const snap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
     return snap.exists ? (snap.data().assignedClasses || []) : [];
   }
-  const t = await Teacher.findById(user.teacherId);
+  const t = await Teacher.findById(user.teacherId).select('assignedClasses').lean();
   return t?.assignedClasses || [];
 }
 const scopeId = (value) => value == null ? '' : String(value._id || value.id || value);
@@ -68,7 +68,13 @@ async function getStudents(req, res) {
     if (sessionId) filter.sessionId = sessionId;
     if (status) filter.status = status;
 
-    const docs = await Student.find(filter).populate('classId sectionId sessionId');
+    // Existing unpaged rosters still return every student in roll order.
+    // Scope and sort before paging so totals cannot expose other sections.
+    const paged = req.query.page !== undefined || req.query.limit !== undefined;
+    const query = Student.find(filter);
+    const docs = paged
+      ? await query.select('classId sectionId fullName email enrollmentNumber rollNumber')
+      : await query.populate('classId sectionId sessionId');
     let students = docs.map((d) => d.toJSON());
     if (teacherAssignments) students = students.filter((student) => matchesAssignment(teacherAssignments, student));
 
@@ -90,6 +96,19 @@ async function getStudents(req, res) {
       return (a.fullName || '').localeCompare(b.fullName || '');
     });
 
+    if (paged) {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+      const total = students.length;
+      const ids = students.slice((page - 1) * limit, page * limit).map(s => s.id);
+      const rows = ids.length ? await Student.find({ ...filter, _id: { $in: ids } })
+        .populate('classId sectionId sessionId') : [];
+      const byId = new Map(rows.map(row => [String(row._id), row.toJSON()]));
+      const data = ids.map(id => byId.get(id)).filter(row =>
+        row && (!teacherAssignments || matchesAssignment(teacherAssignments, row)));
+      return res.json({ success: true, count: data.length, data,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+    }
     return res.json({ success: true, count: students.length, data: students });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
@@ -123,11 +142,20 @@ async function getMyProfile(req, res) {
 
     let student = null;
     if (req.user.studentId) {
-      student = await Student.findById(req.user.studentId)
-        .populate('classId', 'name gradeLevel')
-        .populate('sectionId', 'name')
-        .populate('sessionId', 'name')
-        .lean();
+      // One round trip for the profile and its three display labels.
+      const joins = [
+        ['classId', ClassModel, { name:1, gradeLevel:1 }],
+        ['sectionId', Section, { name:1 }],
+        ['sessionId', AcademicSession, { name:1 }],
+      ].flatMap(([field, model, fields]) => [
+        { $lookup:{ from:model.collection.name, localField:field, foreignField:'_id',
+          pipeline:[{ $project:fields }], as:field } },
+        { $set:{ [field]:{ $ifNull:[{ $arrayElemAt:['$'+field,0] },null] } } },
+      ]);
+      [student] = await Student.aggregate([
+        { $match:{ _id:Student.schema.path('_id').cast(req.user.studentId) } },
+        ...joins,
+      ]);
     }
     if (!student) {
       student = await Student.findOne({ $or: fallbackOr })

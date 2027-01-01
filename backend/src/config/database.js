@@ -34,7 +34,18 @@ function attachConnectionListeners() {
   });
 }
 
-async function connectMongoDB(uriOverride = null) {
+// Share only simultaneous attempts to open the configured pool. Explicit
+// overrides still go through the isolated test database checks below.
+let openingPool;
+function connectMongoDB(uriOverride = null) {
+  if (uriOverride) return openMongoDB(uriOverride);
+  if (!openingPool) {
+    openingPool = openMongoDB().finally(() => { openingPool = undefined; });
+  }
+  return openingPool;
+}
+
+async function openMongoDB(uriOverride = null) {
   const uri = uriOverride || config.mongodb.uri;
   if (!uri) {
     connectionState = {

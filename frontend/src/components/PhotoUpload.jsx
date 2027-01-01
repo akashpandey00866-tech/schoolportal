@@ -34,6 +34,13 @@ export default function PhotoUpload({
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
 
+  React.useEffect(() => () => {
+    if (previewUrl?.startsWith('blob:')) revokePreviewURL(previewUrl);
+  }, [previewUrl]);
+
+  // Managed records are saved by the parent form. Never change the
+  // administrator's own account photo from a student or teacher form.
+  const managed = ['student','teacher'].includes(role) && Boolean(onPhotoUpdate);
   const handleFileSelect = useCallback(async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -70,18 +77,18 @@ export default function PhotoUpload({
       // Update backend with new photo URL
       // In emulator mode, downloadURL will be empty, so we send empty string
       // The backend will store the publicId/path and generate the URL on-the-fly when needed
-      await api.put('/photo/me/photo', {
+      if (!managed) await api.put('/photo/me/photo', {
         photoUrl: result.downloadURL || '',
         photoPublicId: result.publicId,
         photoPath: result.path,
       });
 
       // Use downloadURL if available, otherwise use the preview URL for display
-      const displayUrl = result.downloadURL || previewUrl;
+      const displayUrl = result.downloadURL || preview;
       setPreviewUrl(displayUrl);
       setError('');
       if (onPhotoUpdate) {
-        onPhotoUpdate(displayUrl, result.publicId);
+        onPhotoUpdate(result.downloadURL || '', result.publicId);
       }
     } catch (err) {
       console.error('[PhotoUpload] Upload failed:', err);
@@ -95,7 +102,7 @@ export default function PhotoUpload({
         fileInputRef.current.value = '';
       }
     }
-  }, [currentPhotoUrl, userId, role, onPhotoUpdate]);
+  }, [currentPhotoUrl, userId, role, onPhotoUpdate, managed]);
 
   const handleRemovePhoto = useCallback(async () => {
     if (!window.confirm('Are you sure you want to remove this photo?')) return;
@@ -103,7 +110,7 @@ export default function PhotoUpload({
     try {
       // The backend derives and validates the owned path; never send a
       // client-selected Firebase Storage path for deletion.
-      await api.delete('/photo/me/photo');
+      if (!managed) await api.delete('/photo/me/photo');
       setPreviewUrl('');
       setError('');
       if (onPhotoUpdate) {
@@ -112,7 +119,7 @@ export default function PhotoUpload({
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to remove photo');
     }
-  }, [onPhotoUpdate]);
+  }, [onPhotoUpdate, managed]);
 
   const triggerFileInput = useCallback(() => {
     if (fileInputRef.current) {

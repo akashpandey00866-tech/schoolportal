@@ -303,8 +303,10 @@ async function getStudentFees(req, res) {
       const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
       const skip = (pageNum - 1) * limitNum;
 
-      const totalDocs = await StudentFee.countDocuments(filter);
-      let docs = await StudentFee.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
+      const [totalDocs, docs] = await Promise.all([
+        StudentFee.countDocuments(filter),
+        StudentFee.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+      ]);
       let records = docs.map((d) => d.toJSON());
 
       // Populate class and section names
@@ -313,8 +315,8 @@ async function getStudentFees(req, res) {
       const classIds = [...new Set(records.map(r => r.classId).filter(Boolean))];
       const sectionIds = [...new Set(records.map(r => r.sectionId).filter(Boolean))];
       const [classes, sections] = await Promise.all([
-        Class.find({ _id: { $in: classIds } }).select('name'),
-        Section.find({ _id: { $in: sectionIds } }).select('name classId')
+        classIds.length ? Class.find({ _id: { $in: classIds } }).select('name').lean() : [],
+        sectionIds.length ? Section.find({ _id: { $in: sectionIds } }).select('name').lean() : []
       ]);
       const classMap = new Map(classes.map(c => [String(c._id), c.name]));
       const sectionMap = new Map(sections.map(s => [String(s._id), s.name]));
@@ -701,7 +703,11 @@ async function bulkAssignFeeStructure(req, res) {
           createdBy: user._id || null,
         }));
 
-        const created = await StudentFee.create(feeRecords, opts);
+        // Keep the existing fallback on standalone MongoDB. In a transaction
+        // the ordered bulk insert and audit entry commit or roll back together.
+        const created = session
+          ? await StudentFee.insertMany(feeRecords, { session, ordered: true })
+          : await StudentFee.create(feeRecords, opts);
 
         await recordAudit(
           req,

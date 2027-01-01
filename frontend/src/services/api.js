@@ -1,3 +1,4 @@
+import { clearDayDraft } from '../attendance/utils/dayDraft.mjs';
 import axios from 'axios';
 import { getApiBaseUrl } from '../config';
 import { attachStoredToken, assertApiOrigin } from './authHeader.mjs';
@@ -30,6 +31,7 @@ api.interceptors.response.use(
         currentPath.includes('/reset-password') ||
         currentPath.includes('/setup-owner');
       if (!isAuthPage) {
+        clearDayDraft();
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('active_portal');

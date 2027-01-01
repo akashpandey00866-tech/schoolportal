@@ -1,6 +1,7 @@
+const { sharePendingRead } = require('../middleware/responseCacheMiddleware');
 const { isMongoConnected } = require('../config/database');
 const { publicErrorMessage } = require('../utils/errorResponse');
-const { db, COLLECTIONS, isUsingLiveFirebase } = require('../config/firebase');
+const { db, COLLECTIONS } = require('../config/firebase');
 const { User } = require('../models/User');
 const Student = require('../models/Student');
 const Teacher = require('../models/Teacher');
@@ -20,6 +21,7 @@ const Notification = require('../models/Notification');
 function computeAnalytics({
   students,
   teachers,
+  activeTeacherCount,
   classes,
   sections,
   sessions,
@@ -164,7 +166,7 @@ function computeAnalytics({
   const out = {
     totalStudents: filteredStudents.length,
     activeStudents: activeStudentsCount,
-    totalTeachers: teachers.filter((t) => t.status === 'active').length,
+    totalTeachers: activeTeacherCount ?? teachers.filter((t) => t.status === 'active').length,
     totalClasses: classes.length,
     totalSections: sections.length,
     totalActiveUsers: activeUsersCount,
@@ -273,52 +275,6 @@ function computeAnalytics({
   return out;
 }
 
-// Helper to load all documents from a collection (works with both MongoDB and Firestore)
-async function loadAll(collectionName) {
-  if (isMongoConnected()) {
-    throw new Error('MongoDB path not implemented in this helper');
-  }
-  const snap = await db.collection(collectionName).get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-
-// Helper function to load teacher assigned classes from Firestore/localDb
-async function getTeacherAssignedClassesFromFirestore(user) {
-  const { db, COLLECTIONS } = require('../config/firebase');
-  if (!user.teacherId) return [];
-
-  const teacherSnap = await db.collection(COLLECTIONS.TEACHERS).doc(user.teacherId).get();
-  if (!teacherSnap.exists) return [];
-  const teacherData = teacherSnap.data();
-  return teacherData.assignedClasses || [];
-}
-
-// Helper to get student attendance from Firestore/localDb
-async function getStudentAttendanceFromFirestore(user) {
-  const { db, COLLECTIONS } = require('../config/firebase');
-  if (!user.studentId) return { totalDays: 0, presentDays: 0, percentage: 0 };
-
-  const attSnap = await db.collection(COLLECTIONS.ATTENDANCE)
-    .where('records.studentId', '==', user.studentId)
-    .get();
-
-  let totalDays = 0;
-  let presentDays = 0;
-
-  for (const doc of attSnap.docs) {
-    const att = doc.data();
-    totalDays++;
-    const rec = (att.records || []).find(r => String(r.studentId) === String(user.studentId));
-    if (rec && (rec.status === 'PRESENT' || rec.status === 'LATE')) presentDays++;
-  }
-
-  return {
-    totalDays,
-    presentDays,
-    percentage: totalDays > 0 ? Number(((presentDays / totalDays) * 100).toFixed(1)) : 0
-  };
-}
-
 async function getDashboardStats(req, res) {
   try {
     const user = req.user;
@@ -332,10 +288,9 @@ async function getDashboardStats(req, res) {
 
     // 1. Admin / Super Admin metrics
     if (user.isOwner || user.role === 'super_admin' || user.role === 'admin') {
-      const includeFinancialAndAudit = true;
-
       let students = [];
       let teachers = [];
+      let activeTeacherCount;
       let classes = [];
       let sections = [];
       let sessions = [];
@@ -349,9 +304,11 @@ async function getDashboardStats(req, res) {
       let auditLogs = [];
 
       if (isMongoConnected()) {
+        // Only this admin branch reads the same school-wide source. Apply each
+        // request's filters independently and never cache a response.
         const [
           studentDocs,
-          teacherDocs,
+          teacherCount,
           classDocs,
           sectionDocs,
           sessionDocs,
@@ -363,34 +320,34 @@ async function getDashboardStats(req, res) {
           expenseDocs,
           salaryDocs,
           auditDocs,
-        ] = await Promise.all([
-          Student.find({}),
-          Teacher.find({}),
-          ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
-          Section.find({ isActive: true }),
-          AcademicSession.find({}).sort({ name: -1 }),
-          Result.find({}),
-          PromotionRequest.find({ status: 'PENDING' }),
-          User.countDocuments({ isActive: true }),
-          StudentFee.find({}),
-          FeePayment.find({ status: 'COMPLETED' }),
-          Expense.find({ isDeleted: { $ne: true } }),
-          StaffSalary.find({}),
-          AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
-        ]);
+        ] = await sharePendingRead('admin-dashboard-source', () => Promise.all([
+            Student.find({}).select('classId sectionId sessionId fullName enrollmentNumber status createdAt').lean(),
+            Teacher.countDocuments({ $or: [{ status:'active' }, { status:{ $exists:false } }] }),
+            ClassModel.find({ isActive: true }).sort({ gradeLevel: 1 }),
+            Section.find({ isActive: true }),
+            AcademicSession.find({}).sort({ name: -1 }),
+            Result.find({}).select('sessionId legacySessionId classId legacyClassId sectionId legacySectionId workflowStatus overallStatus percentage studentId studentName enrollmentNumber grade failedSubjectCount subjectResults.subjectCode subjectResults.subjectName subjectResults.maxTotal subjectResults.obtainedTotal subjectResults.status'),
+            PromotionRequest.find({ status: 'PENDING' }).select('status currentSessionId currentClassId currentSectionId').lean(),
+            User.countDocuments({ isActive: true }),
+            StudentFee.find({}).select('sessionId legacySessionId classId legacyClassId sectionId legacySectionId netPayable pendingBalance paidAmount status').lean(),
+            FeePayment.find({ status: 'COMPLETED' }),
+            Expense.find({ isDeleted: { $ne: true } }),
+            StaffSalary.find({}).select('status paymentDate netSalary'),
+            AuditLog.find({}).sort({ createdAt: -1 }).limit(15),
+        ]));
 
-        students = studentDocs.map((d) => d.toJSON());
-        teachers = teacherDocs.map((d) => d.toJSON());
+        students = studentDocs.map(d => ({ ...d, id: String(d._id), status: d.status === undefined ? 'active' : d.status }));
+        activeTeacherCount = teacherCount;
         classes = classDocs.map((d) => d.toJSON());
         sections = sectionDocs.map((d) => d.toJSON());
         sessions = sessionDocs.map((d) => d.toJSON());
         results = resultDocs.map((d) => d.toJSON());
-        promotions = promoDocs.map((d) => d.toJSON());
+        promotions = promoDocs;
         activeUsersCount = activeUsersCountVal;
-        studentFees = feeDocs.map((d) => d.toJSON());
+        studentFees = feeDocs;
         payments = paymentDocs.map((d) => d.toJSON());
         expenses = expenseDocs.map((d) => d.toJSON());
-        salaries = salaryDocs.map((d) => d.toJSON());
+        salaries = salaryDocs.map(d => d.toJSON());
         auditLogs = auditDocs.map((d) => d.toJSON());
       } else {
         // Firestore / localDb fallback
@@ -443,6 +400,7 @@ async function getDashboardStats(req, res) {
       const data = computeAnalytics({
         students,
         teachers,
+        activeTeacherCount,
         classes,
         sections,
         sessions,
@@ -487,11 +445,21 @@ async function getDashboardStats(req, res) {
 
       if (isMongoConnected()) {
         if (user.studentId) {
-          const [sDoc, pubCount, fees, attDocs, unreadCount] = await Promise.all([
+          // Aggregations do not apply Mongoose's automatic ObjectId casting.
+          const self = Attendance.schema.path('records.studentId').cast(user.studentId);
+          const [sDoc, pubCount, fees, attendanceTotals, unreadCount] = await Promise.all([
             Student.findById(user.studentId).populate('classId sectionId sessionId'),
             Result.countDocuments({ studentId: user.studentId, workflowStatus: 'PUBLISHED' }),
-            StudentFee.find({ $or: [{ studentId: user.studentId }, { legacyStudentId: user.studentId }] }),
-            Attendance.find({ 'records.studentId': user.studentId }),
+            StudentFee.find({ $or: [{ studentId: user.studentId }, { legacyStudentId: user.studentId }] }).select('netPayable paidAmount pendingBalance -_id').lean(),
+            Attendance.aggregate([
+              { $match: { 'records.studentId': self } },
+              { $project: { own: { $arrayElemAt: [
+                { $filter: { input:'$records', as:'r', cond:{ $eq:['$$r.studentId',self] } } }, 0,
+              ] } } },
+              { $group: { _id:null, totalDays:{ $sum:1 },
+                presentDays:{ $sum:{ $cond:[{ $in:['$own.status',['PRESENT','LATE','HALF_DAY']] },1,0] } },
+              } },
+            ]),
             user._id ? Notification.countDocuments({ recipientUserId: user._id, isRead: false }) : 0,
           ]);
 
@@ -505,15 +473,10 @@ async function getDashboardStats(req, res) {
             feeSummary.pendingBalance += Math.round(Number(f.pendingBalance || 0) * 100);
           }
 
-          let presentDays = 0;
-          for (const att of attDocs) {
-            const rec = (att.records || []).find((r) => String(r.studentId) === String(user.studentId));
-            if (rec && ['PRESENT', 'LATE', 'HALF_DAY'].includes(rec.status)) presentDays++;
-          }
+          const { totalDays=0, presentDays=0 } = attendanceTotals[0] || {};
           attendanceSummary = {
-            totalDays: attDocs.length,
-            presentDays,
-            percentage: attDocs.length > 0 ? Number(((presentDays / attDocs.length) * 100).toFixed(1)) : 0,
+            totalDays, presentDays,
+            percentage: totalDays ? Number(((presentDays / totalDays) * 100).toFixed(1)) : 0,
           };
         }
       } else {
