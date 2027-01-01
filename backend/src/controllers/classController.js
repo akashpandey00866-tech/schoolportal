@@ -1,6 +1,14 @@
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
 const { publicErrorMessage } = require('../utils/errorResponse');
 const ClassModel = require('../models/Class');
+const Teacher = require('../models/Teacher');
+const { validId } = require('../services/lecturePolicy');
+
+async function validTeacher(id) {
+  if (id == null || id === '') return true;
+  return validId(id) && Boolean(await Teacher.exists({ _id:id, status:'active' }));
+}
+
 const Section = require('../models/Section');
 const { recordAudit } = require('../services/auditService');
 
@@ -240,6 +248,7 @@ async function addSection(req, res) {
     if (dup) {
       return res.status(409).json({ success: false, message: 'Section already exists in this class.' });
     }
+    if (!await validTeacher(classTeacherId)) return res.status(400).json({ success:false, message:'Select an active teacher.' });
     const created = await Section.create({
       classId: cls._id,
       name: cleanSecName,
@@ -280,7 +289,10 @@ async function updateSection(req, res) {
     const { sectionId } = req.params;
     const { name, roomNumber, classTeacherId, isActive } = req.body;
 
-    const existing = await Section.findById(sectionId);
+    if (!validId(sectionId) || !validId(req.params.id) || !await validTeacher(classTeacherId)) {
+      return res.status(400).json({success:false,message:'Select a valid section and active teacher.'});
+    }
+    const existing = await Section.findOne({_id:sectionId, classId:req.params.id});
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Section not found.' });
     }

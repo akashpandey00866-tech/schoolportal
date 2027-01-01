@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { GraduationCap } from 'lucide-react';
+import { appearanceVars, schoolAppearance } from '../public/Appearance';
 import ThemeToggle from '../ThemeToggle';
 import { getApiBaseUrl } from '../../config';
 import { PUBLIC_POLICY_LINKS, getPublicLegalDetails } from '../../config/legal';
@@ -30,7 +31,7 @@ export default function AuthShell({ children, icon: Icon = GraduationCap }) {
   const legal = getPublicLegalDetails(school);
 
   return (
-    <div className="erp erp-auth relative min-h-screen bg-slate-50 px-4 py-10 sm:px-6 lg:py-16">
+    <div style={appearanceVars(schoolAppearance(school))} className="erp erp-auth relative min-h-screen bg-slate-50 px-4 py-10 sm:px-6 lg:py-16">
       <div className="absolute right-4 top-4 z-10">
         <ThemeToggle />
       </div>

@@ -1,0 +1,121 @@
+/* School colours enter through appearanceVars. Keep workflow status colours independent. */
+@media screen {
+  .erp.erp {
+    --e-paper: color-mix(in srgb,var(--page,#fffefa) 56%,var(--mint,#ecf8f2));
+    --e-surface: #fff;
+    --e-surface-2: var(--mint,#ecf8f2);
+    --e-surface-3: color-mix(in srgb,var(--green,#006b50) 12%,white);
+    --e-ink: var(--ink,#10372e);
+    --e-ink-soft: color-mix(in srgb,var(--e-ink) 78%,white);
+    --e-ink-muted: color-mix(in srgb,var(--e-ink) 71%,white);
+    --e-rule: var(--line,#d5e6df);
+    --e-rule-strong: color-mix(in srgb,var(--e-ink) 31%,white);
+    --e-pine: var(--green,#006b50);
+    --e-pine-deep: var(--ink,#10372e);
+    --e-pine-soft: var(--mint,#ecf8f2);
+    --e-on-pine: white;
+    --e-brass: var(--gold,#f5b223);
+    --e-brass-ink: color-mix(in srgb,var(--e-brass) 41%,#261906);
+    --e-brass-soft: color-mix(in srgb,var(--e-brass) 19%,white);
+    --e-accent-text: var(--e-pine);
+    --e-info: var(--e-accent-text);
+    --e-info-soft: var(--e-pine-soft);
+    --e-shadow: 0 4px 16px color-mix(in srgb,var(--e-ink) 5%,transparent);
+    font-family: Inter,"Segoe UI",system-ui,sans-serif;
+    background-color: var(--e-paper);
+    color: var(--e-ink);
+    accent-color: var(--e-pine);
+  }
+  .dark .erp.erp {
+    color-scheme: dark;
+    --e-paper: color-mix(in srgb,var(--ink,#10372e) 23%,#090c0e);
+    --e-surface: color-mix(in srgb,var(--ink,#10372e) 33%,#16191c);
+    --e-surface-2: color-mix(in srgb,var(--green,#006b50) 16%,#202428);
+    --e-surface-3: color-mix(in srgb,var(--green,#006b50) 25%,#303337);
+    --e-ink: #f6faf8;
+    --e-ink-soft: #d1deda;
+    --e-ink-muted: #aec0bb;
+    --e-rule: #ffffff21;
+    --e-rule-strong: #ffffff48;
+    --e-pine: color-mix(in srgb,var(--green,#006b50) 92%,white);
+    --e-pine-deep: var(--green,#006b50);
+    --e-pine-soft: color-mix(in srgb,var(--green,#006b50) 29%,var(--e-surface));
+    --e-accent-text: color-mix(in srgb,var(--green,#006b50) 34%,white);
+    --e-brass-ink: color-mix(in srgb,var(--e-brass) 74%,white);
+    --e-brass-soft: color-mix(in srgb,var(--e-brass) 15%,var(--e-surface));
+    --e-shadow: 0 4px 16px #0002;
+  }
+  .erp :is(h1,h2,h3,h4,h5,.erp-stat-value,.erp-side-title,.erp-section-title) {
+    font-family: Inter,"Segoe UI",system-ui,sans-serif;
+    font-weight: 750; letter-spacing: -.025em;
+  }
+  .erp .erp-side-title { font-size: 17px; line-height: 1.25; }
+  .erp :is(.erp-title,h1) { letter-spacing: -.04em; line-height: 1.16; }
+  .erp :is(.erp-eyebrow,.erp-folio) { color: var(--e-accent-text); font-weight: 700; }
+  .erp .erp-topbar {
+    background: var(--e-surface); box-shadow: var(--e-shadow);
+    border-bottom: 1px solid var(--e-rule);
+  }
+  .erp .erp-portal-chip { min-height: 36px; background: var(--e-pine-soft); color: var(--e-accent-text); }
+  .erp .erp-sidebar { background: var(--e-surface); }
+  .erp .erp-nav-link { border-radius: 10px; min-height: 40px; font-weight: 550; font-size: 13px; }
+  .erp .erp-nav-link[aria-current="page"] {
+    border-left: 4px solid var(--e-brass); color: var(--e-accent-text);
+    background: var(--e-pine-soft); font-weight: 700;
+  }
+  .erp .erp-side-group-toggle { font-weight: 700; }
+  .erp :is(.erp-card,.erp-stat,.erp-table-wrap,.erp-menu) {
+    border-radius: 16px; border-color: var(--e-rule); box-shadow: var(--e-shadow);
+  }
+  .erp .erp-card-head { background: color-mix(in srgb,var(--e-surface-2) 48%,var(--e-surface)); border-radius: 16px 16px 0 0; }
+  .erp .erp-table thead th { background: var(--e-surface-2); color: var(--e-ink-soft); }
+  .erp .erp-table tbody tr:hover { background: var(--e-pine-soft); }
+  .erp .erp-btn { min-height: 38px; font-weight: 650; border-radius: 10px; }
+  .erp .erp-btn-primary { background: var(--e-pine); color: var(--e-on-pine); }
+  .erp .erp-btn-primary:hover { background: var(--e-pine-deep); }
+  .erp :is(input,select,textarea).erp-input { border-radius: 10px; }
+  .erp :is(input,textarea,select,button,a):focus-visible {
+    outline: 2px solid var(--e-accent-text); outline-offset: 2px;
+  }
+  .erp .mobile-app-dock {
+    background: var(--e-surface); border: 1px solid var(--e-rule);
+    box-shadow: 0 8px 26px #0002; border-radius: 22px; padding-inline: 4px;
+  }
+  .erp .mobile-dock-item { color: var(--e-ink-soft); font-size: 11px; min-width: 0; padding-inline: 4px; }
+  .erp .mobile-dock-item.is-active { color: var(--e-accent-text); background: var(--e-pine-soft); }
+  .erp .mobile-dock-center { background: var(--e-brass); color: #201b10; }
+  .erp .mobile-profile-avatar { background: var(--e-pine); color: white; }
+  .erp .portal-zoom { box-shadow: var(--e-shadow); }
+  .erp .portal-zoom button { min-width: 28px; min-height: 28px; }
+  .dark .erp :is(.text-indigo-600,.text-indigo-700,.text-brand-600,.text-blue-600,.text-emerald-700) { color: var(--e-accent-text) !important; }
+  .dark .erp :is(.erp-main,.erp-sidebar) :is(a,button,svg,span,p)[style*="color: var(--e-pine)"] { color: var(--e-accent-text) !important; }
+  .erp.erp-auth, .erp.erp-standalone { background: linear-gradient(130deg,var(--e-pine-soft),var(--e-paper) 64%); }
+}
+@media screen and (max-width: 1023px) {
+  .erp:has(.mobile-app-dock,.att-mobile-nav) { --zoom-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .erp .erp-main { scroll-padding-bottom: 145px; }
+  .erp .erp-side-title { font-size: 15px; }
+  .erp .erp-topbar { gap: 6px; }
+  .erp .erp-topbar .erp-icon-btn { width: 38px; height: 42px; }
+  .erp .erp-btn { min-height: 44px; white-space: normal; }
+  .erp .erp-nav-link { min-height: 44px; font-size: 14px; }
+  .erp .erp-table-wrap { max-width: 100%; overflow-x: auto; }
+  .erp .erp-main :is(input,select,textarea).erp-input { font-size: 16px; min-height: 44px; }
+}
+@media screen and (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .erp[data-depth=true] a > .erp-card { transition: box-shadow .2s ease, transform .2s ease; }
+  .erp[data-depth=true] a:hover > .erp-card { transform: translateY(-2px); box-shadow: 0 8px 24px #11292019; }
+}
+
+@media screen and (max-width: 1023px) {
+  .erp .portal-zoom { padding: 3px; gap: 1px; z-index: 35; }
+  .erp .portal-zoom button { min-width: 36px; min-height: 36px; }
+  .erp .portal-zoom .zoom-toggle { display: grid; place-items: center; }
+  .erp .portal-zoom[data-open="false"] > :not(.zoom-toggle) { display: none; }
+  .erp .erp-main { padding-bottom: calc(152px + env(safe-area-inset-bottom)) !important; }
+  .erp .erp-sidebar.-translate-x-full { visibility: hidden; }
+}
+@media screen and (min-width: 1024px) {
+  .erp .erp-navigation { flex-shrink: 0; height: 100%; }
+  .erp .erp-navigation > .erp-sidebar { height: 100%; }
+}

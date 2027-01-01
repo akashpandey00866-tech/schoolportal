@@ -1,3 +1,4 @@
+import { Today } from '../../components/Today';
 ﻿import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -18,7 +19,13 @@ import AdminAttendanceInsights from '../../components/AdminAttendanceInsights';
 import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
 import { Spinner } from '../../../components/erp/ErpUI';
 
-export default function AdminAttendanceDashboard() {
+import StaffAttendance from '../../components/StaffAttendance';
+
+export default function AdminAttendanceDashboard({page}) {
+  return <StaffAttendance admin page={page}><DailyDashboard page={page}/></StaffAttendance>;
+}
+
+function DailyDashboard({page}) {
   const [analyticsFilters, setAnalyticsFilters] = useState({ fromDate: '', toDate: '', classId: '', sectionId: '', sessionId: '', studentId: '' });
 
   // Fetch data using React Query hooks
@@ -109,14 +116,11 @@ export default function AdminAttendanceDashboard() {
 
   if (queryError) return <div role="alert" className="erp-card p-4"><p>Unable to load the attendance dashboard: {queryError.message}</p><button className="erp-btn erp-btn-primary mt-3" onClick={() => queries.forEach(query => query.refetch())}>Retry</button></div>;
 
+  const groups=classesData.flatMap(c=>(c.sectionsList || []).filter(s=>s.isActive!==false).map(s=>({
+    classId:identifier(c), sectionId:identifier(s), className:c.name, sectionName:s.name,
+  })));
   return <div className="att-page">
-    <AttendanceHeader eyebrow="Administration / Attendance" title="Admin Attendance Dashboard" description="A complete view of attendance across your school." actions={<><Link className="att-btn" to="/admin/attendance/history"><FileText size={16} /> History</Link><Link className="att-btn att-btn-primary" to="/admin/attendance/reports"><BarChart3 size={16} /> View reports</Link></>} />
-    <div className="att-metrics">
-      <AttendanceMetric label="Active students" value={stats.totalStudents} detail="Across the school" icon={Users} />
-      <AttendanceMetric label="Present today" value={todayPresent} detail="Students marked present" icon={CheckCircle2} tone="green" />
-      <AttendanceMetric label="Absent today" value={todayAbsent} detail="Students marked absent" icon={AlertCircle} tone="red" />
-      <AttendanceMetric label="Late today" value={todayLate} detail="Students arriving late" icon={Clock} tone="amber" />
-    </div>
+    {page==='analytics' ? <>
     <section className="att-panel">
       <AttendanceSectionHeading eyebrow="Explore your data" title="Attendance overview" description="Refine the analytics below by date, class, session or student." />
       <div className="att-filter-grid">
@@ -129,16 +133,21 @@ export default function AdminAttendanceDashboard() {
       </div>
     </section>
     <AttendanceCharts documents={filteredAttendance} />
-    <section className="att-panel">
-      <AttendanceSectionHeading eyebrow="Live register" title="Today's class attendance" description={`${todayAttendance.length} class records submitted today`} action={<Link to="/admin/attendance/mark" className="att-btn"><Calendar size={15} /> Mark attendance</Link>} />
-      <div className="att-table-wrap"><table className="att-table"><thead><tr><th>Class</th><th>Section</th><th>Present</th><th>Absent</th><th>Late</th><th>Status</th></tr></thead><tbody>{todayAttendance.map(att => <tr key={att.id || att._id}><td><strong>{att.className || String(att.classId || '—')}</strong></td><td>{att.sectionName || '—'}</td><td>{(att.records || []).filter(r => r.status === 'PRESENT').length}</td><td>{(att.records || []).filter(r => r.status === 'ABSENT').length}</td><td>{(att.records || []).filter(r => r.status === 'LATE').length}</td><td><span className="att-badge">Submitted</span></td></tr>)}</tbody></table>{!todayAttendance.length && <div className="att-empty">No attendance submitted today.</div>}</div>
-    </section>
     <AdminAttendanceInsights documents={filteredAttendance} allDocuments={attendanceData} todayDocuments={todayAttendance} students={studentsData} teachers={teachersData} classes={classesData} />
     <div className="att-metrics">
       <AttendanceMetric label="Teachers" value={stats.totalTeachers} detail="Active staff" icon={Users} />
       <AttendanceMetric label="Classes" value={stats.totalClasses} detail="Active classes" icon={Building2} />
       <AttendanceMetric label="On leave today" value={todayLeave} detail="Approved leave" icon={Calendar} tone="purple" />
       <AttendanceMetric label="Half day today" value={todayHalfDay} detail="Partial attendance" icon={Clock} />
+      <AttendanceMetric label="Active students" value={stats.totalStudents} detail="Across the school" icon={Users} />
     </div>
+    </> : page==='classes' ?
+    <section className="att-panel">
+      <AttendanceSectionHeading eyebrow="Live register" title="Today's class attendance" description={`${todayAttendance.length} class records submitted today`} action={<Link to="/admin/attendance/lectures" className="att-btn"><Calendar size={15} /> Mark lectures</Link>} />
+      <div className="att-table-wrap"><table className="att-table"><thead><tr><th>Class</th><th>Section</th><th>Present</th><th>Absent</th><th>Late</th><th>Status</th></tr></thead><tbody>{todayAttendance.map(att => <tr key={att.id || att._id}><td><strong>{att.className || String(att.classId || '—')}</strong></td><td>{att.sectionName || '—'}</td><td>{(att.records || []).filter(r => r.status === 'PRESENT').length}</td><td>{(att.records || []).filter(r => r.status === 'ABSENT').length}</td><td>{(att.records || []).filter(r => r.status === 'LATE').length}</td><td><span className="att-badge">Submitted</span></td></tr>)}</tbody></table>{!todayAttendance.length && <div className="att-empty">No attendance submitted today.</div>}</div>
+    </section>
+    :
+    <Today sheets={todayAttendance} groups={groups} admin/>
+    }
   </div>;
 }

@@ -165,11 +165,10 @@ export default function ClassesManagement() {
                       <p className="text-xs text-slate-400 italic">No sections created yet.</p>
                     ) : (
                       (cls.sectionsList || []).map((sec) => {
-                        const ct = teachers.find(t => t.id === sec.classTeacherId);
                         return (
                           <div
                             key={sec.id}
-                            className="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-800 text-xs"
+                            className="flex items-center justify-between flex-wrap gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-800 text-xs"
                           >
                             <div className="flex items-center space-x-2">
                               <span className="w-6 h-6 rounded bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-xs">
@@ -185,11 +184,7 @@ export default function ClassesManagement() {
                               </div>
                             </div>
 
-                            {ct && (
-                              <span className="text-[10px] text-slate-500 font-medium">
-                                CT: {ct.fullName}
-                              </span>
-                            )}
+                            <ClassTeacherEditor cls={cls} sec={sec} teachers={teachers} refresh={fetchData}/>
                           </div>
                         );
                       })
@@ -327,7 +322,7 @@ export default function ClassesManagement() {
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="">None (Unassigned)</option>
-                  {teachers.map(t => (
+                  {teachers.filter(t=>t.status==="active").map(t => (
                     <option key={t.id} value={t.id}>{t.fullName} ({t.employeeCode})</option>
                   ))}
                 </select>
@@ -354,4 +349,39 @@ export default function ClassesManagement() {
       )}
     </div>
   );
+}
+
+function ClassTeacherEditor({cls,sec,teachers,refresh}) {
+  const [editing,setEditing]=useState(false);
+  const [value,setValue]=useState('');
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const current=teachers.find(t=>t.id===sec.classTeacherId);
+  async function save() {
+    setSaving(true);
+    setError('');
+    try {
+      await api.patch('/classes/'+cls.id+'/sections/'+sec.id,{classTeacherId:value || null});
+      setEditing(false);
+      await refresh();
+    } catch(err) {
+      setError(err.response?.data?.message || 'Could not update class teacher.');
+    } finally {setSaving(false);}
+  }
+  if (!editing) return <button className="text-sm underline min-h-11" onClick={()=>{
+    setValue(sec.classTeacherId || '');setError('');setEditing(true);
+  }}>{current?.fullName || (sec.classTeacherId?'Unavailable teacher':'Unassigned')} / Edit teacher</button>;
+  return <div className="w-full grid gap-2">
+    <label>Class teacher for {cls.name} / {sec.name}
+      <select className="block w-full min-h-11 rounded-lg border" value={value} disabled={saving} onChange={e=>setValue(e.target.value)}>
+        <option value="">Unassigned</option>
+        {teachers.filter(t=>t.status==='active' || t===current).map(t=><option key={t.id} disabled={t.status!=='active'} value={t.id}>{t.fullName} ({t.employeeCode})</option>)}
+      </select>
+    </label>
+    <div className="flex gap-4">
+      <button className="font-bold min-h-11" disabled={saving || value===(sec.classTeacherId || '')} onClick={save}>Save teacher</button>
+      <button disabled={saving} onClick={()=>setEditing(false)}>Cancel</button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }

@@ -1,0 +1,28 @@
+.att-routes .attendance-content:focus{outline:none}
+.att-routes .att-route-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;background:var(--e-surface);border:1px solid var(--e-rule);padding:6px;border-radius:16px;margin-bottom:24px}
+.att-routes .att-route-bar a,.att-route-menu a,.att-route-menu header{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px;min-height:44px;border-radius:11px;font-weight:650;font-size:13px;text-decoration:none;color:var(--e-ink-muted)}
+.att-routes .att-route-bar a:hover,.att-route-menu a:hover{background:var(--e-pine-soft)}
+.att-routes .att-route-bar a[aria-current],.att-route-menu a[aria-current]{background:var(--e-pine);color:var(--e-on-pine)}
+.att-routes .att-route-bar a{flex:auto}
+.att-route-menu{padding:0;width:min(440px,94vw);border:1px solid var(--e-rule);border-radius:20px;background:var(--e-surface);color:var(--e-ink);margin:auto auto max(12px,env(safe-area-inset-bottom))}
+.att-route-menu::backdrop{background:#091e18a6}
+.att-route-menu>div{padding:14px;display:grid;gap:6px}
+.att-route-menu a{justify-content:start;font-size:15px;min-height:50px;background:var(--e-surface-2)}
+.att-route-menu header{justify-content:space-between;font-size:17px;color:var(--e-ink)}
+.att-route-menu button{display:grid;place-items:center;width:44px;height:44px}
+.att-next{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px}
+.att-next a{display:flex;align-items:center;gap:12px;padding:17px;background:var(--e-surface);color:var(--e-ink);border:1px solid var(--e-rule);border-radius:16px}
+.att-next a:hover{border-color:var(--e-accent-text)}
+.att-next a>svg{margin-left:auto;color:var(--e-accent-text)}
+.att-routes .att-mobile-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:50px;flex:1;font-size:11px;gap:4px;color:var(--e-ink-muted);font-weight:600}
+.att-routes .att-mobile-nav button[aria-current]{color:var(--e-accent-text)}
+.att-routes .att-mobile-nav a{min-width:0;flex:1}
+@media(max-width:640px){
+ .att-routes .att-route-bar{display:none}
+ .att-routes .att-mobile-nav{padding-right:60px!important}
+ .erp:has(.att-routes) .portal-zoom{z-index:42}
+ .erp:has(.att-routes) .portal-zoom[data-open="false"]{--zoom-bottom:calc(12px + env(safe-area-inset-bottom))}
+ .att-routes .att-mobile-nav :is(a,button) span{font-size:10px}
+ .att-next{gap:9px}
+ .att-next a{padding:13px}
+}

@@ -129,7 +129,7 @@ test('student dashboard separates overview and marksheets without losing existin
   await page.getByText('₹4,000 due').waitFor();
   assert.equal(await page.getByText('₹4,000 due').count(), 1);
   assert.equal(await page.getByText('50.0%').count(), 1);
-  assert.equal(await page.getByText('1 / 2 records present').count(), 1);
+  assert.equal(await page.getByText('1/2 present').count(), 1);
   assert.equal(await page.getByText('95%').count(), 0);
   await page.getByRole('link', { name: /Student dashboard/ }).click();
   await page.getByRole('link', { name: /My Marksheets/ }).click();
@@ -181,12 +181,16 @@ test('owner can inspect activity and block or unblock an IP on mobile', async ()
   });
   await page.goto(`${baseUrl}/admin/activity`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: 'Activity & IP controls' }).waitFor();
-  await page.getByText('/student · save: 3').waitFor();
+  await page.getByRole('button', {name:'Click summary'}).click();
+  const summary = page.getByRole('row').filter({hasText:'/student'});
+  await summary.getByRole('cell',{name:'save',exact:true}).waitFor();
+  assert.equal(await summary.getByRole('cell',{name:'3',exact:true}).count(),1);
+  await page.getByRole('button',{name:'IP controls'}).click();
   await page.getByRole('button', { name: 'Block', exact: true }).click();
-  await page.getByText('IP blocked for API requests.').waitFor();
+  await page.getByText('203.0.113.5 ka API access block ho gaya.').waitFor();
   assert.equal(blocked, true);
   await page.getByRole('button', { name: 'Unblock', exact: true }).first().click();
-  await page.getByText('IP unblocked for API requests.').waitFor();
+  await page.getByText('203.0.113.5 ka API access unblock ho gaya.').waitFor();
   assert.equal(blocked, false);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.close();

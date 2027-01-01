@@ -17,7 +17,10 @@ const {
   exportAttendance,
 } = require('../controllers/attendanceController');
 
+const { lectureRegister } = require('../controllers/lectureAttendanceController');
 router.use(authenticate);
+router.get('/lectures', requireRoles('super_admin','admin','teacher','student'), lectureRegister);
+router.post('/lectures', requireTeacherOrAdmin, lectureRegister);
 
 // Dedicated attendance lookup: do not broaden the general /sections API,
 // which continues to enforce academic class assignments.

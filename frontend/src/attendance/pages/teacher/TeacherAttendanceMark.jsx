@@ -1,21 +1,12 @@
-﻿import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { useRegisterWarning } from '../../components/AttendanceMobileNav';
+﻿import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { 
-  Calendar, Search, UserCheck, UserX, Clock, AlertCircle, CheckCircle2, 
-  AlertTriangle, Save, RefreshCw, Filter, X, Download, BarChart3
-} from 'lucide-react';
+import { Search, Check, X, MessageSquare, Lock, RotateCcw, ArrowLeft, NotebookPen } from 'lucide-react';
+import '../../components/register.css';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
-import { AttendanceTable } from '../../components/AttendanceTable';
-import { AttendanceSummaryCards } from '../../components/AttendanceSummaryCards';
-import { AttendanceExportButtons } from '../../components/AttendanceExportButtons';
-import { formatCurrency, formatDateForDisplay, getPaymentMethodLabel } from '../../../services/feeCalculation';
-import StatusBadge from '../../../components/StatusBadge';
-import LoadingSpinner from '../../../components/LoadingSpinner.jsx';
-import { ATTENDANCE_STATUSES, calculateAttendanceStats } from '../../constants/attendanceStatuses';
-import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
-
+import { ATTENDANCE_STATUSES } from '../../constants/attendanceStatuses';
 const STATUS_SHORTCUTS = [
   { key: 'p', value: 'PRESENT' },
   { key: 'a', value: 'ABSENT' },
@@ -25,15 +16,11 @@ const STATUS_SHORTCUTS = [
   { key: 'e', value: 'EXCUSED' }
 ];
 
-const fmt = (n) => `â‚¹${Number(n || 0).toLocaleString('en-IN')}`;
-
 export default function TeacherAttendanceMark() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const [classes, setClasses] = useState([]);
-  const [sections, setSections] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [sessions, setSessions] = useState([]);
+  const [register,setRegister]=useState(null);
+  const options=register?.options.filter(o=>o.isClassTeacher) || [];
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -44,7 +31,6 @@ export default function TeacherAttendanceMark() {
     sessionId: '',
     classId: '',
     sectionId: '',
-    subjectId: '',
     date: new Date().toLocaleDateString('en-CA'),
   });
 
@@ -52,9 +38,11 @@ export default function TeacherAttendanceMark() {
   const [remarks, setRemarks] = useState({});
   const [showExisting, setShowExisting] = useState(false);
   const [sessionConflict, setSessionConflict] = useState(false);
-  const [existingRecord, setExistingRecord] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter,setStatusFilter]=useState('');
+  const [note,setNote]=useState(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  useRegisterWarning(hasUnsavedChanges && !saving && !showExisting);
   const loadSequence = useRef(0);
 
   useEffect(() => {
@@ -68,17 +56,7 @@ export default function TeacherAttendanceMark() {
   }, [success]);
 
   useEffect(() => {
-    if (filters.classId) {
-      loadSections(filters.classId);
-      loadSubjects(filters.classId);
-    } else {
-      setSections([]);
-      setSubjects([]);
-    }
-  }, [filters.classId]);
-
-  useEffect(() => {
-    if (filters.classId && filters.sectionId && filters.sessionId) {
+    if (filters.classId && filters.sectionId && filters.date && filters.sessionId) {
       loadStudents(filters.classId, filters.sectionId, filters.date, filters.sessionId);
     } else {
       loadSequence.current += 1;
@@ -91,47 +69,29 @@ export default function TeacherAttendanceMark() {
     }
   }, [filters.classId, filters.sectionId, filters.date, filters.sessionId]);
 
+  const selected=options.find(o=>o.sectionId===filters.sectionId);
   const loadReferenceData = async () => {
+    if (user?.role !== 'teacher') return;
     try {
-      const [clRes, seRes, suRes] = await Promise.all([
-        api.get('/classes'),
-        api.get('/sessions'),
-        api.get('/subjects'),
-      ]);
-      setClasses(clRes.data.data || []);
-      setSessions(seRes.data.data || []);
-      setSubjects(suRes.data.data || []);
-      const activeSessions = (seRes.data.data || []).filter(s => s.isActive);
-      const activeSes = activeSessions.length === 1 ? activeSessions[0] : null;
-      if (activeSes) {
-        setFilters(f => ({ ...f, sessionId: activeSes.id }));
-      }
-    } catch (e) {
-      setError('Failed to load reference data.');
+      const {data:{data}}=await api.get('/attendance/lectures');
+      const mine=data.options.filter(o=>o.isClassTeacher);
+      const first=mine.find(o=>o.sectionId===new URLSearchParams(window.location.search).get('section')) || mine[0];
+      setRegister(data);
+      if (first) setFilters({sessionId:data.sessionId,classId:first.classId,sectionId:first.sectionId,
+        date:data.end && data.end<data.today ? data.end : data.today});
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not load assigned sections.');
     }
   };
-
-  const loadSections = async (classId) => {
-    try {
-      const res = await api.get('/attendance/sections', { params: { classId } });
-      setSections(res.data.data || []);
-    } catch (e) {
-      setSections([]);
-    }
-  };
-
-  const loadSubjects = async (classId) => {
-    try {
-      const res = await api.get('/subjects', { params: { classId, isActive: 'true' } });
-      setSubjects(res.data.data || []);
-    } catch (e) {
-      setSubjects([]);
-    }
-  };
-
   const loadStudents = async (classId, sectionId, date, sessionId) => {
     const sequence = ++loadSequence.current;
     setLoading(true);
+    setNote(null);
+    setShowExisting(false);
+    setSearchQuery('');
+    setStatusFilter('');
+    setHasUnsavedChanges(false);
+    setSuccess('');
     setError('');
     setStudents([]);
     setSessionConflict(false);
@@ -165,7 +125,6 @@ export default function TeacherAttendanceMark() {
       });
       setAttendance(initialAttendance);
       setRemarks(initialRemarks);
-      setExistingRecord(existing);
       setShowExisting(Boolean(existing));
       setSessionConflict(conflict);
       if (duplicateRecords) setError('Multiple attendance records exist for this class, section and date. Saving is disabled; please contact an administrator.');
@@ -179,44 +138,6 @@ export default function TeacherAttendanceMark() {
       setError(e.response?.data?.message || 'Failed to load students or existing attendance.');
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
-    }
-  };
-
-  const checkExistingAttendance = async () => {
-    if (!filters.classId || !filters.sectionId || !filters.date) {
-      setExistingRecord(null);
-      setShowExisting(false);
-      return;
-    }
-    try {
-      const res = await api.get('/attendance', {
-        params: {
-          classId: filters.classId,
-          sectionId: filters.sectionId,
-          date: filters.date,
-        },
-      });
-      const record = res.data.data?.[0];
-      if (res.data.success && record) {
-        setExistingRecord(record);
-        setShowExisting(true);
-        // Pre-fill attendance and remarks from existing record
-        const existingAttendance = {};
-        const existingRemarks = {};
-        record.records?.forEach(r => {
-          const id = String(r.studentId?._id || r.studentId?.id || r.studentId);
-          existingAttendance[id] = r.status;
-          existingRemarks[id] = r.remarks || '';
-        });
-        setAttendance(existingAttendance);
-        setRemarks(existingRemarks);
-      } else {
-        setExistingRecord(null);
-        setShowExisting(false);
-      }
-    } catch (e) {
-      setExistingRecord(null);
-      setShowExisting(false);
     }
   };
 
@@ -239,7 +160,7 @@ export default function TeacherAttendanceMark() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (sessionConflict || !filters.sessionId) return;
+    if (showExisting || saving || sessionConflict || !filters.sessionId) return;
     if (!filters.classId || !filters.sectionId || !filters.date) {
       setError('Please select class, section, and date.');
       return;
@@ -260,6 +181,7 @@ export default function TeacherAttendanceMark() {
       return;
     }
 
+    if (!window.confirm('Submit '+selected.label+' for '+filters.date+'? This locks the day for all '+selected.subjects.length+' subject(s).')) return;
     setSaving(true);
     setError('');
     setSuccess('');
@@ -270,183 +192,120 @@ export default function TeacherAttendanceMark() {
         sectionId: filters.sectionId,
         sessionId: filters.sessionId || null,
         date: filters.date,
-        subjectId: filters.subjectId || null,
         records,
       });
       if (res.data.success) {
         queryClient.invalidateQueries({ queryKey: ['attendance'] });
-        setSuccess('Attendance saved successfully!');
+        setSuccess('General attendance saved. The register is now locked.');
         setHasUnsavedChanges(false);
         setShowExisting(true);
-        setExistingRecord(res.data.data);
-        // Refresh attendance for this class/section/date
-        checkExistingAttendance();
       } else {
         setError(res.data.message || 'Failed to save attendance.');
       }
     } catch (err) {
+      if (err.response?.status===409) await loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId);
       setError(err.response?.data?.message || 'Failed to save attendance.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleUpdateAttendance = async (e) => {
-    e.preventDefault();
-    if (sessionConflict || !filters.sessionId) return;
-    if (!filters.classId || !filters.sectionId || !filters.date) {
-      setError('Please select class, section, and date.');
-      return;
-    }
-
-    const records = students.map(s => ({
-      studentId: s.id,
-      status: attendance[s.id] || 'PRESENT',
-      remarks: remarks[s.id] || '',
-    })).filter(r => r.status);
-
-    if (records.length === 0) {
-      setError('No attendance records to update.');
-      return;
-    }
-
-    setSaving(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      const res = await api.post('/attendance', {
-        classId: filters.classId,
-        sectionId: filters.sectionId,
-        sessionId: filters.sessionId || null,
-        date: filters.date,
-        subjectId: filters.subjectId || null,
-        records,
-      });
-      if (res.data.success) {
-        queryClient.invalidateQueries({ queryKey: ['attendance'] });
-        setSuccess('Attendance updated successfully!');
-        setHasUnsavedChanges(false);
-        checkExistingAttendance();
-      } else {
-        setError(res.data.message || 'Failed to update attendance.');
-      }
-    } catch (err) {
-      setError(err.response?.data?.message || 'Failed to update attendance.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const getStatusColor = (status) => {
-    const s = ATTENDANCE_STATUSES.find(s => s.value === status);
-    return s?.color || 'bg-slate-100 text-slate-700';
-  };
-
   const getStudentAttendance = (studentId) => {
     return attendance[studentId] || 'PRESENT';
   };
 
-  const presentCount = students.filter(s => getStudentAttendance(s.id) === 'PRESENT').length;
-  const absentCount = students.filter(s => getStudentAttendance(s.id) === 'ABSENT').length;
-  const lateCount = students.filter(s => getStudentAttendance(s.id) === 'LATE').length;
-  const halfDayCount = students.filter(s => getStudentAttendance(s.id) === 'HALF_DAY').length;
-  const leaveCount = students.filter(s => getStudentAttendance(s.id) === 'LEAVE').length;
-  const excusedCount = students.filter(s => getStudentAttendance(s.id) === 'EXCUSED').length;
-
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-      
-      const shortcut = STATUS_SHORTCUTS.find(s => s.key === e.key.toLowerCase());
-      if (shortcut && students.length > 0) {
-        // Apply to first student without explicit status or cycle through
-        const firstStudent = students[0];
-        if (firstStudent) {
-          handleAttendanceChange(firstStudent.id, shortcut.value);
-        }
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [students]);
-
-  // Calculate stats for summary
-  const stats = useMemo(() => {
-    const present = students.filter(s => getStudentAttendance(s.id) === 'PRESENT').length;
-    const late = students.filter(s => getStudentAttendance(s.id) === 'LATE').length;
-    const halfDay = students.filter(s => getStudentAttendance(s.id) === 'HALF_DAY').length;
-    const absent = students.filter(s => getStudentAttendance(s.id) === 'ABSENT').length;
-    const leave = students.filter(s => getStudentAttendance(s.id) === 'LEAVE').length;
-    const excused = students.filter(s => getStudentAttendance(s.id) === 'EXCUSED').length;
-    const total = students.length;
-    const presentWeight = present + late + halfDay;
-    const percentage = total > 0 ? ((presentWeight / total) * 100).toFixed(1) : 0;
-    
-    return {
-      totalStudents: total,
-      presentDays: present,
-      lateDays: late,
-      halfDayDays: halfDay,
-      absentDays: absent,
-      leaveDays: leave,
-      excusedDays: excused,
-      attendancePercentage: percentage
-    };
-  }, [students, attendance]);
 
   if (loading) {
     return <div role="status" aria-label="Loading attendance" className="space-y-4"><div className="h-8 w-48 bg-slate-200 rounded animate-pulse" /><div className="h-24 bg-slate-200 rounded-xl animate-pulse" /><div className="h-64 bg-slate-200 rounded-xl animate-pulse" /></div>;
   }
-
-  const statusStyle = {
-    PRESENT: ['#16a34a', '#dcfce7'], ABSENT: ['#dc2626', '#fee2e2'],
-    LATE: ['#d97706', '#fef3c7'], LEAVE: ['#7c3aed', '#ede9fe'],
-    HALF_DAY: ['#2563eb', '#dbeafe'], EXCUSED: ['#64748b', '#f1f5f9'],
-  };
-  const visibleStudents = students.filter(s => [s.fullName, s.rollNumber, s.enrollmentNumber].some(value => String(value || '').toLowerCase().includes(searchQuery.trim().toLowerCase())));
-
-  return <div className="att-page">
-    <AttendanceHeader eyebrow="Teacher workspace / Attendance" title="Mark Attendance" description="A clear view of your class, all in one place." actions={<Link className="att-btn" to={user?.role === 'admin' || user?.role === 'super_admin' || user?.isOwner ? '/admin/attendance' : '/teacher/attendance'}><Calendar size={16} /> Dashboard</Link>} />
-    {error && <div role="alert" className="attendance-toast p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{error}</div>}
-    {success && <div role="status" className="attendance-toast p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs">{success}</div>}
-    <div className="att-metrics">
-      <AttendanceMetric label="Students" value={students.length} detail="In selected class" icon={UserCheck} />
-      <AttendanceMetric label="Present" value={sessionConflict ? '—' : stats.presentDays} detail="Marked present" icon={CheckCircle2} tone="green" />
-      <AttendanceMetric label="Absent" value={sessionConflict ? '—' : stats.absentDays} detail="Marked absent" icon={UserX} tone="red" />
-      <AttendanceMetric label="Late / Leave" value={sessionConflict ? '—' : stats.lateDays + stats.leaveDays} detail="Need attention" icon={Clock} tone="amber" />
-    </div>
-    <form id="attendance-form" onSubmit={showExisting ? handleUpdateAttendance : handleSubmit} className="att-page">
-      <section className="att-panel att-roster-filters">
-        <AttendanceSectionHeading eyebrow="01 / Class selection" title="Choose your class" description="Select the session and date to load your student roster." />
-        <div className="att-filter-grid">
-          <label className="att-field">Academic session<select value={filters.sessionId} onChange={e => setFilters(f => ({ ...f, sessionId: e.target.value }))} required><option value="">Select Session</option>{filters.sessionId && !sessions.find(s => s.id === filters.sessionId) && <option value={filters.sessionId}>Current Session</option>}{sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-          <label className="att-field">Class<select value={filters.classId} onChange={e => setFilters(f => ({ ...f, classId: e.target.value, sectionId: '' }))} required><option value="">Select Class</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name} (Grade {c.gradeLevel})</option>)}</select></label>
-          <label className="att-field">Section<select value={filters.sectionId} onChange={e => setFilters(f => ({ ...f, sectionId: e.target.value }))} required disabled={!filters.classId}><option value="">Select Section</option>{sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-          <label className="att-field">Date<input type="date" value={filters.date} onChange={e => setFilters(f => ({ ...f, date: e.target.value }))} required max={new Date().toLocaleDateString('en-CA')} /></label>
-          <label className="att-field">Subject<select value={filters.subjectId} onChange={e => setFilters(f => ({ ...f, subjectId: e.target.value }))}><option value="">All Subjects (General)</option>{subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+  if (user?.role!=='teacher' || (register && !options.length)) return <section className="att-panel">
+    <h1 className="text-xl font-bold">General attendance</h1>
+    <p className="my-4">Only the assigned class teacher can mark a full day. An active session and active subjects are required.</p>
+        <Link className="att-btn" to={user?.role==='teacher'?'/teacher/attendance/lectures':'/admin/attendance/lectures'}>Mark subject lectures</Link>
+  </section>;
+  const locked=showExisting || saving || sessionConflict;
+  const visible=students.filter(s=>(!statusFilter || getStudentAttendance(s.id)===statusFilter) &&
+    [s.fullName,s.rollNumber,s.enrollmentNumber].some(v=>String(v || '').toLowerCase().includes(searchQuery.trim().toLowerCase())));
+  const count=status=>students.filter(s=>getStudentAttendance(s.id)===status).length;
+  const discard=()=>!hasUnsavedChanges || window.confirm('Discard changes to this register?');
+  return <div className="reg-page att-page reg-mark-page">
+    <header className="reg-head">
+      <div><div className="reg-label">Class teacher / {register?.sessionName}</div><h1>General attendance</h1></div>
+      <div className="reg-actions">
+        <Link className="reg-btn reg-back" to="/teacher/attendance"><ArrowLeft size={16}/>Overview</Link>
+        <Link className="reg-btn" to="/teacher/attendance/lectures"><NotebookPen size={16}/>Lectures</Link>
+      </div>
+    </header>
+    {error && <div className="att-banner" role="alert">{error}</div>}
+    {success && <div className="att-banner" role="status">{success}</div>}
+    <form className="att-page" onSubmit={handleSubmit}>
+      <section className="reg-card reg-setup">
+        <div className="reg-fields">
+          <label className="att-field">Class and section<select disabled={saving} value={filters.sectionId} onChange={e=>{
+            if (!discard()) return;
+            const option=options.find(o=>o.sectionId===e.target.value);
+            setFilters(f=>({...f,classId:option.classId,sectionId:option.sectionId}));
+          }}>{options.map(o=><option key={o.sectionId} value={o.sectionId}>{o.label}</option>)}</select></label>
+          <label className="att-field">Date<input type="date" disabled={saving} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
+            min={register?.start || undefined} max={register?.end && register.end<register.today ? register.end : register?.today} required/></label>
         </div>
-        {filters.sessionId && sessions.some(session => session.id === filters.sessionId && !session.isActive) && <p className="att-banner" style={{marginTop:14}}>This roster uses students' current class, section and session. Students promoted since this session may not appear.</p>}
+        {selected && <details><summary>{selected.subjects.length} {selected.subjects.length===1?'subject':'subjects'} &middot; {showExisting?'Day locked':'One submission only'}</summary>
+          <p>{selected.subjects.map(s=>s.name).join(', ')}</p>
+          <small>Individual period marks take precedence.</small></details>}
       </section>
-      <section className="att-panel">
-        <AttendanceSectionHeading eyebrow="02 / Student roster" title="Attendance register" description={students.length ? `${students.length} students in this class · Select a status for each student.` : 'Choose a class and section to get started.'} action={<span className="att-badge">{showExisting ? 'Editing existing record' : 'New attendance'}</span>} />
-        {students.length > 0 && !showExisting && <p className="att-banner">New students are initially marked Present. Review each status before saving.</p>}
-        {students.length > 0 ? <>
-          <div className="att-toolbar" style={{marginBottom:16}}>
-            <div className="att-search"><Search size={16} /><input className="att-input" type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search name or roll..." /></div>
-            <div className="att-actions"><button type="button" className="att-btn" disabled={sessionConflict} onClick={() => markAll('PRESENT')}><UserCheck size={15} /> All Present</button><button type="button" className="att-btn" disabled={sessionConflict} onClick={() => { const next = { ...attendance }; students.forEach(s => { if (!next[s.id]) next[s.id] = 'ABSENT'; }); setAttendance(next); setHasUnsavedChanges(true); }}>Remaining Absent</button><button type="button" className="att-btn" disabled={sessionConflict} onClick={() => markAll('LATE')}><Clock size={15} /> All Late</button><button type="button" className="att-btn" disabled={sessionConflict} onClick={() => markAll('EXCUSED')}>All Excused</button></div>
-          </div>
-          <div className="att-table-wrap att-roster"><table className="att-table"><thead><tr><th>Roll</th><th>Student</th><th>Attendance</th><th>Remarks</th></tr></thead><tbody>{visibleStudents.map(s => <tr key={s.id}>
-            <td>{s.rollNumber || '—'}</td><td><div className="att-student"><span className="att-avatar">{(s.fullName || 'S').split(' ').map(part => part[0]).slice(0,2).join('').toUpperCase()}</span><span><strong>{s.fullName}</strong><small>{s.enrollmentNumber}</small></span></div></td>
-            <td><div className="att-statuses">{sessionConflict ? <span className="att-chart-caption">Status unavailable until the data conflict is resolved.</span> : ATTENDANCE_STATUSES.map(status => <button key={status.value} type="button" className="att-status" aria-pressed={(attendance[s.id] || 'PRESENT') === status.value} style={{'--status-color': statusStyle[status.value][0], '--status-bg': statusStyle[status.value][1]}} onClick={() => handleAttendanceChange(s.id, status.value)}>{status.label}</button>)}</div></td>
-            <td><input className="att-input" aria-label={`Remarks for ${s.fullName}`} placeholder="Add a note" value={remarks[s.id] || ''} disabled={sessionConflict} onChange={e => handleRemarkChange(s.id, e.target.value)} /></td>
-          </tr>)}</tbody></table></div>
-          {!visibleStudents.length && <div className="att-empty">No students match your search.</div>}
-        </> : <div className="att-empty"><Calendar size={25} style={{margin:'0 auto 10px',color:'#93c5fd'}} />{filters.classId && filters.sectionId ? 'No students found for this class and section.' : 'Your student roster will appear here.'}</div>}
+      <section className="reg-card reg-roster">
+        <div className="reg-head">
+          <h2>Class list ({students.length})</h2>
+          {!locked && <select aria-label="Set status for the whole class" value="" onChange={e=>{
+            if (e.target.value && (!hasUnsavedChanges || window.confirm('Replace all statuses, including hidden students?'))) markAll(e.target.value);
+          }}><option disabled value="">Mark all...</option>{ATTENDANCE_STATUSES.map(s=><option key={s.value} value={s.value}>{s.label}</option>)}</select>}
+        </div>
+        {!locked && <small>Everyone starts present. Mark exceptions before submitting.</small>}
+        <div className="reg-head reg-tools">
+          <label className="reg-search"><Search size={16}/><input placeholder="Name or roll number" aria-label="Find student" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/></label>
+          <select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>{ATTENDANCE_STATUSES.map(s=><option key={s.value} value={s.value}>{s.label} ({count(s.value)})</option>)}
+          </select>
+        </div>
+        {!sessionConflict && <div className="reg-summary" aria-live="polite">{ATTENDANCE_STATUSES.filter(s=>count(s.value)).map(s=>
+          <span key={s.value} data-mark={s.value}>{count(s.value)} {s.label}</span>)}</div>}
+        {visible.map(s=>{
+          const active=getStudentAttendance(s.id);
+          const more=!['PRESENT','ABSENT'].includes(active);
+          return <article className="reg-student" key={s.id}>
+            <div className="reg-head">
+              <div className="reg-name"><span className="reg-initial">{s.rollNumber || s.fullName?.[0]}</span>
+                <div><strong>{s.fullName}</strong><small>{s.enrollmentNumber}</small></div>
+              </div>
+              <button type="button" aria-label={'Remarks for '+s.fullName} aria-expanded={note===s.id} className="reg-btn" onClick={()=>setNote(note===s.id?null:s.id)}>
+                <MessageSquare size={16} fill={remarks[s.id]?'currentColor':'none'}/></button>
+            </div>
+            {sessionConflict ? 'Status unavailable' : <div className="reg-choices" role="group" aria-label={s.fullName}
+              onKeyDown={e=>{
+                if(locked || e.target.tagName!=='BUTTON' || e.ctrlKey || e.altKey || e.metaKey) return;
+                const shortcut=STATUS_SHORTCUTS.find(k=>k.key===e.key.toLowerCase());
+                if(shortcut) handleAttendanceChange(s.id,shortcut.value);
+              }}>
+              {[[Check,'PRESENT','Present'],[X,'ABSENT','Absent']].map(([Icon,value,label])=>
+                <button key={value} type="button" data-mark={value} disabled={locked} aria-pressed={active===value} onClick={()=>handleAttendanceChange(s.id,value)}><Icon size={15}/>{label}</button>)}
+              <select aria-label={'Other status for '+s.fullName} data-mark={more?active:undefined} disabled={locked} value={more?active:''} onChange={e=>handleAttendanceChange(s.id,e.target.value)}>
+                <option disabled value="">More</option>{ATTENDANCE_STATUSES.filter(s=>!['PRESENT','ABSENT'].includes(s.value)).map(status=><option value={status.value} key={status.value}>{status.label}</option>)}
+              </select>
+            </div>}
+            {note===s.id && <input className="reg-note" aria-label={'Note for '+s.fullName} disabled={locked} value={remarks[s.id] || ''} placeholder="Add a remark" onChange={e=>handleRemarkChange(s.id,e.target.value)}/>}
+          </article>;
+        })}
+        {!visible.length && <p className="reg-empty">{students.length?'No students match these filters.':'No students available.'}</p>}
       </section>
+      <footer className="reg-card reg-footer">
+        <span>{selected?.label} &middot; {students.length} students</span>
+        <div className="reg-actions">
+          {!showExisting && <button type="button" className="reg-btn" disabled={saving || !selected || !filters.date} onClick={()=>discard() && loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId)}><RotateCcw size={15}/>Reset</button>}
+          <button className="reg-btn solid" disabled={locked || !selected || !filters.date || !students.length} type="submit">
+            {showExisting ? <><Lock size={16}/>Day locked</> : saving?'Saving...':'Submit full day'}
+          </button>
+        </div>
+      </footer>
     </form>
-    <div className="att-savebar"><p>{sessionConflict ? 'Saving is disabled until the attendance data conflict is resolved.' : hasUnsavedChanges ? 'You have unsaved changes.' : 'Review the register before saving.'}</p><div className="att-actions"><button type="button" className="att-btn" onClick={() => { if (filters.classId && filters.sectionId && filters.date && filters.sessionId) loadStudents(filters.classId, filters.sectionId, filters.date, filters.sessionId); setHasUnsavedChanges(false); setError(''); setSuccess(''); }}>Reset Form</button><button type="submit" form="attendance-form" className="att-btn att-btn-primary" disabled={saving || sessionConflict || !filters.sessionId || !filters.classId || !filters.sectionId || !filters.date || !students.length}><Save size={16} />{saving ? 'Saving...' : showExisting ? 'Update Attendance' : 'Save Attendance'}</button></div></div>
   </div>;
 }

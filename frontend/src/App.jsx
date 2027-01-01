@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 
 // Components
+import { useSettings } from './hooks/index.mjs';
+import { appearanceVars, schoolAppearance } from './components/public/Appearance';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import ZoomControl from './components/ZoomControl';
@@ -84,44 +86,38 @@ const StudentFeeDetails = lazy(() => import('./pages/student/StudentFeeDetails')
 const StudentOnlinePayments = lazy(() => import('./pages/student/StudentOnlinePayments'));
 const StudentAttendance = lazy(() => import('./attendance/pages/student/StudentAttendance'));
 import './attendance/attendance-theme.css';
-import AttendanceMobileNav from './attendance/components/AttendanceMobileNav';
+import AttendanceLayout from './attendance/components/AttendanceMobileNav';
 
-const attendancePage = (page) => <div className="attendance-module">{page}<AttendanceMobileNav /></div>;
+
 
 // 404
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function PortalLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [zoom, setZoom] = useState(0.8);
   const { isAuthenticated, loading } = useAuth();
+  if (loading) return <div className="erp grid min-h-screen place-items-center">
+    <div className="h-8 w-8 animate-spin rounded-full border-b-2" style={{borderColor:'var(--e-pine)'}}/>
+  </div>;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  return <PortalWorkspace />;
+}
+
+function PortalWorkspace() {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const { data: settings } = useSettings();
   const { pathname } = useLocation();
   const isAdminPage = pathname === '/admin' || pathname.startsWith('/admin/');
   const isStudentPage = pathname === '/student' || pathname.startsWith('/student/');
   const isTeacherPage = pathname === '/teacher' || pathname.startsWith('/teacher/');
   const hideSidebar = isStudentPage || isTeacherPage;
 
-  if (loading) {
-    return (
-      <div className="erp grid min-h-screen place-items-center">
-        <div
-          className="h-8 w-8 animate-spin rounded-full border-b-2"
-          style={{ borderColor: 'var(--e-pine)' }}
-        />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
-
   return (
-    <div className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
-      <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={hideSidebar || isAdminPage} />
+    <div style={appearanceVars(schoolAppearance(settings))} data-depth={settings?.siteDepth !== false} className={`erp erp-portal-shell flex h-screen h-[100dvh] overflow-hidden flex-col${isAdminPage ? ' erp-admin-shell' : ''}`}>
+      <Navbar settings={settings} onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} hideNavigation={hideSidebar || isAdminPage} />
       <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden${isAdminPage ? ' erp-admin-body' : ''}`}>
         {!hideSidebar && (
-          <div className={isAdminPage ? 'hidden lg:block' : ''}>
+          <div className="erp-navigation">
             <Sidebar
               isOpen={sidebarOpen}
               onClose={() => setSidebarOpen(false)}
@@ -136,7 +132,7 @@ function PortalLayout() {
           <Outlet />
         </main>
       </div>
-      <ZoomControl zoom={zoom} onZoomChange={setZoom} defaultZoom={0.8} />
+      <ZoomControl zoom={zoom} onZoomChange={setZoom} defaultZoom={1} bg="var(--e-surface)" border="var(--e-rule-strong)" color="var(--e-ink)" />
     </div>
   );
 }
@@ -204,10 +200,16 @@ export default function App() {
                 <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
                 <Route path="activity" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><ActivityPage /></ProtectedRoute>} />
-                <Route path="attendance" element={attendancePage(<AdminAttendanceDashboard />)} />
-                <Route path="attendance/mark" element={attendancePage(<TeacherAttendanceMark />)} />
-                <Route path="attendance/reports" element={attendancePage(<AdminAttendanceReports />)} />
-                <Route path="attendance/history" element={attendancePage(<AdminAttendanceHistory />)} />
+                <Route path="attendance" element={<AttendanceLayout role="admin"/>}>
+                  <Route index element={<AdminAttendanceDashboard />} />
+                  <Route path="lectures" element={<AdminAttendanceDashboard page="lectures" />} />
+                  <Route path="progress" element={<AdminAttendanceDashboard page="progress" />} />
+                  <Route path="classes" element={<AdminAttendanceDashboard page="classes" />} />
+                  <Route path="analytics" element={<AdminAttendanceDashboard page="analytics" />} />
+                  <Route path="mark" element={<Navigate to="/admin/attendance/lectures" replace />} />
+                  <Route path="history" element={<AdminAttendanceHistory />} />
+                  <Route path="reports" element={<AdminAttendanceReports />} />
+                </Route>
 
                 {/* Accounts sub-routes under /admin/accounts */}
                 <Route path="accounts" element={<AccountsDashboard />} />
@@ -258,10 +260,15 @@ export default function App() {
                 <Route path="marks-entry" element={<MarksEntrySheet />} />
                 <Route path="results" element={<TeacherResultsReview />} />
                 <Route path="promotions" element={<TeacherPromotionRequest />} />
-                <Route path="attendance" element={attendancePage(<TeacherAttendanceDashboard />)} />
-                <Route path="attendance/mark" element={attendancePage(<TeacherAttendanceMark />)} />
-                <Route path="attendance/history" element={attendancePage(<TeacherAttendanceHistory />)} />
-                <Route path="attendance/reports" element={attendancePage(<TeacherAttendanceReports />)} />
+                <Route path="attendance" element={<AttendanceLayout role="teacher"/>}>
+                  <Route index element={<TeacherAttendanceDashboard />} />
+                  <Route path="lectures" element={<TeacherAttendanceDashboard page="lectures" />} />
+                  <Route path="progress" element={<TeacherAttendanceDashboard page="progress" />} />
+                  <Route path="classes" element={<TeacherAttendanceDashboard page="classes" />} />
+                  <Route path="mark" element={<TeacherAttendanceMark />} />
+                  <Route path="history" element={<TeacherAttendanceHistory />} />
+                  <Route path="reports" element={<TeacherAttendanceReports />} />
+                </Route>
               </Route>
 
               {/* Student Portal */}
@@ -271,7 +278,13 @@ export default function App() {
                 <Route path="notifications" element={<StudentDashboard view="notifications" />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />
-                <Route path="attendance" element={attendancePage(<StudentAttendance />)} />
+                <Route path="attendance" element={<AttendanceLayout role="student"/>}>
+                  <Route index element={<StudentAttendance />} />
+                  <Route path="subjects" element={<StudentAttendance page="subjects" />} />
+                  <Route path="planner" element={<StudentAttendance page="planner" />} />
+                  <Route path="calendar" element={<StudentAttendance page="calendar" />} />
+                  <Route path="history" element={<StudentAttendance page="history" />} />
+                </Route>
                 <Route path="marksheets" element={<StudentDashboard view="marksheets" />} />
                 <Route path="history" element={<StudentHistory />} />
               </Route>

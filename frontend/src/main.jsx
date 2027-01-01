@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './queryClient.mjs';
 import App from './App.jsx';
 import './index.css';
+import './components/erp/school-theme.css';
 
 // Do not render login or portal forms in a non-secure production context.
 // Browsers treat localhost as a secure context, preserving local preview.

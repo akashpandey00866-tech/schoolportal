@@ -15,6 +15,13 @@ const attendanceSchema = new mongoose.Schema(
     sectionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Section', default: null },
     sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicSession', default: null },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', default: null },
+    generalSubjects: {
+      type: [new mongoose.Schema({
+        subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
+        name: { type: String, required: true },
+      }, { _id: false })],
+      default: undefined,
+    },
     date: { type: String, required: true }, // YYYY-MM-DD
     records: { type: [attendanceRecordSchema], default: [] },
     markedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },

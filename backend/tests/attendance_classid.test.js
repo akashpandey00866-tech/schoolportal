@@ -345,7 +345,7 @@ describe('Attendance classId normalization', () => {
     }
   });
 
-  test('attendance is school-wide while the teacher dashboard remains assignment-scoped', mongoTestOptions, async () => {
+  test('daily reads remain school-wide but section ownership cannot be bypassed', mongoTestOptions, async () => {
     const allowedSection = await Section.create({ classId: assignedClass._id, name: 'A' });
     const otherSection = await Section.create({ classId: assignedClass._id, name: 'B' });
     const leaveStudent = await Student.create({ enrollmentNumber: `LEAVE-${suffix}`, fullName: 'Leave Student', email: `leave.${suffix}@schoolportal-verified.example`, classId: assignedClass._id, sectionId: allowedSection._id });
@@ -363,7 +363,8 @@ describe('Attendance classId normalization', () => {
     const unscopedHistory = await request('/api/attendance/history', { token: teacherToken, query: { classId: assignedClass._id.toString(), date: today } });
     assert.equal(unscopedHistory.status, 200);
     const unscopedSave = await fetch(`${baseUrl}/api/attendance`, { method: 'POST', headers: { Authorization: `Bearer ${teacherToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ classId: assignedClass._id, date: today, records: [{ studentId: attendanceStudent._id, status: 'PRESENT' }] }) });
-    assert.equal(unscopedSave.status, 200);
+    assert.equal(unscopedSave.status, 403);
+    assert.equal(await Attendance.countDocuments({classId:assignedClass._id,sectionId:null,date:today}),0);
     const dashboard = await request('/api/attendance/dashboard/stats', { token: teacherToken });
     assert.equal(dashboard.status, 200, JSON.stringify(dashboard.body));
     assert.equal(dashboard.body.data.todayAttendance.length, 1);

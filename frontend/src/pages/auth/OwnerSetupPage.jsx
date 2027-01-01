@@ -1,3 +1,4 @@
+import { appearanceVars, schoolAppearance } from '../../components/public/Appearance';
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -49,7 +50,7 @@ export default function OwnerSetupPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-slate-50 dark:bg-slate-950 transition-colors">
+    <div style={appearanceVars(schoolAppearance())} className="erp erp-standalone min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-slate-50 dark:bg-slate-950 transition-colors">
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>

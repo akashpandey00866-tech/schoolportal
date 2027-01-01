@@ -19,6 +19,13 @@ export function readAppearance(fallback = defaults) {
   return fallback;
 }
 
+export function schoolAppearance(school) {
+  return readAppearance(null) || {
+    color: school?.homePalette || defaults.color,
+    layout: school?.homeLayout || defaults.layout,
+  };
+}
+
 export function appearanceVars({ color }) {
   const [,green,ink,gold,mint,paper] = palettes[color] || palettes.emerald;
   return { '--green': green, '--ink': ink, '--gold': gold, '--mint': mint, '--page': paper,
@@ -57,7 +64,7 @@ export default function Appearance({ value, change, onOpen }) {
   return <div className="look" ref={root}>
     <button ref={trigger} className="look-trigger" title="Customize look" aria-label="Customize look"
       aria-expanded={open} onClick={() => { if (!open) onOpen(); setOpen(!open); }}><Palette size={21}/><span>Style</span></button>
-    {open && <section className="look-panel" aria-label="Website appearance">
+    {open && <section className="look-panel" aria-label="School appearance">
       <div><strong>Customize look</strong><button aria-label="Close appearance" onClick={close}><X size={20}/></button></div>
       <fieldset><legend>Colour combination</legend>
         {Object.entries(palettes).map(([id,[title,primary,ink,gold]]) =>
@@ -69,7 +76,7 @@ export default function Appearance({ value, change, onOpen }) {
         {Object.entries(layouts).map(([id,title]) => <button key={id} aria-pressed={value.layout === id}
           onClick={() => select({ ...value, layout: id })}><i className={'layout-icon '+id}/>{title}</button>)}
       </fieldset>
-      <p>{temporary ? 'Changes apply to this page only.' : 'Saved in this browser. Reset restores school defaults.'}</p>
+      <p>{temporary ? 'Changes apply to this page only.' : 'Colours apply across this browser, including dashboards. Reset restores school defaults.'}</p>
       <div><button onClick={() => select(null)}><RotateCcw size={16}/>Reset</button><button className="home-button" onClick={close}>Done</button></div>
     </section>}
   </div>;

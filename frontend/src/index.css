@@ -693,7 +693,7 @@ img {
   }
 }
 /* ============================================================
-   Internal ERP design system — "The Prospectus, internal edition"
+   Internal ERP design system ï¿½ "The Prospectus, internal edition"
    Scoped to .erp so the public site and auth screens are untouched.
    ============================================================ */
 
@@ -1778,7 +1778,7 @@ img {
 }
 @media (max-width: 640px) {
   .erp:has(.attendance-module) .mobile-app-dock { display: none; }
-  .erp .erp-main:has(.attendance-module) { background: #080d10 !important; }
+  .erp .erp-main:has(.attendance-module) { background: var(--e-paper) !important; }
 }
 
 /* Loading placeholders for public information. */

@@ -1,10 +1,11 @@
+import { appearanceVars, schoolAppearance } from '../components/public/Appearance';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { GraduationCap, ArrowLeft } from 'lucide-react';
 
 export default function NotFoundPage() {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
+    <div style={appearanceVars(schoolAppearance())} className="erp erp-standalone min-h-screen flex flex-col items-center justify-center p-6 text-center bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
       <div className="w-16 h-16 rounded-3xl bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-2xl mb-4">
         <GraduationCap className="w-8 h-8" />
       </div>

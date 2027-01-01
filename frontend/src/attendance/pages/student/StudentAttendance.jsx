@@ -1,101 +1,42 @@
-﻿import React, { useEffect, useState, useMemo } from 'react';
-import { Calendar, CheckCircle2, XCircle, AlertTriangle, MinusCircle, Download, ChevronLeft, ChevronRight, Clock, UserCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import '../../components/register.css';
+import React, { useState } from 'react';
+import { Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
-import { AttendanceHeader, AttendanceMetric, AttendanceSectionHeading } from '../../components/AttendanceUI';
+import { AttendanceSectionHeading } from '../../components/AttendanceUI';
+import LecturePlan from '../../components/LecturePlan';
+import { project, percent, bySubject, statuses } from '../../components/lectureMath.mjs';
 
-export default function StudentAttendance() {
-  const { user } = useAuth();
-  const profile = useQuery({
-    queryKey: ['attendance', 'student-profile', user?.studentId || user?.id],
-    queryFn: async () => (await api.get('/students/me')).data.data,
-    enabled: user?.role === 'student',
+function useRecords(user,path,enabled=true) {
+  return useQuery({
+    queryKey:['attendance',user?.studentId || user?.id,path],
+    queryFn:async ()=>(await api.get(path)).data.data,
+    enabled:enabled && user?.role==='student', retry:1,
   });
-  const [attendance, setAttendance] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [filters, setFilters] = useState({
-    fromDate: '',
-    toDate: '',
-    status: '',
-    month: '',
-  });
-  const [summary, setSummary] = useState({
-    totalDays: 0,
-    presentDays: 0,
-    absentDays: 0,
-    lateDays: 0,
-    leaveDays: 0,
-    excusedDays: 0,
-    attendancePercentage: 0,
-  });
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+}
 
-  const fetchAttendance = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      
-      const params = new URLSearchParams();
-      if (filters.fromDate) params.append('fromDate', filters.fromDate);
-      if (filters.toDate) params.append('toDate', filters.toDate);
-      if (filters.status) params.append('status', filters.status);
-      
-      const res = await api.get(`/attendance?${params.toString()}`);
-      
-      if (res.data?.success) {
-        const data = res.data.data || [];
-        setAttendance(data);
-        
-        // Calculate summary
-        const present = data.filter(a => a.status === 'PRESENT').length;
-        const late = data.filter(a => a.status === 'LATE').length;
-        const absent = data.filter(a => a.status === 'ABSENT').length;
-        const leave = data.filter(a => a.status === 'LEAVE').length;
-        const excused = data.filter(a => a.status === 'EXCUSED').length;
-        const halfDay = data.filter(a => a.status === 'HALF_DAY').length;
-        const total = data.length;
-        
-        setSummary({
-          totalDays: total,
-          presentDays: present,
-          absentDays: absent,
-          lateDays: late,
-          leaveDays: leave,
-          excusedDays: excused,
-          halfDayDays: halfDay,
-          attendancePercentage: total > 0 ? (((present + late + halfDay) / total) * 100).toFixed(1) : 0,
-        });
-      } else {
-        setError(res.data?.message || 'Failed to load attendance records.');
-      }
-    } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load attendance records.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    // Set default date range to current month
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-    
-    setFilters(f => ({
-      ...f,
-      fromDate: firstDay.toLocaleDateString('en-CA'),
-      toDate: lastDay.toLocaleDateString('en-CA'),
-    }));
-    
-  }, []);
-
-  useEffect(() => {
-    fetchAttendance();
-  }, [filters]);
-
+const headings={overview:'My attendance',subjects:'Subject attendance',planner:'Lecture planner',calendar:'Daily calendar',history:'Daily history'};
+export default function StudentAttendance({page='overview'}) {
+  const dailyPage=page==='calendar'||page==='history';
+  const {user}=useAuth();
+  const profile=useRecords(user,'/students/me');
+  const daily=useRecords(user,'/attendance');
+  const lectures=useRecords(user,'/attendance/lectures',!dailyPage);
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState('');
+  const [currentMonth,setCurrentMonth]=useState(new Date());
+  const [filters,setFilters]=useState(()=>({
+    fromDate:new Date(currentMonth.getFullYear(),currentMonth.getMonth(),1).toLocaleDateString('en-CA'),
+    toDate:new Date(currentMonth.getFullYear(),currentMonth.getMonth()+1,0).toLocaleDateString('en-CA'),status:''
+  }));
+  const attendance=(daily.data || []).filter(r=>(!filters.fromDate || r.date>=filters.fromDate) &&
+    (!filters.toDate || r.date<=filters.toDate) && (!filters.status || filters.status===r.status));
+  const stats=project(attendance);
+  const tags=bySubject(attendance);
+  const info=profile.data;
+  const overall=project(daily.data || []);
   const handleMonthChange = (delta) => {
     const next = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + delta, 1);
     const format = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -106,7 +47,7 @@ export default function StudentAttendance() {
   const handleDateRangeChange = (preset) => {
     const today = new Date();
     let fromDate = '', toDate = '';
-    
+
     switch (preset) {
       case 'month':
         fromDate = new Date(today.getFullYear(), today.getMonth(), 1).toLocaleDateString('en-CA');
@@ -126,7 +67,7 @@ export default function StudentAttendance() {
         fromDate = toDate = today.toLocaleDateString('en-CA');
         break;
     }
-    
+
     if (toDate) setCurrentMonth(new Date(`${toDate}T00:00:00`));
     setFilters(f => ({ ...f, fromDate, toDate }));
   };
@@ -138,11 +79,11 @@ export default function StudentAttendance() {
       if (filters.fromDate) params.append('fromDate', filters.fromDate);
       if (filters.toDate) params.append('toDate', filters.toDate);
       if (filters.status) params.append('status', filters.status);
-      
+
       const res = await api.get(`/attendance/export/excel?${params.toString()}`, {
         responseType: 'blob',
       });
-      
+
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const link = document.createElement('a');
       link.href = url;
@@ -159,99 +100,54 @@ export default function StudentAttendance() {
   };
 
   const monthLabel = currentMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
-  const chartData = [
-    { name: 'Present', value: summary.presentDays, color: '#16a34a' },
-    { name: 'Absent', value: summary.absentDays, color: '#dc2626' },
-    { name: 'Late', value: summary.lateDays, color: '#f59e0b' },
-    { name: 'Leave', value: summary.leaveDays, color: '#7c3aed' },
-    { name: 'Half day', value: summary.halfDayDays || 0, color: '#2563eb' },
-    { name: 'Excused', value: summary.excusedDays, color: '#64748b' },
-  ].filter(item => item.value > 0);
-
-  const subjectBreakdown = useMemo(() => {
-    const map = new Map();
-    for (const rec of attendance) {
-      const subObj = rec.subjectId && typeof rec.subjectId === 'object' ? rec.subjectId : null;
-      const key = subObj?._id || subObj?.id || rec.subjectId || rec.subjectName || 'general';
-      const name = subObj?.name || rec.subjectName || 'General / Daily';
-      const code = subObj?.code || '';
-      if (!map.has(key)) {
-        map.set(key, { key, name, code, total: 0, attended: 0, absent: 0 });
-      }
-      const entry = map.get(key);
-      entry.total += 1;
-      if (rec.status === 'PRESENT' || rec.status === 'LATE' || rec.status === 'HALF_DAY') {
-        entry.attended += 1;
-      } else if (rec.status === 'ABSENT') {
-        entry.absent += 1;
-      }
-    }
-    return Array.from(map.values()).map((s) => ({
-      ...s,
-      percentage: s.total > 0 ? Number(((s.attended / s.total) * 100).toFixed(1)) : 0,
-    }));
-  }, [attendance]);
-
-  if (loading) {
-    return (
-      <div className="space-y-4" role="status" aria-label="Loading attendance">
-        <div className="h-8 w-48 rounded-lg bg-slate-200 animate-pulse" />
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[1, 2, 3, 4].map(item => <div key={item} className="h-24 rounded-xl bg-slate-200 animate-pulse" />)}
-        </div>
-        <div className="h-64 rounded-xl bg-slate-200 animate-pulse" />
-      </div>
-    );
-  }
-
-  const statusColors = { PRESENT:'#16a34a', ABSENT:'#dc2626', LATE:'#f59e0b', LEAVE:'#7c3aed', HALF_DAY:'#2563eb', EXCUSED:'#64748b' };
+  const statusColors = { PRESENT:'#16a34a', ABSENT:'#dc2626', LATE:'#f59e0b', LEAVE:'#7c3aed', HALF_DAY:'#647b39', EXCUSED:'#64748b' };
 
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const todayDate = new Date().toLocaleDateString('en-CA');
-
-  return <div className="att-page">
-    <AttendanceHeader eyebrow="Student workspace / Attendance" title="My Attendance" description={`Your attendance at a glance, ${user?.fullName || 'student'}.`} actions={<button className="att-btn" onClick={handleExport} disabled={!attendance.length}><Download size={16} /> Export Excel</button>} />
-    {user?.role === 'student' && <section className="att-profile-strip" aria-label="Student enrollment details">{profile.isLoading ? <span>Loading enrollment details…</span> : profile.isError ? <span role="alert">Enrollment details could not be loaded. <button type="button" onClick={() => profile.refetch()}>Retry</button></span> : <>{[['Class', profile.data?.className], ['Section', profile.data?.sectionName], ['Session', profile.data?.sessionName], ['Enrollment', profile.data?.enrollmentNumber]].map(([label,value]) => <div key={label}><small>{label}</small><strong>{value || 'Not available'}</strong></div>)}</>}</section>}
-    {error && <div role="alert" className="att-banner">{error}<button className="att-btn" type="button" onClick={fetchAttendance}>Retry</button></div>}
+  return <div className="att-page lec-page reg-page reg-student-page">
+    <header className="reg-head">
+      <div><div className="reg-label">{[info?.className,info?.sectionName,lectures.data?.sessionName || info?.sessionName,info?.enrollmentNumber].filter(Boolean).join(' / ')}</div>
+        <h1 className="text-2xl font-bold">{headings[page]}</h1>
+      </div>
+      <Link className="reg-pill" style={{minHeight:44}} to="/student/attendance/calendar">Daily {percent(overall.rate)}</Link>
+    </header>
+    {!dailyPage && <>
+    {lectures.isLoading && <p role="status">Loading lectures...</p>}
+    {lectures.isError ? <div role="alert">{lectures.error.response?.data?.message || 'Lecture records unavailable.'} <button className="att-btn" onClick={()=>lectures.refetch()}>Retry</button></div>
+      : lectures.data && <LecturePlan page={page} rows={lectures.data.rows} title="Session lectures"/>}
+    </>}
+    {dailyPage && <>
+    <section id="attendance-daily" className="att-panel lec-stack">
+      <div className="lec-row"><div><small>Daily register / All dates</small><h2>{percent(overall.rate)} &middot; {overall.count} of {overall.total} days attended</h2></div>
+        {page==='calendar' ? <Link className="reg-btn" to="/student/attendance/history">History &amp; export</Link> :
+        <button className="att-btn" onClick={handleExport} disabled={!attendance.length || loading}><Download size={16}/> Export filtered days</button>}</div>
+      {error && <p role="alert">{error}</p>}
+      {daily.isError && <button className="att-btn" onClick={()=>daily.refetch()}>Could not load days. Retry</button>}
+      {daily.isLoading && <p>Loading days...</p>}
     <div className="att-toolbar"><div className="att-actions"><button className="att-btn" onClick={() => handleMonthChange(-1)} aria-label="Previous month"><ChevronLeft size={16}/></button><strong style={{fontSize:14,minWidth:130,textAlign:'center'}}>{monthLabel}</strong><button className="att-btn" onClick={() => handleMonthChange(1)} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="att-actions">{[['month','Month'],['lastMonth','Last month'],['week','Week'],['today','Today']].map(([preset,label]) => <button key={preset} className="att-btn" onClick={() => handleDateRangeChange(preset)}>{label}</button>)}</div></div>
-    {summary.totalDays > 0 && Number(summary.attendancePercentage) < 75 && <div role="status" className="att-banner"><AlertTriangle size={17}/>Your attendance is below 75% for the selected period.</div>}
-    <div className="att-student-hero">
-      <section className="att-score"><div><p>YOUR ATTENDANCE</p><h2>Showing up makes a difference.</h2></div><div><strong>{summary.attendancePercentage}%</strong><div className="att-score-bar"><span style={{width:`${Math.min(100, Number(summary.attendancePercentage))}%`}} /></div><small>{summary.presentDays} present out of {summary.totalDays} total lectures</small></div></section>
-      <section className="att-panel"><AttendanceSectionHeading eyebrow="Your breakdown" title="Attendance at a glance" description="A snapshot of your recorded statuses." />{chartData.length ? <div className="att-chart" role="img" aria-label={chartData.map(item => `${item.name}: ${item.value}`).join(', ')}><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={chartData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={3} isAnimationActive={false}>{chartData.map(item => <Cell key={item.name} fill={item.color} stroke="none" />)}</Pie><Tooltip/><Legend iconType="circle" wrapperStyle={{fontSize:11}}/></PieChart></ResponsiveContainer></div> : <div className="att-empty">No attendance records for this period.</div>}</section>
-    </div>
-    <div className="att-metrics">
-      <AttendanceMetric label="Present" value={summary.presentDays} detail="Days present" icon={UserCheck} tone="green"/>
-      <AttendanceMetric label="Absent" value={summary.absentDays} detail="Days absent" icon={XCircle} tone="red"/>
-      <AttendanceMetric label="Late" value={summary.lateDays} detail="Late arrivals" icon={Clock} tone="amber"/>
-      <AttendanceMetric label="Leave" value={summary.leaveDays} detail="Days on leave" icon={Calendar} tone="purple"/>
-      <AttendanceMetric label="Half day" value={summary.halfDayDays || 0} detail="Partial days" icon={MinusCircle}/>
-      <AttendanceMetric label="Excused" value={summary.excusedDays} detail="Excused absences" icon={CheckCircle2}/>
-    </div>
-    <div className="att-two-col">
-      <section id="subject-wise-attendance" className="att-panel">
-        <AttendanceSectionHeading eyebrow="Subject breakdown" title="Subject-wise attendance" description="Attendance percentage grouped by subject." />
-        {subjectBreakdown.length ? (
-          <ul className="att-insight-list">
-            {subjectBreakdown.map((sub) => (
-              <li key={sub.key} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong>{sub.name}{sub.code ? ` (${sub.code})` : ''}</strong>
-                  <span className="att-badge" style={{ color: sub.percentage >= 75 ? '#16a34a' : '#dc2626', background: sub.percentage >= 75 ? '#dcfce7' : '#fee2e2' }}>{sub.percentage}%</span>
-                </div>
-                <div className="att-score-bar"><span style={{ width: `${Math.min(100, sub.percentage)}%` }} /></div>
-                <small style={{ color: '#64748b' }}>Total Lectures: <strong>{sub.total}</strong> · Present: <strong>{sub.attended}</strong> · Absent: <strong>{sub.absent}</strong></small>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="att-empty">No subject-wise attendance records for this period.</div>
-        )}
-      </section>
-      <section id="attendance-calendar" className="att-panel"><AttendanceSectionHeading eyebrow="Your calendar" title={monthLabel} description="A day-by-day view of your attendance."/><div className="att-calendar">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => <div className="att-calendar-head" key={day}>{day}</div>)}{Array.from({length:firstDay},(_,i) => <div key={`empty-${i}`}/>)}{Array.from({length:daysInMonth},(_,i) => { const day=i+1; const date=`${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const record=attendance.find(item => item.date===date); return <div key={day} className={`att-calendar-day ${date===todayDate?'is-today':''}`} title={record?.status || 'No record'}><span>{day}</span>{record && <span className="att-calendar-dot" style={{background:statusColors[record.status] || '#64748b'}}/>}</div>; })}</div><p className="att-chart-caption" style={{marginTop:14}}>Green · Present &nbsp; Red · Absent &nbsp; Amber · Late &nbsp; Purple · Leave</p></section>
-    </div>
-    <section id="attendance-history" className="att-panel"><AttendanceSectionHeading eyebrow="Your records" title="Attendance history" description="Review your day-wise attendance and remarks."/><div className="att-table-wrap att-history"><table className="att-table"><thead><tr><th>Date</th><th>Day</th><th>Subject</th><th>Status</th><th>Remarks</th></tr></thead><tbody>{attendance.map((a,index) => { const date=new Date(a.date+'T00:00:00'); const subjectLabel = (a.subjectId && typeof a.subjectId === 'object' ? a.subjectId.name : null) || a.subjectName || 'General'; return <tr key={a.id || index}><td data-label="Date"><strong>{date.toLocaleDateString('en-IN',{year:'numeric',month:'short',day:'numeric'})}</strong></td><td data-label="Day">{date.toLocaleDateString('en-IN',{weekday:'short'})}</td><td data-label="Subject">{subjectLabel}</td><td data-label="Status"><span className="att-badge" data-status={a.status} style={{color:statusColors[a.status] || '#64748b',background:(statusColors[a.status] || '#64748b')+'18'}}>{a.status}</span></td><td data-label="Remarks">{a.remarks || '—'}</td></tr>; })}</tbody></table>{!attendance.length && <div className="att-empty">No attendance records found for the selected filters.</div>}</div></section>
+      {page==='history' && <>
+      <div className="lec-row">
+        {['fromDate','toDate'].map(key=><label key={key}>{key==='fromDate'?'From':'To'}
+          <input type="date" value={filters[key]} onChange={e=>{
+            setFilters({...filters,[key]:e.target.value});
+            if(e.target.value) setCurrentMonth(new Date(e.target.value+'T00:00:00'));
+          }}/></label>)}
+        <label>Status<select value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}>
+          <option value="">All statuses</option>{statuses.map(s=><option key={s}>{s}</option>)}
+        </select></label>
+      </div>
+      <b>Filtered days &middot; {stats.count}/{stats.total} attended {percent(stats.rate)}</b>
+      <div className="lec-row">{statuses.map(s=><small key={s}>{s.replace('_',' ')} {attendance.filter(a=>a.status===s).length}</small>)}</div>
+      {!!tags.length && <details><summary>Daily subject tags</summary>{tags.map(g=><p key={g.id}>{g.name} &middot; {percent(project(g.rows).rate)} ({g.rows.length} days)</p>)}</details>}
+      </>}
+    </section>
+    {page==='calendar' ?
+      <section id="daily-grid" className="att-panel"><AttendanceSectionHeading eyebrow="Your calendar" title={monthLabel} description="A day-by-day view of your attendance."/><div className="att-calendar">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => <div className="att-calendar-head" key={day}>{day}</div>)}{Array.from({length:firstDay},(_,i) => <div key={`empty-${i}`}/>)}{Array.from({length:daysInMonth},(_,i) => { const day=i+1; const date=`${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const record=attendance.find(item => item.date===date); return <div key={day} className={`att-calendar-day ${date===todayDate?'is-today':''}`} title={record?.status || 'No record'}><span>{day}</span>{record && <span className="att-calendar-dot" style={{background:statusColors[record.status] || '#64748b'}}/>}</div>; })}</div><p className="att-chart-caption" style={{marginTop:14}}>Green · Present &nbsp; Red · Absent &nbsp; Amber · Late &nbsp; Purple · Leave</p></section>
+    :
+    <section id="daily-records" className="att-panel"><AttendanceSectionHeading eyebrow="Your records" title="Attendance history" description="Review your day-wise attendance and remarks."/><div className="att-table-wrap att-history"><table className="att-table"><thead><tr><th>Date</th><th>Day</th><th>Subject</th><th>Status</th><th>Remarks</th></tr></thead><tbody>{attendance.map((a,index) => { const date=new Date(a.date+'T00:00:00'); const subjectLabel = (a.subjectId && typeof a.subjectId === 'object' ? a.subjectId.name : null) || a.subjectName || 'General'; return <tr key={a.id || index}><td data-label="Date"><strong>{date.toLocaleDateString('en-IN',{year:'numeric',month:'short',day:'numeric'})}</strong></td><td data-label="Day">{date.toLocaleDateString('en-IN',{weekday:'short'})}</td><td data-label="Subject">{subjectLabel}</td><td data-label="Status"><span className="att-badge" data-status={a.status} style={{color:statusColors[a.status] || '#64748b',background:(statusColors[a.status] || '#64748b')+'18'}}>{a.status}</span></td><td data-label="Remarks">{a.remarks || '—'}</td></tr>; })}</tbody></table>{!attendance.length && <div className="att-empty">No attendance records found for the selected filters.</div>}</div></section>
+    }</>}
   </div>;
 }

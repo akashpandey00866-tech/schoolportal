@@ -24,7 +24,7 @@ export default function StudentHome() {
         <h1 className="erp-title text-2xl sm:text-3xl">Welcome, {name}</h1>
         <p className="text-sm leading-6" style={{ color: 'var(--e-ink-muted)' }}>Choose a section to open your school information.</p>
       </header>
-      <nav aria-label="Student sections" className="grid grid-cols-3 gap-2 sm:gap-3">
+      <nav aria-label="Student sections" className="grid grid-cols-2 min-[375px]:grid-cols-3 gap-2 sm:gap-3">
         {sections.map(({ name: title, description, path, icon: Icon }, index) => (
           <Link key={path} to={path} className="group flex min-h-36 min-w-0 flex-col justify-between rounded-xl border p-2.5 transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:rounded-2xl sm:p-5" style={{ background: 'var(--e-surface)', borderColor: 'var(--e-rule)', outlineColor: 'var(--e-pine)' }}>
             <div className="flex items-start justify-between gap-3">
@@ -32,7 +32,7 @@ export default function StudentHome() {
               <span className="text-xs font-medium tabular-nums" style={{ color: 'var(--e-ink-muted)' }}>{String(index + 1).padStart(2, '0')}</span>
             </div>
             <div className="mt-3 flex min-w-0 items-end justify-between gap-1 sm:mt-5 sm:gap-3">
-              <div className="min-w-0"><h2 className="break-words text-xs font-semibold sm:text-base" style={{ color: 'var(--e-ink)' }}>{title}</h2><p className="mt-1 break-words text-xs leading-4 sm:leading-5" style={{ color: 'var(--e-ink-muted)' }}>{description}</p></div>
+              <div className="min-w-0"><h2 className="break-words text-[13px] font-semibold sm:text-base" style={{ color: 'var(--e-ink)' }}>{title}</h2><p className="mt-1 break-words text-xs leading-4 sm:leading-5" style={{ color: 'var(--e-ink-muted)' }}>{description}</p></div>
               <ArrowUpRight className="hidden h-4 w-4 shrink-0 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 sm:block" style={{ color: 'var(--e-pine)' }} aria-hidden="true" />
             </div>
           </Link>

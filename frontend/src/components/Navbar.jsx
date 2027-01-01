@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useSettings } from '../hooks/index.mjs';
+
 import { getPortalFromPath, getAllowedPortals } from './erp/portalRoutes';
 import ThemeToggle from './ThemeToggle';
 import {
@@ -23,9 +23,9 @@ const PORTALS = {
   result_publication: { name: 'Result Publication', route: '/publication', icon: Award }
 };
 
-export default function Navbar({ onToggleSidebar, hideNavigation = false }) {
+export default function Navbar({ settings, onToggleSidebar, hideNavigation = false }) {
   const { user, activePortal, switchPortal, logout } = useAuth();
-  const { data: settings } = useSettings();
+
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const wrapRef = useRef(null);
   const navigate = useNavigate();

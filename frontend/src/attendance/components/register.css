@@ -1,0 +1,154 @@
+.reg-page{font-size:14px;line-height:1.5;overflow-wrap:anywhere;--line:var(--e-rule);--muted:var(--e-ink-muted);--accent:var(--e-accent-text)}
+.reg-page [hidden]{display:none!important}
+.reg-page :is(section,article,div,label,select,input){min-width:0}
+.reg-page :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.reg-page h1{font-weight:750;font-size:clamp(23px,2.3vw,32px);letter-spacing:-.04em;line-height:1.2;margin-top:4px}
+.reg-page h2{font-weight:700;font-size:18px;letter-spacing:-.02em}
+.reg-page small{display:block;font-size:13px;color:var(--muted);line-height:1.6}
+.reg-label{font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.1em;color:var(--accent)}
+.reg-head,.reg-actions,.reg-summary,.reg-footer,.reg-tabs,.reg-name{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.reg-head,.reg-footer{justify-content:space-between}
+.reg-card,.reg-page .att-panel{background:var(--e-surface);border:1px solid var(--line);border-radius:18px;padding:clamp(15px,2vw,24px);box-shadow:0 3px 12px #173d2b05}
+.reg-page summary{cursor:pointer;font-weight:650;line-height:1.6}
+.reg-card[open]>summary{margin-bottom:16px}
+.reg-page .reg-btn,.reg-tabs :is(button,a),.reg-choices button,.reg-pill{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 15px;min-height:44px;font-size:13px;font-weight:650;color:var(--e-ink);background:var(--e-surface);border:1px solid var(--line);border-radius:11px;text-decoration:none}
+.reg-page .reg-btn.solid,.reg-page .reg-btn.solid:hover{background:var(--e-pine);color:var(--e-on-pine);border-color:transparent}
+.reg-page .reg-btn:hover,.reg-tabs :is(button,a):hover,.reg-choices button:hover{border-color:var(--accent)}
+.reg-page button:disabled{cursor:default}
+.reg-page .reg-btn:disabled{opacity:.65}
+.reg-tabs{width:fit-content;max-width:100%;padding:4px;gap:3px;background:var(--e-surface-2);border:1px solid var(--line);border-radius:14px}
+.reg-tabs :is(button,a){flex:auto;border-color:transparent;background:transparent;color:var(--muted)}
+.reg-tabs :is([aria-pressed=true],[aria-current=page]){background:var(--e-surface);color:var(--accent);border-color:var(--line);box-shadow:0 2px 4px #112c2210}
+.reg-pill,.reg-summary span{min-height:30px;padding:5px 11px;border:0;border-radius:20px;font-size:12px;font-weight:650;background:var(--e-pine-soft);color:var(--accent)}
+.reg-pill.pending{background:#fcf1d9;color:#855617}
+.reg-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px}
+.reg-hero,.reg-page .lec-score{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;padding:clamp(20px,2vw,30px);color:var(--e-on-pine);background:linear-gradient(115deg,var(--e-pine-deep),var(--e-pine))}
+.reg-hero:before,.reg-page .lec-score:before{content:'';position:absolute;z-index:-1;width:260px;height:260px;right:-104px;top:-126px;border:1px solid #ffffff26;border-radius:50%;box-shadow:0 0 0 22px #ffffff09,0 0 0 46px #ffffff09,0 0 0 70px #ffffff08,0 0 0 94px #ffffff06}
+.reg-hero .reg-label,.erp .reg-hero p{color:inherit!important}
+.reg-number{font-size:clamp(36px,4vw,50px);font-weight:700;letter-spacing:-.05em}
+.reg-track{display:flex;height:8px;border-radius:8px;overflow:hidden;gap:0;background:#ffffff30;margin-top:20px}
+.reg-counts{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;gap:12px}
+.reg-counts small i{display:inline-block;margin-right:6px;width:8px;height:8px;background:#25996d;border-radius:50%}
+.reg-counts div:nth-child(2) i{background:#dd6b5e}
+.reg-counts div:nth-child(3) i{background:#d09832}
+.reg-counts div:nth-child(4) i{background:#aa80cf}
+.reg-counts div:nth-child(5) i{background:#84a453}
+.reg-counts div:nth-child(6) i{background:#889490}
+.reg-counts b{font-size:24px;letter-spacing:-.03em}
+.reg-tools{margin:15px 0}
+.reg-page .reg-search{position:relative;display:flex;flex:0 1 270px}
+.reg-search svg{position:absolute;left:13px;top:14px;color:var(--muted)}
+.reg-page :is(.reg-card input,.reg-card select){min-height:44px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--e-surface);color:var(--e-ink);font-size:14px}
+.reg-page .reg-search input{padding-left:38px;width:100%}
+.reg-group{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;border-top:1px solid var(--line);padding:15px 0}
+.reg-initial{display:grid;place-items:center;background:var(--e-pine-soft);color:var(--accent);border-radius:12px;min-width:42px;min-height:42px;font-weight:700}
+.reg-rate{width:clamp(70px,13vw,158px);text-align:right}
+.reg-rate b{display:block;margin-bottom:6px}
+.reg-empty{text-align:center;padding:28px 0;color:var(--muted)}
+.reg-setup{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.reg-setup details{flex:1 1 230px;color:var(--accent)}
+.reg-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;flex:1 1 445px}
+.reg-fields :is(input,select){width:100%}
+.reg-student{display:grid;grid-template-columns:1fr minmax(325px,42%);align-items:center;gap:12px;border-top:1px solid var(--line);padding:14px 0}
+.reg-name{flex-wrap:nowrap;flex:1}
+.reg-student .reg-btn{padding:0;width:44px}
+.reg-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.reg-choices button{padding:0 3px}
+.reg-summary{margin-bottom:16px;gap:6px}
+.reg-page .reg-choices select[data-mark],.reg-summary span{color:#855617!important;background:#fff2d6!important}
+.reg-page [data-mark=PRESENT]:is(span,[aria-pressed=true]){color:#11593e!important;background:#d9f5e7!important;border-color:#84cda9}
+.reg-page [data-mark=ABSENT]:is(span,[aria-pressed=true]){color:#9c302b!important;background:#ffebe7!important;border-color:#ea9688}
+.reg-note{grid-column:1/-1}
+.reg-footer{padding:12px 16px;box-shadow:0 4px 24px #112c221a}
+.reg-page .lec-subjects button{background:var(--e-surface-2);padding:18px;border-radius:14px}
+.reg-page .lec-subjects button[aria-pressed=true]{border-color:var(--accent);background:var(--e-pine-soft)}
+.reg-page .lec-track{position:relative}
+.reg-page .lec-track em{position:absolute;width:2px;height:13px;top:-3px;background:var(--e-ink);border-radius:2px}
+.reg-recent{display:flex;gap:5px;margin-top:10px}
+.reg-recent span{display:grid;place-items:center;background:#ffffff21;border:1px solid #ffffff22;width:26px;height:28px;border-radius:7px;font-size:12px;font-weight:700}
+.reg-recent span[data-missed=true]{background:#ffdabd;color:#85362a}
+@media(max-width:640px){
+ .reg-page .reg-desktop,.reg-student-page>.reg-tabs{display:none}
+ .reg-page .reg-head .reg-actions:has(.reg-back){display:contents}
+ .reg-page .reg-head .reg-back{display:none}
+ .reg-mark-page>header h1{font-size:20px}
+ .reg-mark-page .reg-actions a:last-child{font-size:12px;padding:0 7px}
+ .reg-mark-page .reg-actions svg{display:none}
+ .reg-page.reg-mark-page .reg-card{padding:12px}
+ .reg-page.reg-mark-page .reg-tools{margin:10px 0}
+ .reg-page.reg-mark-page .reg-summary{margin-bottom:8px}
+ .reg-page.reg-mark-page .reg-student{gap:6px;padding:9px 0}
+ .reg-page .reg-hero{display:grid;grid-template-columns:1fr auto;align-items:center;padding:16px 20px}
+ .reg-page .reg-hero .reg-label,.reg-page .reg-hero .reg-track{grid-column:1/-1}
+ .reg-page .reg-hero .reg-track{margin-top:6px}
+ .reg-page .reg-hero p{font-size:12px}
+ .reg-page .reg-counts{gap:6px}
+ .reg-page .reg-counts div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ .reg-page .reg-counts b{font-size:16px}
+ .reg-page .reg-counts small{font-size:11px}
+ .reg-page .reg-counts small i{width:6px;height:6px;margin-right:3px}
+ .reg-page .reg-counts{padding:12px}
+ .reg-page .reg-footer{margin-right:52px}
+ .reg-page .reg-footer .reg-btn{padding:0 8px;gap:4px;font-size:12px}
+ .reg-page .reg-footer .reg-actions{gap:6px}
+ .reg-page .reg-footer .reg-actions svg{display:none}
+ .reg-page .reg-footer .solid{flex:auto}
+ .reg-page .reg-footer .reg-actions{flex-wrap:nowrap}
+ .reg-page .reg-footer{padding:8px!important}
+}
+@media(max-width:900px){
+
+ .reg-student{grid-template-columns:1fr}
+}
+@media(max-width:700px){
+ .reg-overview{grid-template-columns:1fr;gap:10px}
+ .reg-tabs{width:100%}
+ .reg-tabs :is(button,a){padding:0 5px;gap:5px;font-size:12px}
+ .reg-page .reg-search{flex:1 1 100%}
+ .reg-roster .reg-search{flex:1 1 110px}
+ .reg-roster .reg-tools select{max-width:42%}
+ .reg-counts b{font-size:20px}
+ .reg-counts small,.reg-page .reg-choices select{font-size:12px}
+ .reg-counts{gap:8px}
+ .reg-footer>span{display:none}
+ .reg-footer .reg-actions{width:100%}
+ .reg-footer .solid{flex:1}
+ .reg-page .reg-btn{padding:0 10px}
+ .reg-group{gap:8px}
+ .reg-page .reg-choices button{font-size:12px;gap:3px}
+ .reg-page .reg-choices select{padding:5px}
+ .reg-page .lec-score{padding:18px 14px}
+ .reg-setup{gap:10px}
+ .reg-page .reg-fields :is(input,select){padding:4px;font-size:13px}
+ .reg-page .reg-fields{gap:8px}
+ .reg-page .reg-tools{gap:8px}
+ .reg-page .reg-roster .reg-tools input{font-size:13px}
+}
+@media(max-width:400px){
+ .reg-tabs svg,.reg-choices svg{display:none}
+ .reg-card{padding:12px}
+ .reg-page .reg-roster .reg-tools select{font-size:12px;padding:5px}
+ .reg-recent span{width:20px;height:24px}
+ .reg-recent{gap:3px}
+}
+
+@media(min-width:641px){.reg-page .reg-footer{margin-right:155px}.reg-page .reg-footer .reg-actions{margin-left:auto}}
+@media(min-width:641px) and (max-width:820px){.reg-page .reg-footer>span{display:none}}
+.reg-page .reg-roster select,.reg-page .reg-search input{font-weight:500}
+.reg-page .lec-track em{pointer-events:none}
+.reg-page .reg-plan .lec-score h2{line-height:1.25}
+@media(max-width:345px){.reg-page .reg-counts div{display:block}.reg-page .reg-counts small{font-size:10px}}
+
+/* Dock the collapsed zoom control beside mobile navigation, keeping rows accessible. */
+@media(max-width:640px) {
+  .erp:has(.reg-page) .attendance-module .att-mobile-nav {
+    padding-right:60px;
+    justify-content:space-evenly;
+  }
+  .erp:has(.reg-page) .att-mobile-nav a { flex:1;min-width:0 }
+  .erp:has(.reg-page) .portal-zoom { z-index:42 }
+  .erp:has(.reg-page) .portal-zoom[data-open="false"] {
+    --zoom-bottom:calc(12px + env(safe-area-inset-bottom));
+  }
+  .erp .reg-page .reg-footer { margin-right:0 }
+}

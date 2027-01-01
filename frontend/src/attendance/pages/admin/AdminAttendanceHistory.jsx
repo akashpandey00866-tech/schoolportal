@@ -403,7 +403,7 @@ export default function AdminAttendanceHistory() {
           <Link to="/admin/attendance" className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5" /> Dashboard
           </Link>
-          <Link to="/teacher/attendance/reports" className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium flex items-center gap-1">
+          <Link to="/admin/attendance/reports" className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium flex items-center gap-1">
             <BarChart3 className="w-3.5 h-3.5" /> Reports
           </Link>
         </div>

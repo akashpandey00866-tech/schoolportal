@@ -1,3 +1,4 @@
+const { markGeneral, subjectRecords } = require('./lectureAttendanceController');
 const { db, COLLECTIONS } = require('../config/firebase');
 const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected, withMongoTransaction } = require('../config/database');
@@ -106,7 +107,24 @@ async function getTeacherAssignedClasses(user) {
     const teacher = user.teacherId
       ? await Teacher.findById(user.teacherId).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId')
       : await Teacher.findOne({ userId: user._id || user.uid }).populate('assignedClasses.classId assignedClasses.sectionId assignedClasses.subjectId');
-    return teacher?.assignedClasses || [];
+    if (!teacher) return [];
+    const owned = await Section.find({classTeacherId:teacher._id,isActive:true}).populate('classId','name');
+    const ownedIds = new Set(owned.map(section => String(section._id)));
+    const assignments = [];
+    for (const item of teacher.assignedClasses) {
+      const isClassTeacher = ownedIds.has(extractAttendanceClassId(item.sectionId));
+      // Keep independent teaching assignments after a class teacher changes.
+      if (item.isClassTeacher && !item.subjectId && !isClassTeacher) continue;
+      assignments.push({
+        classId: item.classId, sectionId: item.sectionId, subjectId: item.subjectId, isClassTeacher,
+      });
+    }
+    for (const section of owned) {
+      if (!assignments.some(item => extractAttendanceClassId(item.sectionId) === String(section._id))) {
+        assignments.push({classId:section.classId,sectionId:section,subjectId:null,isClassTeacher:true});
+      }
+    }
+    return assignments;
   }
 
   if (user.teacherId) {
@@ -359,6 +377,13 @@ async function markAttendance(req, res) {
       if (!VALID_STATUSES.includes(rec.status)) {
         return res.status(400).json({ success: false, message: `Invalid status: ${rec.status}` });
       }
+    }
+
+    if (sectionId) return await markGeneral(req,res);
+    // Never allow a sectioned class to bypass ownership by omitting the section.
+    if (isMongoConnected() && (typeof classId !== 'string' || !isMongoObjectIdString(classId) ||
+        await Section.exists({classId}))) {
+      return res.status(403).json({success:false,message:'Select your assigned section for general attendance.'});
     }
 
     // Verify teacher has access to this class/section
@@ -905,7 +930,9 @@ async function getAttendanceReports(req, res) {
       if (sessionId) filter.sessionId = sessionId;
       if (subjectId) filter.subjectId = subjectId;
       
-      let docs = await Attendance.find(filter).sort({ date: 1 });
+      let docs = type === 'subject_wise' || subjectId
+        ? await subjectRecords(user,filter)
+        : await Attendance.find(filter).sort({ date: 1 });
       if (reportScope) docs = docs.filter(doc => matchesTeacherAttendanceScope(doc, reportScope));
       
       // Populate student names
@@ -1204,7 +1231,7 @@ async function getAttendanceBySubject(req, res) {
       const filter = { classId: parsedClassId.id, subjectId, date: { $gte: fromDate, $lte: toDate } };
       if (sectionId) filter.sectionId = sectionId;
       
-      const docs = await Attendance.find(filter).sort({ date: 1 });
+      const docs = await subjectRecords(user,filter);
       
       // Group by date
       const subjectStats = {};

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { appearanceVars, layouts, palettes } from '../../components/public/Appearance';
+import { useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../queryClient.mjs';
 import api from '../../services/api';
 
 const groups = [
@@ -39,7 +41,7 @@ function WebsiteDesign({ data, change }) {
   ];
   return <section className="space-y-5 rounded-xl border bg-white p-5 dark:bg-slate-900">
     <div><h2 className="text-lg font-bold">Website design</h2>
-      <p className="text-sm">These defaults go live on save. Visitors can customise their own homepage and reset it to these defaults.</p>
+      <p className="text-sm">The colour palette applies to the website and all portals. Layouts apply to public pages. Visitors can customise their own homepage and reset it to these defaults.</p>
     </div>
     <fieldset className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <legend className="mb-2 text-sm font-semibold">Colour combination</legend>
@@ -86,6 +88,7 @@ function WebsiteDesign({ data, change }) {
 }
 
 export default function SchoolProfileWebsiteSettings() {
+  const cache = useQueryClient();
   const [profile, setProfile] = useState(null);
   const [changes, setChanges] = useState({});
   const [message, setMessage] = useState('');
@@ -107,6 +110,7 @@ export default function SchoolProfileWebsiteSettings() {
     setSaving(true);
     try {
       await api.put('/settings', changes);
+      cache.setQueryData(queryKeys.settings.all, old => old ? { ...old, ...changes } : undefined);
       setProfile(old => ({ ...old, ...changes }));
       setChanges({});
       setMessage('Saved. Open the website to check the published version.');
