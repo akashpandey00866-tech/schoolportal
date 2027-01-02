@@ -55,6 +55,7 @@ export default function Sidebar({ isOpen, onClose, onOpenMenu }) {
     { name: 'Teachers', path: '/admin/teachers', icon: Users },
     { name: 'Classes & Sections', path: '/admin/classes', icon: Building2 },
     { name: 'Subjects', path: '/admin/subjects', icon: BookOpen },
+    { name: 'Academic Year', path: '/admin/academic-year', icon: Calendar },
     { name: 'Academic Sessions', path: '/admin/sessions', icon: Calendar },
     { group: 'Examinations & results' },
     { name: 'Examinations', path: '/admin/examinations', icon: ClipboardList },

@@ -48,6 +48,7 @@ const TeachersManagement = lazy(() => import('./pages/admin/TeachersManagement')
 const ClassesManagement = lazy(() => import('./pages/admin/ClassesManagement'));
 const SubjectsManagement = lazy(() => import('./pages/admin/SubjectsManagement'));
 const SessionsManagement = lazy(() => import('./pages/admin/SessionsManagement'));
+const AcademicYearManagement = lazy(() => import('./pages/admin/AcademicYearManagement'));
 const ExamsManagement = lazy(() => import('./pages/admin/ExamsManagement'));
 const MarksOverview = lazy(() => import('./pages/admin/MarksOverview'));
 const ResultsManagement = lazy(() => import('./pages/admin/ResultsManagement'));
@@ -198,6 +199,7 @@ export default function App() {
                 <Route path="classes" element={<ClassesManagement />} />
                 <Route path="subjects" element={<SubjectsManagement />} />
                 <Route path="sessions" element={<SessionsManagement />} />
+                <Route path="academic-year" element={<AcademicYearManagement />} />
                 <Route path="examinations" element={<ExamsManagement />} />
                 <Route path="marks" element={<MarksOverview />} />
                 <Route path="results" element={<ResultsManagement />} />

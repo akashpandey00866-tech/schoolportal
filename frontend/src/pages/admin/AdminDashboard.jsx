@@ -181,6 +181,7 @@ export default function AdminDashboard() {
           { label: 'Classes', to: '/admin/classes', icon: Building2 },
           { label: 'Subjects', to: '/admin/subjects', icon: TrendingUp },
           { label: 'Sessions', to: '/admin/sessions', icon: Clock },
+          { label: 'Academic Year', to: '/admin/academic-year', icon: Calendar },
           { label: 'Attendance', to: '/admin/attendance', icon: Calendar },
           { label: 'Exams', to: '/admin/examinations', icon: CheckCircle2 },
           { label: 'Marks', to: '/admin/marks', icon: CheckCircle2 },
