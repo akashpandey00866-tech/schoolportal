@@ -52,7 +52,8 @@ export default function StudentDashboard({ view = 'overview' }) {
   const studentId = profile?.id || user?.studentId || null;
 
   const { data: results, isLoading: resultsLoading, isError: resultsRequestError, refetch: refetchResults } = useStudentResults(studentId);
-  const { data: attendance, isLoading: attendanceLoading, isError: attendanceRequestError, refetch: refetchAttendance } = useStudentAttendance(studentId);
+  const currentSessionId = profile?.sessionId?._id || profile?.sessionId || profile?.currentSessionId || undefined;
+  const { data: attendance, isLoading: attendanceLoading, isError: attendanceRequestError, refetch: refetchAttendance } = useStudentAttendance(studentId, currentSessionId ? { sessionId: currentSessionId } : {});
   const { data: notifications, isLoading: notificationsLoading, isError: notificationsError, refetch: refetchNotifications } = useNotifications();
   const { data: schoolSettings } = useSettings();
 
