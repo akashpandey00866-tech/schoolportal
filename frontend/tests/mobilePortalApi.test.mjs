@@ -109,7 +109,7 @@ test('isolated portal API with mobile touch, reauthentication, role switch and d
   const setup=await (await qr).json();
   const otp=backend('otpauth');
   const totp=new otp.TOTP({secret:otp.Secret.fromBase32(setup.secret)});
-  await page.getByLabel('Verification code').fill(totp.generate());
+  await page.getByLabel('Verification code').fill(totp.generate({timestamp:Date.now()-30000}));
   const verified=page.waitForResponse(r=>r.url()===api+'/api/auth/admin-factor/verify');
   await page.getByText('Enable verification').tap();
   const codes=(await (await verified).json()).recoveryCodes;
@@ -121,6 +121,27 @@ test('isolated portal API with mobile touch, reauthentication, role switch and d
   await login('admin');
   await page.getByText('Verify your admin sign-in').waitFor();
   assert.equal(await page.locator('#workspace').count(),0);
+  const entry=page.getByLabel('Verification code');
+  assert.equal(await entry.getAttribute('inputmode'),'numeric');
+  let submits=0;
+  await page.route('**/api/auth/admin-factor/verify',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    submits++;
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    return route.abort();
+  },{times:1});
+  const fresh=totp.generate();
+  await entry.fill(fresh.slice(0,3)+'\u202f'+fresh.slice(3));
+  await page.getByText('Verify and continue').tap();
+  await page.locator('#workspace').waitFor();
+  assert.equal(submits,1);
+  console.log('Mobile fresh TOTP and dropped acknowledgement passed');
+  await page.evaluate(()=>localStorage.clear());
+  await page.goto(origin+'/login');
+  await login('admin');
+  await page.getByText('Verify your admin sign-in').waitFor();
+  await page.getByText('Use a recovery code').tap();
   await page.getByLabel('Verification code').fill(codes[0]);
   await page.getByText('Verify and continue').tap();
   await page.locator('#workspace').waitFor();

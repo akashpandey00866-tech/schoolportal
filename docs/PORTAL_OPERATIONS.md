@@ -40,6 +40,15 @@ Admin, super admin and owner accounts can enroll individually under Admin > Sign
 
 Once enrolled, use a fresh code for each new sign-in. If a phone is lost, use a recovery code to sign in and a second unused recovery code to turn off verification. Enroll the replacement phone immediately. Five failed attempts trigger a ten-minute wait.
 
-Enrollment requires MongoDB and a persistent high-entropy JWT_SECRET of at least 32 characters. The server derives a separate encryption key per account from this secret. Back up the secret securely, separately from the database. Changing it without migrating enrolled factors makes existing authenticator codes unusable. Keep recovery codes available before key maintenance.
+Enrollment requires MongoDB and a persistent encryption key. Legacy enrollment uses JWT_SECRET (at least 32 characters). An optional server-only ADMIN_FACTOR_KEY accepts 32 random bytes encoded as 64 hexadecimal characters. Keep it in a secret manager, separate from the database and JWT signing keys. Never put it in a VITE variable or share it in a message.
+
+### Two servers using one enrollment
+
+1. Confirm the servers intentionally use the same database and the same admin account. Prefer a separate staging database for development. Do not share a production secret with an untrusted development machine.
+2. Confirm unused recovery codes are stored offline. Install compatible backend code on every server before enabling the dedicated key. Never replace JWT_SECRET as a troubleshooting step.
+3. With configuration approval, supply the same dedicated ADMIN_FACTOR_KEY to all trusted backends for this database. Keep the original signing key on the enrollment server. Validate secret manager versions before allowing sign-ins.
+4. Start a new sign-in on the server where the original code works. A successful fresh authenticator code upgrades that enrollment atomically. A recovery code does not migrate it. Wait for a new code before the next device signs in.
+5. Verify both servers. If a server returns ADMIN_FACTOR_KEY_UNAVAILABLE, use a recovery code and check its configuration. A missing key or damaged enrollment can produce the same error. The application never logs a key or code. Use the error reference to match server logs.
+6. After migration retain the dedicated key and a compatible backend on rollback. Downgrading to an older reader or removing the key prevents verification of migrated enrollments.
 
 Google sign-in requires the Google provider enabled for the matching Firebase project and the portal hostname listed in authorized domains. Production requires the configured Firebase Admin credentials. Never place private credentials in the browser bundle.

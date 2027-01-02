@@ -151,6 +151,7 @@ test('server metrics are restricted and session revocation is account scoped',as
   assert.equal(await sessions.checkSession(req,{...claims,exp:claims.exp+80},'refresh',true),false);
 
   await User.create({firebaseUid:'secure',email:'secure@example.test',fullName:'Secure Admin',role:'admin',isActive:true,passwordHash});
+  delete process.env.ADMIN_FACTOR_KEY;
   const secure=token('secure');
   const Notification=require('../src/models/Notification');
   const notice=await Notification.create({targetRole:'teacher',title:'Synthetic',message:'Fixture only'});
@@ -178,6 +179,15 @@ test('server metrics are restricted and session revocation is account scoped',as
   assert.equal((await request('daily-review',key2)).status,403);
   assert.ok((await (await request('auth/me',key2)).json()).user.requiresAdminFactor);
   assert.ok((await (await request('auth/session',key2,'POST')).json()).user.requiresAdminFactor);
+  const original=await require('mongoose').connection.db.collection('adminFactors').findOne({enabled:true});
+  const factors=require('mongoose').connection.db.collection('adminFactors');
+  await factors.updateOne({_id:original._id},{$set:{sealed:'unreadable'}});
+  const unavailable=await factorRequest(key2,'verify',code);
+  assert.equal(unavailable.status,503);
+  assert.equal((await unavailable.json()).errorCode,'ADMIN_FACTOR_KEY_UNAVAILABLE');
+  assert.equal((await factors.findOne({_id:original._id})).attempts,0);
+  assert.equal((await request('daily-review',key2)).status,403);
+  await factors.updateOne({_id:original._id},{$set:{sealed:original.sealed}});
   assert.equal((await factorRequest(key2,'verify',code)).status,400);
   assert.equal((await factorRequest(key2,'verify',enabled.recoveryCodes[0])).status,200);
   assert.equal((await request('daily-review',key2)).status,200);
@@ -185,6 +195,32 @@ test('server metrics are restricted and session revocation is account scoped',as
   assert.equal((await factorRequest(key3,'verify',enabled.recoveryCodes[0])).status,400);
   assert.equal((await factorRequest(key3,'disable',enabled.recoveryCodes[1])).status,400);
   assert.equal((await factorRequest(key2,'disable',enabled.recoveryCodes[1])).status,200);
+
+  // Simulate independent JWT signing keys on two servers using the same test DB.
+  const originalSigningKey=process.env.JWT_SECRET;
+  const enrollment=await (await request('auth/admin-factor/setup',key2,'POST')).json();
+  const authenticator=new otp.TOTP({secret:otp.Secret.fromBase32(enrollment.secret)});
+  const enrollmentCode=authenticator.generate({timestamp:Date.now()-30000});
+  assert.equal((await factorRequest(key2,'enable',enrollmentCode)).status,200);
+  const key4=token('secure');
+  try {
+    process.env.JWT_SECRET=crypto.randomUUID();
+    const wrongServer=await factorRequest(key4,'verify',authenticator.generate());
+    assert.equal(wrongServer.status,503);
+    process.env.JWT_SECRET=originalSigningKey;
+    process.env.ADMIN_FACTOR_KEY=crypto.randomBytes(32).toString('hex');
+    assert.equal((await factorRequest(key4,'verify',authenticator.generate())).status,200);
+    const migrated=await factors.findOne({_id:original._id});
+    assert.ok(migrated.sealed.startsWith('v2:'));
+    const key5=token('secure');
+    process.env.JWT_SECRET=crypto.randomUUID();
+    const next=authenticator.generate({timestamp:Date.now()+30000});
+    assert.equal((await factorRequest(key5,'verify',next)).status,200);
+    assert.equal((await request('daily-review',key5)).status,200);
+  } finally {
+    process.env.JWT_SECRET=originalSigningKey;
+    delete process.env.ADMIN_FACTOR_KEY;
+  }
 });
 
 test('audit display hides nested credentials and contact data without altering stored values',()=>{

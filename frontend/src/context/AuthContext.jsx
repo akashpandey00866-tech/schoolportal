@@ -440,7 +440,7 @@ export function AuthProvider({ children }) {
         logout('idle');
         return;
       }
-      if (!navigator.onLine || document.hidden || lastAction<=lastSent) return;
+      if (user.requiresAdminFactor || !navigator.onLine || document.hidden || lastAction<=lastSent) return;
       lastSent=lastAction;
       api.get('/auth/heartbeat',{timeout:10000}).catch(()=>{lastSent=0;});
     },60000);
@@ -448,7 +448,7 @@ export function AuthProvider({ children }) {
       clearInterval(timer);
       for(const name of events) window.removeEventListener(name,touch);
     };
-  },[user?.id,user?.uid,Boolean(token)]);
+  },[user?.id,user?.uid,user?.requiresAdminFactor,Boolean(token)]);
 
   const switchPortal = (portalName) => {
     if (!getAllowedPortals(user).includes(portalName)) return false;

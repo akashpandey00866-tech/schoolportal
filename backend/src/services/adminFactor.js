@@ -8,21 +8,27 @@ const {isMongoConnected} = require('../config/database');
 const factors = () => mongoose.connection.db.collection('adminFactors');
 const administrative = user => user?.isOwner || ['admin','super_admin'].includes(user?.role);
 const digest = code => crypto.createHash('sha256').update(code).digest('hex');
-const normalize = value => typeof value==='string' ? value.toUpperCase().replace(/[ -]/g,'') : '';
-const validKey = () => (process.env.JWT_SECRET || '').length >= 32;
-function encryptionKey(id) {
-  if (!validKey()) throw Error('A persistent encryption key is required');
-  return crypto.hkdfSync('sha256',Buffer.from(process.env.JWT_SECRET),Buffer.from(String(id)),Buffer.from('school/admin-totp/v1'),32);
+const normalize = value => typeof value==='string' ? value.normalize('NFKC').toUpperCase().replace(/[\s-]/g,'') : '';
+// Keep legacy enrollments readable on their original server. New deployments
+// can share a dedicated factor key without sharing token signing credentials.
+const sharedKeyReady = () => /^[0-9a-f]{64}$/i.test(process.env.ADMIN_FACTOR_KEY || '');
+const validKey = () => process.env.ADMIN_FACTOR_KEY ? sharedKeyReady() : (process.env.JWT_SECRET || '').length >= 32;
+function encryptionKey(id,shared) {
+  if (shared ? !sharedKeyReady() : (process.env.JWT_SECRET || '').length < 32) throw Error('Missing factor key');
+  const key=shared ? Buffer.from(process.env.ADMIN_FACTOR_KEY,'hex') : Buffer.from(process.env.JWT_SECRET);
+  return crypto.hkdfSync('sha256',key,Buffer.from(String(id)),Buffer.from('school/admin-totp/v1'),32);
 }
 function seal(id,secret) {
+  const shared=sharedKeyReady();
   const iv=crypto.randomBytes(12);
-  const cipher=crypto.createCipheriv('aes-256-gcm',encryptionKey(id),iv);
+  const cipher=crypto.createCipheriv('aes-256-gcm',encryptionKey(id,shared),iv);
   const data=Buffer.concat([cipher.update(secret,'utf8'),cipher.final()]);
-  return [iv,data,cipher.getAuthTag()].map(b=>b.toString('base64')).join('.');
+  return (shared?'v2:':'')+[iv,data,cipher.getAuthTag()].map(b=>b.toString('base64')).join('.');
 }
 function open(id,payload) {
-  const [iv,data,tag]=payload.split('.').map(v=>Buffer.from(v,'base64'));
-  const cipher=crypto.createDecipheriv('aes-256-gcm',encryptionKey(id),iv);
+  const shared=payload.startsWith('v2:');
+  const [iv,data,tag]=(shared?payload.slice(3):payload).split('.').map(v=>Buffer.from(v,'base64'));
+  const cipher=crypto.createDecipheriv('aes-256-gcm',encryptionKey(id,shared),iv);
   cipher.setAuthTag(tag);
   return Buffer.concat([cipher.update(data),cipher.final()]).toString('utf8');
 }
@@ -42,7 +48,11 @@ function permitted(req,res,next) {
 const wrap = fn => async (req,res)=>{
   res.set('Cache-Control','no-store');
   try { await fn(req,res); }
-  catch { res.status(503).json({success:false,message:'Verification unavailable. Contact the school administrator.'}); }
+  catch {
+    const reference=crypto.randomUUID();
+    console.error('Admin verification unavailable',{reference});
+    res.status(503).json({success:false,errorCode:'ADMIN_FACTOR_UNAVAILABLE',reference,message:'Verification unavailable.'});
+  }
 };
 const status=wrap(async(req,res)=>{
   const row=await factors().findOne({_id:req.user._id},{projection:{enabled:1}});
@@ -76,6 +86,18 @@ const verify=wrap(async(req,res)=>{
   const pending=action==='enable';
   if (!row || pending===row.enabled || (pending && (row.session!==req.deviceSession || row.pendingUntil<=new Date()))) return deny();
   if (action==='disable' && req.factorVersion!==row.version) return deny();
+  // A different server key cannot validate this enrollment. Do not charge an
+  // attempt for a configuration failure. Backup verification stays independent.
+  let authenticator;
+  if (code.length===6) {
+    try {
+      authenticator=totp(open(id,row.sealed),req.user.email);
+    } catch {
+      const reference=crypto.randomUUID();
+      console.error('Admin factor could not be opened',{reference});
+      return res.status(503).json({success:false,errorCode:'ADMIN_FACTOR_KEY_UNAVAILABLE',reference});
+    }
+  }
   const filter={_id:id,version:row.version,enabled:row.enabled};
   const now=Date.now();
   const claim=await factors().findOneAndUpdate({...filter,lockedUntil:{$lte:new Date(now)}},[
@@ -86,11 +108,16 @@ const verify=wrap(async(req,res)=>{
   if (!claim) return res.status(429).json({success:false,message:'Too many attempts. Try again in 10 minutes.'});
   const update={$set:{attempts:0,lockedUntil:new Date(0)}};
   if (code.length===6) {
-    const delta=totp(open(id,row.sealed),req.user.email).validate({token:code,timestamp:now,window:1});
+    const delta=authenticator.validate({token:code,timestamp:now,window:1});
     if (delta===null) return deny();
     const step=Math.floor(now/30000)+delta;
     filter.$or=[{lastStep:{$exists:false}},{lastStep:{$lt:step}}];
     update.$set.lastStep=step;
+    // Rewrap only after a valid, unused TOTP on the original installation.
+    // The atomic replay check also protects this migration.
+    if(action!=='disable' && sharedKeyReady() && !row.sealed.startsWith('v2:')){
+      update.$set.sealed=seal(id,authenticator.secret.base32);
+    }
   } else {
     if (pending) return deny();
     filter.backups=digest(code);

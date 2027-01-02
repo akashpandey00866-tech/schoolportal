@@ -71,15 +71,28 @@ test('Google popup keeps the token private until approval and opens the assigned
     assert.equal(await page.locator('#workspace').evaluate(w=>w.scrollWidth-w.clientWidth),0);
   }
   user.requiresAdminFactor=true;
+  let heartbeat=0,failKey=true;
+  page.on('request',r=>{if(r.url().endsWith('/auth/heartbeat')) heartbeat++;});
+  await page.clock.install();
   await page.route('**/api/auth/admin-factor/verify',route=>{
     if(route.request().method()==='OPTIONS') return route.fallback();
     assert.equal(route.request().postDataJSON().code,'123456');
+    if(failKey){
+      failKey=false;
+      return route.fulfill({status:503,headers:{'Access-Control-Allow-Origin':origin},json:{success:false,errorCode:'ADMIN_FACTOR_KEY_UNAVAILABLE'}});
+    }
     user.requiresAdminFactor=false;
     return route.fulfill({headers:{'Access-Control-Allow-Origin':origin},json:{success:true}});
   });
   await page.setViewportSize({width:320,height:820});
   await page.reload();
   await page.getByText('Verify your admin sign-in').waitFor();
+  assert.equal(await page.locator('#workspace').count(),0);
+  await page.clock.fastForward(61000);
+  assert.equal(heartbeat,0);
+  await page.getByLabel('Verification code').fill('123456');
+  await page.getByRole('button',{name:'Verify and continue'}).click();
+  await page.getByText(/server cannot read your authenticator setup/).waitFor();
   assert.equal(await page.locator('#workspace').count(),0);
   await page.getByLabel('Verification code').fill('123456');
   await page.getByRole('button',{name:'Verify and continue'}).click();

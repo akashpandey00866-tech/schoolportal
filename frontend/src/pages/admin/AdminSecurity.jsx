@@ -10,6 +10,9 @@ export default function AdminSecurity({challenge=false}) {
   const [codes,setCodes]=useState([]);
   const [code,setCode]=useState('');
   const [busy,setBusy]=useState(false);
+  const [recovery,setRecovery]=useState(false);
+  const [canCheck,setCanCheck]=useState(false);
+  const submitting=React.useRef(false);
   const [error,setError]=useState('');
   useEffect(()=>{
     if (challenge) return;
@@ -20,26 +23,65 @@ export default function AdminSecurity({challenge=false}) {
     return ()=>{active=false;};
   },[challenge]);
 
+  // A phone may lose the response while switching apps. Check the session
+  // on the server without resending a single-use code.
+  async function confirmed(){
+    try {
+      const {data}=await api.get('/auth/admin-factor',{timeout:8000});
+      return data?.success===true && data.enabled===true;
+    } catch { return false; }
+  }
+  async function checkSignIn(){
+    if(submitting.current) return;
+    submitting.current=true;
+    setBusy(true);
+    try {
+      if(await confirmed()) return window.location.reload();
+      setError('Sign-in is not confirmed. Check your connection, then try a fresh code.');
+    } finally { submitting.current=false;setBusy(false); }
+  }
   async function submit(e) {
     e.preventDefault();
-    if(busy) return;
+    if(busy || submitting.current) return;
+    const clean=code.normalize('NFKC').replace(/[\s-]/g,'').toUpperCase();
+    if(mode!=='off' && !/^[0-9]{6}$/.test(clean) && (mode==='enable' || !/^[A-F0-9]{20}$/.test(clean))){
+      setError('Enter a six-digit code or a valid recovery code.');
+      return;
+    }
+    submitting.current=true;
+    setCanCheck(false);
     setBusy(true);
     setError('');
     try {
       if(mode==='off'){
         const {data}=await api.post('/auth/admin-factor/setup');
+        if(!data?.success || !data.qr || !data.secret) throw Error();
         setSetup(data);
         setMode('enable');
       } else {
-        const {data}=await api.post('/auth/admin-factor/verify',{action:mode,code:code.trim()});
+        const {data}=await api.post('/auth/admin-factor/verify',{action:mode,code:clean});
+        if(data?.success!==true) throw Error();
         if(mode==='verify') return window.location.reload();
         setSetup(null);
         setCodes(data.recoveryCodes || []);
         setMode(mode==='disable'?'off':'on');
       }
     } catch(err) {
-      setError(err.response?.data?.message || 'Could not verify. Check your connection and try again.');
-    } finally { setBusy(false); setCode(''); }
+      const status=err.response?.status;
+      const cause=err.response?.data?.errorCode;
+      const reference=err.reference?' Reference '+err.reference:'';
+      if(cause==='ADMIN_FACTOR_KEY_UNAVAILABLE'){
+        setError('This server cannot read your authenticator setup. Use an unused recovery code or contact your administrator.'+reference);
+      } else if(mode==='verify' && (!status || status>=500)){
+        if(await confirmed()) return window.location.reload();
+        setCanCheck(true);
+        setError('The server did not confirm your sign-in. Check your connection and sign-in status before using a new code.'+reference);
+      } else if(status===400 && mode==='verify'){
+        setError('Invalid, expired or already used code. Wait for the next code if you just signed in on another device.');
+      } else {
+        setError(err.response?.data?.message || 'Could not verify. Check your connection and try again.');
+      }
+    } finally { submitting.current=false; setBusy(false); setCode(''); }
   }
 
   const button='w-full rounded-xl bg-emerald-900 px-4 py-3 font-semibold text-white disabled:opacity-60';
@@ -67,14 +109,16 @@ export default function AdminSecurity({challenge=false}) {
             <details><summary>Enter a setup key instead</summary><code className="break-all">{setup.secret}</code></details>
           </>}
           {mode==='disable' && <p>Turning this off removes your extra sign-in protection and cancels all recovery codes.</p>}
-          {mode!=='enable' && <p>Enter a fresh six-digit code from your authenticator app or a recovery code.</p>}
+          {mode!=='enable' && <p>{recovery?'Enter one unused 20-character recovery code.':'Use a fresh six-digit code from your authenticator app. Each code works once.'}</p>}
           <label className="block font-semibold">Verification code
-            <input value={code} autoComplete="one-time-code" inputMode={mode==='enable'?'numeric':'text'} maxLength={32} required
+            <input value={code} autoComplete="one-time-code" inputMode={recovery?'text':'numeric'} autoCapitalize="characters" spellCheck={false} disabled={busy} maxLength={32} required
               className="mt-2 block w-full rounded-xl border border-stone-400 bg-white p-3 font-mono text-base"
               onChange={e=>setCode(e.target.value)}/>
           </label>
         </>}
-        {error && <p role="alert" className="text-red-800">{error}</p>}
+        {mode!=='off' && mode!=='enable' && <button disabled={busy} type="button" className="underline py-2" onClick={()=>{setRecovery(!recovery);setCode('');setError('');}}>{recovery?'Use authenticator code':'Use a recovery code'}</button>}
+        {error && <p role="alert" className="break-words text-red-800">{error}</p>}
+        {canCheck && challenge && <button type="button" disabled={busy} onClick={checkSignIn} className="underline py-2">Check sign-in status</button>}
         <button disabled={busy} className={button}>{busy?'Please wait...':{verify:'Verify and continue',off:'Set up authenticator',enable:'Enable verification',disable:'Confirm and turn off'}[mode]}</button>
         {['enable','disable'].includes(mode) && <button type="button" disabled={busy} onClick={()=>{setSetup(null);setCode('');setError('');setMode(mode==='disable'?'on':'off');}}>Cancel</button>}
       </form>}
