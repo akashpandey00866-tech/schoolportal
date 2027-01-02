@@ -60,13 +60,14 @@ export function useUpdateSchoolSettings() {
 
 // ==================== NOTIFICATION HOOKS ====================
 
+import {validNotice} from '../services/inbox.mjs';
 export function useNotifications(params = {}) {
   return useQuery({
     queryKey: queryKeys.notifications.list(params),
     queryFn: async () => {
       const res = await api.get('/notifications', { params });
-      if (!res.data.success) throw new Error(res.data.message || 'Failed to load notifications');
-      return res.data.data || [];
+      if (res.data?.success!==true || !Array.isArray(res.data.data)) throw new Error('Failed to load notifications');
+      return res.data.data.filter(validNotice);
     },
     staleTime: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000,

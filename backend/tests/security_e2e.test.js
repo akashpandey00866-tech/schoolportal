@@ -58,14 +58,20 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
   let studentToken = '';
   let secondStudentToken = '';
 
-  test('Super Admin logs in and provisions Admin, Accounts Admin, Accounts Staff, and Student-2', async () => {
+  test('Owner provisions accounts roles and a legacy admin can still sign in', async () => {
     const owner = await loginAs('akashpandey00866@gmail.com');
     assert.strictEqual(owner.status, 200);
     ownerToken = owner.body.token;
 
     // Create Admin, Accounts Admin, Accounts Staff
+    // Keep coverage for existing admin accounts without provisioning via the API.
+    const {db,COLLECTIONS}=require('../src/config/firebase');
+    await db.collection(COLLECTIONS.USERS).doc('legacy_admin').set({
+      email:'admin@school.edu', fullName:'School Admin', role:'admin', isActive:true,
+      isOwner:false, portalAccess:['admin','result_publication','accounts'],
+      passwordHash:await require('bcryptjs').hash('password123',5),
+    });
     const usersToCreate = [
-      { email: 'admin@school.edu', fullName: 'School Admin', role: 'admin', password: 'password123' },
       { email: 'accadmin@school.edu', fullName: 'Accounts Head', role: 'accounts_admin', password: 'password123' },
       { email: 'accstaff@school.edu', fullName: 'Accounts Clerk', role: 'accounts_staff', password: 'password123' },
     ];
@@ -86,6 +92,24 @@ describe('RBAC, Ownership, Audit Immutability, Exports & Razorpay Crypto E2E', (
     secondStudentToken = (await loginAs('ENR-2025-002')).body.token;
 
     assert.ok(adminToken && accountsAdminToken && accountsStaffToken && teacherToken && studentToken && secondStudentToken);
+  });
+
+  test('Even the owner cannot add or assign another school administrator',async()=>{
+    const headers={'Content-Type':'application/json',Authorization:'Bearer '+ownerToken};
+    const url=baseUrl+'/api/users';
+    const list=async()=>(await (await fetch(url,{headers})).json()).data;
+    const users=await list();
+    const staff=users.find(u=>u.role==='accounts_staff');
+    assert.ok(staff?.id);
+    for(const role of ['admin','super_admin']){
+      const create=await fetch(url,{method:'POST',headers,body:JSON.stringify({role,email:'new-admin@example.test',fullName:'Test User'})});
+      assert.equal(create.status,403);
+      const assign=await fetch(url+'/'+staff.id+'/role',{method:'PATCH',headers,body:JSON.stringify({role})});
+      assert.equal(assign.status,403);
+    }
+    const current=await list();
+    assert.equal(current.length,users.length);
+    assert.equal(current.find(u=>u.id===staff.id).role,'accounts_staff');
   });
 
   test('Admin cannot create super_admin or accounts_admin (Privilege escalation blocked)', async () => {

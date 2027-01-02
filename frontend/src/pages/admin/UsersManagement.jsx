@@ -306,15 +306,15 @@ export default function UsersManagement() {
                       </div>
                     </td>
                     <td className="py-3 px-3">
-                      {u.isOwner ? (
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">Super Admin</span>
+                      {u.isOwner || u.role === 'super_admin' || u.role === 'admin' ? (
+                        <span className="font-bold text-indigo-600 dark:text-indigo-400">{u.isOwner || u.role === 'super_admin' ? 'Super Admin' : 'Admin'}</span>
                       ) : (
                         <select
+                          aria-label="Assign role"
                           value={u.role}
                           onChange={(e) => handleRoleChange(u.id, e.target.value)}
                           className="text-xs p-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300"
                         >
-                          <option value="admin">Admin</option>
                           <option value="accounts_admin">Accounts Admin</option>
                           <option value="accounts_staff">Accounts Staff</option>
                           <option value="teacher">Teacher</option>
@@ -460,11 +460,11 @@ export default function UsersManagement() {
                   System Role
                 </label>
                 <select
+                  aria-label="System role"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
                   className="w-full text-xs p-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="admin">Administrator</option>
                   <option value="accounts_admin">Accounts Admin</option>
                   <option value="accounts_staff">Accounts Staff</option>
                   <option value="teacher">Teacher</option>

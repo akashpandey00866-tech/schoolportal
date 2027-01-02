@@ -7,25 +7,18 @@ export const queryClient = new QueryClient({
       staleTime: 5 * 60 * 1000,
       // Keep unused data in cache for 10 minutes
       gcTime: 10 * 60 * 1000,
-      // Retry failed requests 2 times
-      retry: 2,
+      retry: (n,e)=>n<1 && (!e?.response || e.response.status>=500),
       // Retry delay with exponential backoff
       retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
       // Don't refetch on window focus by default (can be overridden per query)
       refetchOnWindowFocus: false,
-      // Don't refetch on reconnect by default
-      refetchOnReconnect: false,
+      refetchOnReconnect: true,
       // Prevent duplicate simultaneous requests
       // structuralSharing: true (default)
     },
     mutations: {
-      // Retry mutations once on network errors, but don't retry on 4xx errors
-      retry: (failureCount, error) => {
-        if (error?.response?.status >= 400 && error?.response?.status < 500) {
-          return false;
-        }
-        return failureCount < 1;
-      },
+      // Writes need explicit, endpoint-specific reconciliation.
+      retry: false,
     },
   },
 });

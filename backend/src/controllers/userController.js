@@ -574,7 +574,7 @@ async function createUser(req, res) {
       return res.status(400).json({ success: false, message: 'Email, full name, and role are required.' });
     }
     if (!ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: `Invalid role. Allowed: ${ROLES.join(', ')}` });
+      return res.status(400).json({ success: false, message: 'Invalid role.' });
     }
     if (role === 'teacher' || role === 'student') {
       return res.status(400).json({
@@ -589,24 +589,9 @@ async function createUser(req, res) {
       return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
     }
 
-    // Strict role-creation hierarchy enforcement
-    // The configured owner email is promoted below regardless of the
-    // requested role, so only the primary owner may provision that identity.
-    if (cleanEmail === config.ownerEmail && !req.user.isOwner) {
-      return res.status(403).json({ success: false, message: 'Only the primary owner can provision the owner account.' });
-    }
-    if (role === 'super_admin' && cleanEmail !== config.ownerEmail && !req.user.isOwner) {
-      await recordSecurityEvent(req, {
-        action: 'UNAUTHORIZED_SUPER_ADMIN_CREATE',
-        status: 'DENIED',
-        module: 'users',
-        reason: 'Attempted unauthorized Super Admin creation.',
-        details: { targetEmail: cleanEmail },
-      });
-      return res.status(403).json({
-        success: false,
-        message: 'Only the primary owner can assign or create Super Admin roles.',
-      });
+    // User management must never provision the reserved school owner.
+    if (cleanEmail === config.ownerEmail) {
+      return res.status(403).json({ success: false, message: 'This address is reserved for the school owner.' });
     }
 
     if (!canAssignRole(req.user, role)) {
@@ -623,8 +608,8 @@ async function createUser(req, res) {
       });
     }
 
-    const isOwner = cleanEmail === config.ownerEmail;
-    const finalRole = isOwner ? 'super_admin' : role;
+    const isOwner = false;
+    const finalRole = role;
     const portalAccess = derivePortalAccess(finalRole, isOwner);
 
     if (isMongoConnected()) {
@@ -760,7 +745,7 @@ async function updateUserRole(req, res) {
     const { id } = req.params;
     const { role } = req.body;
     if (!ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: `Invalid role. Allowed: ${ROLES.join(', ')}` });
+      return res.status(400).json({ success: false, message: 'Invalid role.' });
     }
 
     let targetUser = null;

@@ -27,20 +27,24 @@ test('decimal checkout pending verification can be checked without paying again'
   const page = await browser.newPage();
   const user = { uid: 'test', role: 'student', fullName: 'Test Student', studentId: 'student-1', portalAccess: ['student'] };
   let completed = false;
-  let requestedAmount;
+  let requestedAmount,orders=0,checks=0,verifications=0;
   await page.addInitScript(user => {
     localStorage.setItem('token', 'test'); localStorage.setItem('user', JSON.stringify(user)); localStorage.setItem('active_portal', 'student');
-    window.Razorpay = function Razorpay(options) { this.on = () => {}; this.open = () => options.handler({ razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: 'signature' }); };
+    window.Razorpay = function Razorpay(options) { this.on = () => {}; this.open = () => {for(let n=0;n<2;n++) options.handler({ razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: 'signature' });}; };
   }, user);
   await page.route('http://127.0.0.1:5099/api/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === '/api/accounts/razorpay/verify') verifications++;
     if (path === '/api/accounts/razorpay/verify') return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false }) });
     if (path === '/api/accounts/razorpay/orders') {
+      orders++;
       requestedAmount = route.request().postDataJSON().amount;
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ success: true, data: { orderId: 'order_1', amount: 2091, schoolFeePaise: 2050, platformFeePaise: 41, keyId: 'test', currency: 'INR' } }) });
     }
-    if (path === '/api/accounts/razorpay/reconcile/order_1') { completed = true; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, message: 'Payment verified.' }) }); }
+    if (path === '/api/accounts/razorpay/reconcile/order_1') {
+      if(++checks===1) return route.fulfill({json:{success:true,data:{status:'CREATED'}}});
+      completed = true; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, message: 'Payment verified.', data:{status:'COMPLETED',razorpayOrderId:'order_1'} }) }); }
     let data = {};
     if (path === '/api/accounts/student-fees') data = [{ id: 'fee-1', pendingBalance: completed ? 79.5 : 100, academicYear: '2026-27' }];
     if (path === '/api/accounts/fee-payments') data = [{ id: 'payment-1', status: completed ? 'COMPLETED' : 'CREATED', razorpayOrderId: 'order_1', amount: 20.5 }];
@@ -58,9 +62,16 @@ test('decimal checkout pending verification can be checked without paying again'
     await page.getByRole('button', { name: 'Pay Now' }).click();
     await page.getByText(/Payment confirmation is pending/).waitFor();
     assert.equal(requestedAmount, 20.5);
+    await page.reload();
+    await page.getByText(/Payment confirmation is pending/).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Pay Now' }).isDisabled(), true);
     await page.getByRole('button', { name: 'Check payment status' }).click();
+    await page.getByText(/Payment status could not be checked/).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Pay Now'}).isDisabled(),true);
+    await page.getByRole('button',{name:'Check payment status'}).click();
     await page.getByText('Payment verified.').waitFor();
+    assert.equal(orders,1);
+    assert.equal(verifications,1);
     await page.getByText('SUCCESSFUL', { exact: true }).waitFor();
   } finally { await page.close(); }
 });

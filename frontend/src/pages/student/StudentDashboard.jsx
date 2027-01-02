@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {validId} from '../../services/inbox.mjs';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -50,31 +51,43 @@ export default function StudentDashboard({ view = 'overview' }) {
   const profile = myProfile || dashboardData?.studentProfile || null;
   const studentId = profile?.id || user?.studentId || null;
 
-  const { data: results, isLoading: resultsLoading, isError: resultsError, refetch: refetchResults } = useStudentResults(studentId);
-  const { data: attendance, isLoading: attendanceLoading, isError: attendanceError, refetch: refetchAttendance } = useStudentAttendance(studentId);
+  const { data: results, isLoading: resultsLoading, isError: resultsRequestError, refetch: refetchResults } = useStudentResults(studentId);
+  const { data: attendance, isLoading: attendanceLoading, isError: attendanceRequestError, refetch: refetchAttendance } = useStudentAttendance(studentId);
   const { data: notifications, isLoading: notificationsLoading, isError: notificationsError, refetch: refetchNotifications } = useNotifications();
   const { data: schoolSettings } = useSettings();
 
   // Never block the entire dashboard on dashboardLoading if user is already authenticated
   const isLoading = !showNotifications && profileLoading && dashboardLoading && !studentId;
 
+  const marking=React.useRef(new Set());
   const handleMarkNotificationRead = async (id) => {
+    if(!validId(id) || marking.current.has(id)) return;
+    marking.current.add(id);
     try {
       setNotificationActionError('');
-      await api.patch(`/notifications/${id}/read`);
+      const {data}=await api.patch(`/notifications/${id}/read`);
+      if(data?.success!==true) throw Error();
       setReadOverrides((prev) => ({ ...prev, [id]: true }));
       await queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    } catch {
+    } catch(e) {
+      if([403,404,410].includes(e.response?.status)){
+        setNotificationActionError('This update is unavailable.');
+        queryClient.setQueriesData({queryKey:['notifications','list']},rows=>Array.isArray(rows)?rows.filter(n=>n.id!==id):rows);
+        return;
+      }
       setNotificationActionError('Could not mark the notification as read. Please try again.');
-    }
+    } finally {marking.current.delete(id);}
   };
 
   const isRead = (n) => Boolean(n.isRead || readOverrides[n.id]);
 
   // Ensure arrays are never undefined
-  const safeAttendance = attendance || [];
-  const safeNotifications = notifications || [];
-  const safeResults = results || [];
+  const validList=rows=>Array.isArray(rows) && rows.every(row=>row && typeof row==='object' && !Array.isArray(row));
+  const attendanceError=attendanceRequestError || (attendance!==undefined && !validList(attendance));
+  const resultsError=resultsRequestError || (results!==undefined && !validList(results));
+  const safeAttendance = attendanceError ? [] : attendance || [];
+  const safeNotifications = notificationsError ? [] : notifications || [];
+  const safeResults = resultsError ? [] : results || [];
 
   const resultTime = (item) => {
     const value = Date.parse(item.publishedAt || item.createdAt || '');
@@ -387,7 +400,7 @@ export default function StudentDashboard({ view = 'overview' }) {
                     className={`text-[12.5px] ${isRead(n) ? '' : 'font-semibold'}`}
                     style={{ color: isRead(n) ? 'var(--e-ink-soft)' : 'var(--e-ink)' }}
                   >
-                    {n.title}
+                    <Link to={`/student/notifications/${n.id}`}>{n.title}</Link>
                   </p>
                   <p className="text-[11px] leading-5" style={{ color: 'var(--e-ink-muted)' }}>{n.message}</p>
                 </div>

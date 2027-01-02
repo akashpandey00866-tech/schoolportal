@@ -21,7 +21,7 @@ async function getPublicSite(req, res) {
         Class.find({ isActive: true }).sort({ gradeLevel: 1, name: 1 }).select('name gradeLevel').lean(),
         AcademicSession.findOne({ isActive: true, isArchived: false }).select('name startDate endDate').lean(),
       ]);
-      return res.json({ success: true, data: { school: publicSettings(settings), classes: classes.map((c) => ({ id: c._id.toString(), name: c.name })), session: session ? { name: session.name, startDate: session.startDate, endDate: session.endDate } : null } });
+      return res.json({ success: true, data: { school: publicSettings(settings ?? {}), classes: classes.map((c) => ({ id: c._id.toString(), name: c.name })), session: session ? { name: session.name, startDate: session.startDate, endDate: session.endDate } : null } });
     }
 
     const [settingsSnap, classesSnap, sessionsSnap] = await Promise.all([

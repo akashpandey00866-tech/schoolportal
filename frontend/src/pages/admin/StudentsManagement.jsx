@@ -1,3 +1,5 @@
+import { useRosterWindow, Spacer } from '../../components/RosterWindow';
+import { restoreAdmissionDraft, saveAdmissionDraft, clearAdmissionDraft } from '../../services/admissionDraft.mjs';
 import React, { useState, useEffect } from 'react';
 import api from '../../services/api';
 import StatusBadge from '../../components/StatusBadge';
@@ -29,6 +31,14 @@ import {
   RefreshCw,
   Loader2,
 } from 'lucide-react';
+
+function PrivateContact({value,kind,empty}) {
+  const [open,setOpen]=useState(false);
+  if (!value) return <span>{empty}</span>;
+  const masked=kind==='email' ? String(value).slice(0,1)+'***@***' : '******'+String(value).slice(-2);
+  return <button type="button" aria-label={(open?'Hide ':'Show ')+kind} aria-pressed={open}
+    className="underline decoration-dotted" onClick={()=>setOpen(!open)}>{open?value:masked}</button>;
+}
 
 const SECTIONS_KEY = 'sectionsList';
 
@@ -71,7 +81,14 @@ export default function StudentsManagement() {
     photoPublicId: '',
   });
 
+  const roster=useRosterWindow(students);
+  const latest=React.useRef(0);
+  const savingRef=React.useRef(false);
+  useEffect(()=>{
+    if (isAddModalOpen && formData.fullName.trim()) saveAdmissionDraft(formData);
+  },[formData,isAddModalOpen]);
   const fetchData = async () => {
+    const seq=++latest.current;
     try {
       setLoading(true);
       setError('');
@@ -81,6 +98,7 @@ export default function StudentsManagement() {
         api.get('/sessions'),
       ]);
 
+      if (seq!==latest.current) return;
       if (stuRes.status === 'fulfilled' && stuRes.value.data.success) {
         setStudents(stuRes.value.data.data || []);
       } else if (stuRes.status === 'rejected') {
@@ -107,12 +125,15 @@ export default function StudentsManagement() {
     } catch (err) {
       setError(err.message || 'Failed to fetch students data.');
     } finally {
-      setLoading(false);
+      if (seq===latest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    const timer=setTimeout(fetchData,search ? 300 : 0);
+    const retry=()=>fetchData();
+    window.addEventListener('online',retry);
+    return ()=>{clearTimeout(timer);latest.current++;window.removeEventListener('online',retry);};
   }, [selectedClass, search]);
 
   const handleSearchSubmit = (e) => {
@@ -150,7 +171,7 @@ export default function StudentsManagement() {
       enrollmentNumber: `ENR-${Date.now().toString().slice(-4)}`,
       rollNumber: '',
       email: '',
-      dob: '2009-01-01',
+      dob: '',
       gender: 'Male',
       guardianName: '',
       guardianPhone: '',
@@ -161,6 +182,10 @@ export default function StudentsManagement() {
       photoUrl: '',
       photoPublicId: '',
     });
+    const draft=restoreAdmissionDraft();
+    if (draft && window.confirm('Restore your unsaved admission form? Check the details and upload the photo again.')) {
+      setFormData(previous=>({...previous,...draft}));
+    } else clearAdmissionDraft();
     setIsAddModalOpen(true);
   };
 
@@ -189,7 +214,7 @@ export default function StudentsManagement() {
 
   const handleSaveStudent = async (e) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || savingRef.current) return;
 
     const validationErrors = validateStudentForm();
     if (Object.keys(validationErrors).length > 0) {
@@ -198,6 +223,7 @@ export default function StudentsManagement() {
       return;
     }
 
+    savingRef.current=true;
     setIsSubmitting(true);
     setFormError('');
     setFieldErrors({});
@@ -218,12 +244,14 @@ export default function StudentsManagement() {
           ]);
         }
         setIsAddModalOpen(false);
+        clearAdmissionDraft();
         setSuccessMessage('Student added successfully.');
       }
       await fetchData();
     } catch (err) {
       setFormError(err.response?.data?.message || 'Failed to save student record. Please try again.');
     } finally {
+      savingRef.current=false;
       setIsSubmitting(false);
     }
   };
@@ -326,8 +354,8 @@ export default function StudentsManagement() {
 
       {/* Students Data Table */}
       <Card>
-        <div className="overflow-x-auto">
-          <table className="erp-table w-full">
+        <div ref={roster.ref} className="overflow-x-auto" style={roster.enabled?{maxHeight:'68vh',overflowAnchor:'none'}:undefined}>
+          <table className="erp-table w-full" aria-rowcount={students.length+1}>
             <thead>
               <tr>
                 <th>Student Info</th>
@@ -339,6 +367,7 @@ export default function StudentsManagement() {
               </tr>
             </thead>
             <tbody>
+              <Spacer height={roster.before}/>
               {loading ? (
                 <tr>
                   <td colSpan="6" className="text-center py-8">
@@ -357,14 +386,14 @@ export default function StudentsManagement() {
                   </td>
                 </tr>
               ) : (
-                students.map((student) => (
-                  <tr key={student.id}>
+                roster.visible.map((student,index) => (
+                  <tr key={student.id} data-row-index={roster.start+index} aria-rowindex={roster.start+index+2}>
                     <td>
                       <div className="flex items-center space-x-2.5">
                         <div className="w-8 h-8 rounded-full" style={{ background: 'var(--e-pine-soft)', color: 'var(--e-pine)' }}>
                           {student.photoUrl ? (
                             <img
-                              src={student.photoUrl}
+                              src={student.photoUrl} loading="lazy" decoding="async"
                               alt={student.fullName}
                               className="w-full h-full object-cover rounded-full"
                             />
@@ -380,7 +409,7 @@ export default function StudentsManagement() {
                           </p>
                           <p className="text-[11px] flex items-center space-x-1 mt-0.5" style={{ color: 'var(--e-ink-muted)' }}>
                             <Mail className="w-3 h-3" />
-                            <span>{student.email || 'No email registered'}</span>
+                            <PrivateContact value={student.email} kind="email" empty="No email registered"/>
                           </p>
                         </div>
                       </div>
@@ -407,7 +436,7 @@ export default function StudentsManagement() {
                       </p>
                       <p className="text-[11px] flex items-center space-x-1" style={{ color: 'var(--e-ink-muted)' }}>
                         <Phone className="w-3 h-3" />
-                        <span>{student.guardianPhone || 'N/A'}</span>
+                        <PrivateContact value={student.guardianPhone} kind="phone" empty="N/A"/>
                       </p>
                     </td>
                     <td className="text-center">
@@ -435,6 +464,7 @@ export default function StudentsManagement() {
                   </tr>
                 ))
               )}
+              <Spacer height={roster.after}/>
             </tbody>
           </table>
         </div>

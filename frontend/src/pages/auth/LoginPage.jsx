@@ -1,4 +1,6 @@
+import { PORTAL_HOME_PATHS } from '../../components/erp/portalRoutes';
 import React, { useState, useRef, useEffect } from 'react';
+import {studentHome} from '../../services/inbox.mjs';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { appearanceVars, readAppearance } from '../../components/public/Appearance';
@@ -149,7 +151,7 @@ export default function LoginPage() {
         if (res.initialPortal === 'admin') navigate('/admin');
         else if (res.initialPortal === 'accounts') navigate('/accounts');
         else if (res.initialPortal === 'teacher') navigate('/teacher');
-        else navigate('/student');
+        else navigate(studentHome(window.location.search),{replace:true});
       } else {
         setNeedsSetup(Boolean(res.needsSetup));
         setError(res.message || 'Login failed. Please check credentials.');
@@ -485,7 +487,7 @@ export default function LoginPage() {
                   try {
                     const res = await loginWithGoogle();
                     if (res.success) {
-                      navigate(`/${res.initialPortal || 'admin'}`, { replace: true });
+                      navigate(res.initialPortal==='student'?studentHome(window.location.search):PORTAL_HOME_PATHS[res.initialPortal] || '/admin', { replace: true });
                     } else {
                       setError(res.message || 'Google sign-in failed.');
                     }

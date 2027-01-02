@@ -655,6 +655,14 @@ async function login(req, res) {
       studentId: userRecord.studentId || null,
     });
 
+    let requiresAdminFactor=false;
+    if (isMongoConnected()) {
+      const sessionRequest = { headers:req.headers, user:{ _id:userRecord._id, isOwner, role } };
+      const admitted = await require('../services/deviceSessions').checkSession(sessionRequest,jwt.decode(token),token,false);
+      if (!admitted) return require('../services/loginCapacity').maintenance(res);
+      requiresAdminFactor=await require('../services/adminFactor').required(sessionRequest);
+    }
+
     if (isDevDiag) {
       console.log('[AuthLoginDebug] JWT generation result:', {
         authMode,
@@ -665,7 +673,7 @@ async function login(req, res) {
     }
 
     await recordAudit(req, {
-      action: 'USER_LOGIN',
+      action: requiresAdminFactor ? 'ADMIN_2FA_PENDING' : 'USER_LOGIN',
       module: 'auth',
       entityType: 'user',
       entityId: uid,
@@ -681,6 +689,7 @@ async function login(req, res) {
       message: 'Login successful.',
       token,
       user: {
+        ...(requiresAdminFactor ? {requiresAdminFactor:true} : {}),
         uid,
         email: userRecord.email,
         name: displayName,

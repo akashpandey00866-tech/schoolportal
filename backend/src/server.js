@@ -172,7 +172,7 @@ app.use('/api', (req, res, next) => req.path === '/activity/events' ? next() : l
 app.get('/api/health', (req, res) => {
   const mongoStatus = getDatabaseStatus();
   const firebaseStatus = isUsingLiveFirebase();
-  const razorpayConfigured = Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+  const razorpayConfigured = require('./services/razorpayService').isRazorpayConfigured();
   // If MongoDB is configured, a failed connection is a real outage: report
   // unhealthy instead of pretending the local JSON store is the database.
   const databaseHealthy = mongoStatus.connected || (!mongoStatus.configured && !config.isProduction);
@@ -249,6 +249,12 @@ function curatedPublicCache(req, res, next) {
   return compressPublic(req, res, () => longCacheMiddleware(req, res, next));
 }
 
+const capacity = require('./services/loginCapacity');
+const authenticated = require('./middleware/authMiddleware');
+const { requireAdmin } = require('./middleware/roleMiddleware');
+app.get('/api/daily-review', authenticated, requireAdmin, require('./controllers/dailyReview').dailyReview);
+app.get('/api/presence', authenticated, requireAdmin, capacity.report);
+app.put('/api/presence', authenticated, requireAdmin, capacity.update);
 app.get('/api/operations', require('./middleware/authMiddleware'),
   require('./middleware/roleMiddleware').requireSuperAdmin, operations.health);
 registerApiRoutes(app, { admissionLimiter, curatedPublicCache });
@@ -286,7 +292,10 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, () => {
-    if (mongoOk) require('./services/scheduledBackup').start();
+    if (mongoOk) {
+      require('./services/scheduledBackup').start();
+      capacity.start().catch(()=>console.error('[Presence] History unavailable.'));
+    }
     console.log(`====================================================`);
     console.log(` SCHOOL PORTAL BACKEND SERVICE ACTIVE`);
     console.log(` Port: ${PORT}`);

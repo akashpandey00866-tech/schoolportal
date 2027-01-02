@@ -26,6 +26,22 @@ describe('Mongo activity retention and IP blocks', { skip: !process.env.MONGODB_
       await disconnectMongoDB();
     }
   });
+  test('recent IP flags include older blocks outside the first page',async()=>{
+    const {blockedPage}=require('../src/services/ipBlockService');
+    const rows=Array.from({length:201},(_,i)=>({_id:'192.0.2.'+(i+1),active:true,changedAt:new Date(1000+i)}));
+    const inserted=await BlockedIp.insertMany(rows);
+    try {
+    const first=await blockedPage(1,[rows[0]._id]);
+    assert.equal(first.entries.length,200);
+    assert.equal(first.matched.has(rows[0]._id),true);
+    const second=await blockedPage(2,[]);
+    assert.ok(second.entries.some(row=>row.ip===rows[0]._id));
+    assert.equal(second.pages,2);
+    } finally {
+      await BlockedIp.deleteMany({_id:{$in:inserted.map(r=>r._id)}});
+    }
+  });
+
   test('seven-day expiry is indexed and block changes persist', async () => {
     const indexes = await ActivityEvent.collection.indexes();
     assert.ok(indexes.some((index) => index.key.expiresAt === 1 && index.expireAfterSeconds === 0));

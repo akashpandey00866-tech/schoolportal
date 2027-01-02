@@ -1,3 +1,4 @@
+import { clearAdmissionDraft } from '../services/admissionDraft.mjs';
 import { clearDayDraft } from '../attendance/utils/dayDraft.mjs';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
@@ -33,6 +34,8 @@ function friendlyFirebaseAuthError(err) {
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
       return 'Google sign-in was cancelled.';
+    case 'auth/unauthorized-domain':
+      return 'Google sign-in is not enabled for this website address. Contact the school administrator.';
     case 'auth/popup-blocked':
       return 'Your browser blocked the Google sign-in popup. Please allow popups and try again.';
     case 'auth/account-exists-with-different-credential':
@@ -57,6 +60,7 @@ async function resolveBackendFirebaseMode() {
 }
 
 export function AuthProvider({ children }) {
+  const googlePending = React.useRef(false);
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('user');
@@ -65,6 +69,11 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
+  useEffect(()=>{
+    const challenge=()=>setUser(prev=>prev && {...prev,requiresAdminFactor:true});
+    window.addEventListener('admin-factor-required',challenge);
+    return ()=>window.removeEventListener('admin-factor-required',challenge);
+  },[]);
   const [token, setToken] = useState(() => localStorage.getItem('token') || null);
   const [loading, setLoading] = useState(true);
   const [activePortal, setActivePortal] = useState(() => {
@@ -76,8 +85,9 @@ export function AuthProvider({ children }) {
     if (!isFirebaseConfigured || !firebaseAuth) return undefined;
 
     const unsubscribe = onIdTokenChanged(firebaseAuth, async (fbUser) => {
-      if (fbUser) {
+      if (fbUser && !googlePending.current) {
         const freshToken = await fbUser.getIdToken();
+        if (googlePending.current || firebaseAuth.currentUser?.uid !== fbUser.uid) return;
         localStorage.setItem('token', freshToken);
         setToken(freshToken);
       }
@@ -117,14 +127,15 @@ export function AuthProvider({ children }) {
             errorCode === 'USER_NOT_PROVISIONED';
 
           if (sessionRejected) {
-            console.warn('[AuthContext] Session expired or invalid:', err.message);
+            if(cancelled || (localStorage.getItem('token') && currentToken!==localStorage.getItem('token'))) return;
+            // The API client handles expired credentials.
             if (!cancelled) {
-              await clearSessionState();
+              await clearSessionState(true);
             }
           } else {
             // A transient network/server failure must not sign the user out.
             // Keep the cached session and let the next request retry.
-            console.warn('[AuthContext] Could not verify session right now; keeping cached session:', err.message);
+            // Shared diagnostics omit response bodies and credentials.
           }
         }
       }
@@ -136,8 +147,9 @@ export function AuthProvider({ children }) {
     };
   }, [token]);
 
-  const clearSessionState = async () => {
-    clearDayDraft();
+  const clearSessionState = async (expired=false) => {
+    if(!expired) {clearDayDraft(); clearAdmissionDraft();}
+    localStorage.removeItem('portal.lastActivity.'+(user?.id || user?.uid || user?._id));
     await queryClient.cancelQueries();
     queryClient.clear();
     if (isFirebaseConfigured && firebaseAuth?.currentUser) {
@@ -241,7 +253,7 @@ export function AuthProvider({ children }) {
           errorCode: sessionRes.data?.errorCode,
         };
         await clearSessionState();
-        if (backendFirebaseMode === 'firebase_admin') {
+        if (backendFirebaseMode === 'firebase_admin' || firebaseFailure.errorCode === 'LOGIN_LIMIT_REACHED') {
           return firebaseFailure;
         }
       } catch (err) {
@@ -276,12 +288,12 @@ export function AuthProvider({ children }) {
     }
 
     try {
+      googlePending.current = true;
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
       const cred = await signInWithPopup(firebaseAuth, provider);
       const idToken = await cred.user.getIdToken();
-      localStorage.setItem('token', idToken);
 
       const sessionRes = await api.post(
         '/auth/session',
@@ -291,6 +303,7 @@ export function AuthProvider({ children }) {
       if (sessionRes.data?.success && sessionRes.data?.user) {
         const receivedUser = sessionRes.data.user;
         queryClient.clear();
+        localStorage.setItem('token',idToken);
         setToken(idToken);
         setUser(receivedUser);
         localStorage.setItem('user', JSON.stringify(receivedUser));
@@ -303,7 +316,13 @@ export function AuthProvider({ children }) {
       return { success: false, message: sessionRes.data?.message || 'Google session exchange failed.' };
     } catch (err) {
       await clearSessionState();
+      if (err?.code === 'auth/operation-not-allowed') {
+        return { success:false, errorCode:'GOOGLE_PROVIDER_DISABLED',
+          message:'Google sign-in is disabled for this school. Use your school password or contact the administrator.' };
+      }
       return { success: false, message: friendlyFirebaseAuthError(err), errorCode: err?.response?.data?.errorCode };
+    } finally {
+      googlePending.current = false;
     }
   };
 
@@ -393,15 +412,43 @@ export function AuthProvider({ children }) {
     return res.data;
   };
 
-  const logout = async () => {
+  const logout = async (reason) => {
     try {
       if (token) {
         await api.post('/auth/logout').catch(() => {});
       }
     } finally {
-      await clearSessionState();
+      await clearSessionState(reason==='idle');
     }
   };
+
+  // Count deliberate interactions, not background tabs or dashboard polling.
+  useEffect(()=>{
+    if (!user || !token) return;
+    let lastAction = Date.now(), lastSent = 0;
+    const activityKey='portal.lastActivity.'+(user.id || user.uid || user._id);
+    const share=()=>{try {localStorage.setItem(activityKey,String(lastAction));} catch { /* private browsing */ }};
+    const touch = e=>{ if (e.isTrusted && !document.hidden) lastAction = Date.now(); };
+    const events = ['pointerdown','keydown','touchstart','wheel'];
+    for (const name of events) window.addEventListener(name,touch,{passive:true});
+    const timer = setInterval(()=>{
+      if (lastAction>lastSent) share();
+      let latest=lastAction;
+      try {latest=Math.max(latest,Number(localStorage.getItem(activityKey)) || 0);} catch { /* private browsing */ }
+      if (Date.now()-latest >= 30*60000) {
+        clearInterval(timer);
+        logout('idle');
+        return;
+      }
+      if (!navigator.onLine || document.hidden || lastAction<=lastSent) return;
+      lastSent=lastAction;
+      api.get('/auth/heartbeat',{timeout:10000}).catch(()=>{lastSent=0;});
+    },60000);
+    return ()=>{
+      clearInterval(timer);
+      for(const name of events) window.removeEventListener(name,touch);
+    };
+  },[user?.id,user?.uid,Boolean(token)]);
 
   const switchPortal = (portalName) => {
     if (!getAllowedPortals(user).includes(portalName)) return false;

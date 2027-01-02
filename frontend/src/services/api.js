@@ -1,10 +1,12 @@
-import { clearDayDraft } from '../attendance/utils/dayDraft.mjs';
+import {inboxLogin} from './inbox.mjs';
+import {report,messageFor,currentRequest} from './reliability.mjs';
 import axios from 'axios';
 import { getApiBaseUrl } from '../config';
 import { attachStoredToken, assertApiOrigin } from './authHeader.mjs';
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -18,9 +20,33 @@ api.interceptors.request.use((config) => {
 
 // Response interceptor: handle 401
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if(response.status!==204 && response.config.method!=='head' &&
+       (!response.config.responseType || response.config.responseType==='json') &&
+       (response.data===null || typeof response.data!=='object')) {
+      const error=new Error('Invalid server response.');
+      error.reference=report('schema');
+      throw error;
+    }
+    return response;
+  },
   (error) => {
-    if (error.response && error.response.status === 401) {
+    if(axios.isCancel(error)) return Promise.reject(error);
+    const status=error.response?.status;
+    const current=currentRequest(error.config,localStorage.getItem('token'));
+    if(!status || status>=500) {
+      error.reference=report('request',status,error.response?.data?.reference);
+      error.message=messageFor(status);
+      if(status) {
+        const code=error.response.data?.errorCode;
+        error.response.data={success:false,message:status===503 && code==='LOGIN_LIMIT_REACHED'?'Website is under maintenance. Please try again later.':error.message,
+          errorCode:typeof code==='string' && /^[A-Z_]{2,64}$/.test(code)?code:undefined};
+      }
+    }
+    if (current && error.response?.data?.errorCode === 'ADMIN_FACTOR_REQUIRED') {
+      window.dispatchEvent(new Event('admin-factor-required'));
+    }
+    if (current && status === 401) {
       // If unauthorized and on protected route, clear session
       const currentPath = window.location.pathname;
       // The public landing page must remain public even when a stale token is
@@ -31,11 +57,11 @@ api.interceptors.response.use(
         currentPath.includes('/reset-password') ||
         currentPath.includes('/setup-owner');
       if (!isAuthPage) {
-        clearDayDraft();
+        // Expiry preserves scoped tab drafts. Explicit logout still clears them.
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('active_portal');
-        window.location.href = '/login';
+        window.location.replace(inboxLogin(window.location));
       }
     }
     return Promise.reject(error);

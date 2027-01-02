@@ -19,10 +19,8 @@ function isRazorpayConfigured() {
   if (mode === 'test' && !keyId.startsWith('rzp_test_')) return false;
   if (mode === 'live' && !keyId.startsWith('rzp_live_')) return false;
 
-  // Local test keys may be placeholders; live keys are validated in every environment.
-  if (!config.isProduction && mode === 'test') return true;
-
-  // Validate that keys look like real Razorpay keys (not placeholder values)
+  // Apply the same format check locally. Only the injected test client above
+  // can use fixture keys. Format alone cannot confirm provider acceptance.
   // Real Razorpay test keys: rzp_test_ followed by 14+ chars
   // Real Razorpay live keys: rzp_live_ followed by 14+ chars
   const isValidKeyFormat = /^rzp_(test|live)_[a-zA-Z0-9]{14,}$/.test(keyId) &&

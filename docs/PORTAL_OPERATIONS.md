@@ -18,8 +18,28 @@ When configured, the backend checks the current UTC day on start and at the next
 
 Signed-in devices lists the most recent 50 unexpired Mongo-backed sessions seen by this version. Device type is a browser estimate. Firebase refreshes within a sign-in share a session. Sign-ins for the same Firebase account in the same second can share an entry. Remote sign-out takes effect on the next authenticated API request. Already displayed content can remain on a disconnected device.
 
-Open a full-day roster while online. Keep that tab open during an interruption. A single draft of marks and student IDs is kept in session storage for up to eight hours. Names and remarks are excluded. A new draft replaces the previous one. Sign out on shared devices. Restore requires the same account, session, date, section and roster. Reconnect, review and submit manually. Only the server confirmation locks the day.
+Open a full-day roster while online. Keep that tab open during an interruption. A single draft of marks and student IDs is kept in session storage for up to eight hours. Names and remarks are excluded. A new draft replaces the previous one. Sign out on shared devices. Restore requires the same account, session, date, section and roster. Review and submit manually or confirm Submit on reconnect. Keep the same tab open for queued submission. A failed write needs manual review before retrying. Only the server confirmation locks the day.
 
 ## Release checks
 
 Before deployment verify that the target database supports the declared indexes and has no duplicate active transaction or gateway IDs. Use the existing role and attendance tests against a disposable local replica set. Check Firebase rules for profile image upload paths. No migration, credential change or deployment is performed by these notes.
+
+## Login access and history
+
+Admins can open Login access under Administration. A maximum of 0 means unlimited, which is the initial setting. Choose 1 through 10000 to set a limit based on your own tested capacity. This setting requires MongoDB. A seat represents one signed-in account across all its devices. The owner is counted in activity but has emergency access outside the seat count. Existing accounts stay admitted if a limit is lowered. New accounts that cannot get a seat receive HTTP 503 and a maintenance message after authentication. Public pages remain available. This controls portal access. Firebase manages its own identity sign-in separately.
+
+Live counts refresh every 15 seconds. An account with recent use in the last five minutes is active. A signed-in account idle for five to thirty minutes is inactive and still holds a seat. After thirty minutes of inactivity the server rejects that session. The normal browser sends an activity heartbeat up to once a minute. Session expiry and network outages can affect counts. Closing a tab without signing out does not immediately release its seat.
+
+The backend takes one aggregate sample each minute while running. History begins when the backend starts with MongoDB and expires after seven days. No historical users or names are stored in those samples. The time selector uses the administrator's local time. There is no reconstruction of gaps when the backend sleeps. Limit changes are logged. Five backend login failures in ten minutes trigger a warning in Login access. Failed provider sign-ins that never reach this API are not included.
+
+System health warnings use a 512 MB storage planning budget. The app does not read Atlas plan settings or send external alerts. Admission form drafts stay in the current tab for up to 30 minutes. Sign out before handing a shared device to another person. Automatic payment checks apply to a pending gateway order on the open payment screen, never create another charge and stop after three attempts. An invalid signature still requires manual review.
+
+## Admin sign-in security
+
+Admin, super admin and owner accounts can enroll individually under Admin > Sign-in security. Sign in again if the session is older than ten minutes. Scan the QR with an authenticator app, confirm the current code and save all eight single-use recovery codes offline. Neither the setup key nor the recovery codes should be sent to support.
+
+Once enrolled, use a fresh code for each new sign-in. If a phone is lost, use a recovery code to sign in and a second unused recovery code to turn off verification. Enroll the replacement phone immediately. Five failed attempts trigger a ten-minute wait.
+
+Enrollment requires MongoDB and a persistent high-entropy JWT_SECRET of at least 32 characters. The server derives a separate encryption key per account from this secret. Back up the secret securely, separately from the database. Changing it without migrating enrolled factors makes existing authenticator codes unusable. Keep recovery codes available before key maintenance.
+
+Google sign-in requires the Google provider enabled for the matching Firebase project and the portal hostname listed in authorized domains. Production requires the configured Firebase Admin credentials. Never place private credentials in the browser bundle.

@@ -46,6 +46,15 @@ export async function uploadProfilePhoto(file, userId, role, onProgress) {
     throw new Error(validation.error);
   }
 
+  if (!/^[a-zA-Z0-9_-]+$/.test(userId) || !/^[a-z_]+$/.test(role)) throw new Error('Invalid photo destination');
+  if (globalThis.createImageBitmap) {
+    let decoded;
+    try {
+      decoded=await createImageBitmap(file);
+      if (!decoded.width || !decoded.height || decoded.width*decoded.height>32000000) throw new Error();
+    } catch { throw new Error('Choose a readable photo up to 32 megapixels.'); }
+    finally { decoded?.close(); }
+  }
   const optimizer = await import('./smallerPhoto.mjs').catch(()=>null);
   if (optimizer) file = await optimizer.smallerPhoto(file);
   const path = generatePhotoPath(userId, role, file.name);

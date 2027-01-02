@@ -7,7 +7,7 @@ const { db } = require('../config/firebase');
 const { isMongoConnected } = require('../config/database');
 const ActivityEvent = require('../models/ActivityEvent');
 const { normalizeIp } = require('../utils/clientIp');
-const { setBlocked, listBlocked } = require('../services/ipBlockService');
+const { setBlocked, blockedPage } = require('../services/ipBlockService');
 const { activityDevice } = require('../utils/activityDevice');
 const { activityStudentClasses } = require('../services/activityStudentClasses');
 
@@ -57,7 +57,11 @@ router.post('/events', eventLimiter, (req, res, next) => {
 });
 
 router.use(authenticate, requireSuperAdmin);
-router.get('/summary', async (_req, res) => {
+router.get('/summary', async (req, res) => {
+  const requested = req.query.blockPage ?? '1';
+  if (typeof requested !== 'string' || !/^[1-9][0-9]{0,6}$/.test(requested)) {
+    return res.status(400).json({success:false,message:'Invalid block page.'});
+  }
   try {
     const since = new Date(Date.now() - RETENTION_MS);
     let rows, totals, byIp, byAction, byUser;
@@ -114,7 +118,9 @@ router.get('/summary', async (_req, res) => {
       console.warn('[Activity] Student class lookup failed:', error.code || error.name);
     }
     byUser = byUser.map(row => ({ ...row, studentClassName: row.role === 'student' ? studentClasses.get(String(row.userId || '')) || null : null }));
-    return res.json({ success: true, data: { enabled: enabled(), retentionDays: 7, retentionReady, studentClassesAvailable, totals, byIp, byUser, byAction, events: rows, blocked: await listBlocked(), sampleLimit: 500 } });
+    const blocks = await blockedPage(Number(requested),byIp.map(row=>row.ip));
+    byIp = byIp.map(row=>({...row,blocked:blocks.matched.has(row.ip)}));
+    return res.json({ success: true, data: { enabled: enabled(), retentionDays: 7, retentionReady, studentClassesAvailable, totals, byIp, byUser, byAction, events: rows, blocked: blocks.entries, blockedTotal: blocks.total, blockPage: blocks.page, blockPages: blocks.pages, currentIp: normalizeIp(req.ip), sampleLimit: 500 } });
   } catch (_) { return res.status(503).json({ success: false, message: 'Activity data unavailable.' }); }
 });
 

@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './queryClient.mjs';
+import {Recovery,RuntimeNotice} from './components/Recovery';
 import App from './App.jsx';
 import './index.css';
 import './components/erp/school-theme.css';
@@ -18,9 +19,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <p>Open this website using its HTTPS address before signing in or entering information.</p>
       </main>
     ) : (
-      <QueryClientProvider client={queryClient}>
+      <Recovery><RuntimeNotice/><QueryClientProvider client={queryClient}>
         <App />
-      </QueryClientProvider>
+      </QueryClientProvider></Recovery>
     )}
   </React.StrictMode>
 );

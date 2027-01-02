@@ -1,3 +1,5 @@
+import {inboxLogin} from './services/inbox.mjs';
+import {Recovery} from './components/Recovery';
 import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -20,6 +22,10 @@ const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
 const OwnerSetupPage = lazy(() => import('./pages/auth/OwnerSetupPage'));
 const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
+const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
+const Notice = lazy(()=>import('./pages/student/Notice'));
+const DailyReview = lazy(() => import('./pages/admin/DailyReview'));
+const LoginAccess = lazy(() => import('./pages/admin/LoginAccess'));
 const Operations = lazy(() => import('./pages/admin/Operations'));
 
 // Public Pages
@@ -95,11 +101,13 @@ import AttendanceLayout from './attendance/components/AttendanceMobileNav';
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function PortalLayout() {
-  const { isAuthenticated, loading } = useAuth();
+  const location=useLocation();
+  const { user, isAuthenticated, loading } = useAuth();
   if (loading) return <div className="erp grid min-h-screen place-items-center">
     <div className="h-8 w-8 animate-spin rounded-full border-b-2" style={{borderColor:'var(--e-pine)'}}/>
   </div>;
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (!isAuthenticated) return <Navigate to={inboxLogin(location)} replace />;
+  if (user?.requiresAdminFactor) return <AdminSecurity challenge />;
   return <PortalWorkspace />;
 }
 
@@ -130,7 +138,7 @@ function PortalWorkspace() {
           {isStudentPage && pathname !== '/student' && <Link to="/student" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Student dashboard</Link>}
           {isTeacherPage && pathname !== '/teacher' && <Link to="/teacher" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>← Teacher dashboard</Link>}
           {isAdminPage && pathname !== '/admin' && <Link to="/admin" className="mb-4 inline-flex items-center gap-2 rounded-lg px-1 py-2 text-sm font-semibold hover:underline lg:hidden" style={{ color: 'var(--e-pine)' }}>← Admin dashboard</Link>}
-          <Outlet />
+          <Recovery key={pathname}><Outlet /></Recovery>
         </main>
       </div>
       <ZoomControl zoom={zoom} onZoomChange={setZoom} defaultZoom={1} bg="var(--e-surface)" border="var(--e-rule-strong)" color="var(--e-ink)" />
@@ -200,6 +208,9 @@ export default function App() {
                 <Route path="public-website" element={<PublicWebsiteManagement />} />
                 <Route path="school-profile" element={<SchoolProfileWebsiteSettings />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />
+                <Route path="sign-in-security" element={<AdminSecurity />} />
+                <Route path="daily-review" element={<DailyReview />} />
+                <Route path="login-access" element={<LoginAccess />} />
                 <Route path="operations" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><Operations /></ProtectedRoute>} />
                 <Route path="activity" element={<ProtectedRoute allowedRoles={['owner', 'super_admin']}><ActivityPage /></ProtectedRoute>} />
                 <Route path="attendance" element={<AttendanceLayout role="admin"/>}>
@@ -277,6 +288,7 @@ export default function App() {
               <Route path="/student" element={<ProtectedRoute allowedRoles={['student']} />}>
                 <Route index element={<StudentHome />} />
                 <Route path="overview" element={<StudentDashboard view="overview" />} />
+                <Route path="notifications/*" element={<Notice/>} />
                 <Route path="notifications" element={<StudentDashboard view="notifications" />} />
                 <Route path="fees" element={<StudentFeeDetails />} />
                 <Route path="online-payments" element={<StudentOnlinePayments />} />

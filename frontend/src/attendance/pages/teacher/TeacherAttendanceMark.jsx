@@ -47,6 +47,8 @@ export default function TeacherAttendanceMark() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   useRegisterWarning(hasUnsavedChanges && !saving && !showExisting);
   const loadSequence = useRef(0);
+  const [queued,setQueued] = useState(null);
+  const sending = useRef(false);
   const [offline,setOffline] = useState(!navigator.onLine);
   const [draftState,setDraftState] = useState('');
   const scope = dayScope(user,filters);
@@ -63,7 +65,7 @@ export default function TeacherAttendanceMark() {
   useEffect(()=>{
     if (!hasUnsavedChanges || !scope || loadedScope.current!==scope || !students.length || showExisting || sessionConflict) return;
     setDraftState(saveDayDraft(scope,attendance)
-      ? 'Marks saved in this tab for up to 8 hours. Notes stay on this page. Review and submit online.'
+      ? 'Marks saved in this tab for up to 8 hours. Notes stay on this page. Review your marks before submitting.'
       : 'Keep this page open. Your browser could not save a draft.');
   },[scope,hasUnsavedChanges,attendance,students,showExisting,sessionConflict]);
 
@@ -193,9 +195,45 @@ export default function TeacherAttendanceMark() {
     setHasUnsavedChanges(true);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!navigator.onLine) return setError('Reconnect before submitting.');
+  const uncertain=React.useRef(new Set());
+  async function checkRegister(){
+    try {
+      const {classId,sectionId,date,sessionId}=filters;
+      const {data}=await api.get('/attendance',{params:{classId,sectionId,date}});
+      if(data?.success!==true || !Array.isArray(data.data)) throw Error();
+      if(!data.data.length){
+        uncertain.current.delete(scope);
+        setError('No saved register was found. Review your marks before submitting again.');
+        return;
+      }
+      const row=data.data[0];
+      const session=String(row.sessionId?._id || row.sessionId?.id || row.sessionId || '');
+      const saved=new Map((row.records || []).map(r=>[String(r.studentId?._id || r.studentId?.id || r.studentId),r]));
+      const same=data.data.length===1 && session===String(sessionId) && saved.size===students.length &&
+        students.every(s=>{
+          const r=saved.get(String(s.id));
+          return r && r.status===attendance[s.id] && (r.remarks || '')===(remarks[s.id] || '');
+        });
+      if(!same){
+        setSessionConflict(true);
+        setError('A different register exists. Keep this draft open and ask an administrator to compare the marks.');
+        return;
+      }
+      uncertain.current.delete(scope);
+      setHasUnsavedChanges(false);
+      setShowExisting(true);
+      setDraftState('');
+      clearDayDraft(scope);
+      queryClient.invalidateQueries({queryKey:['attendance']});
+      setSuccess('Saved attendance confirmed. The register is locked.');
+    } catch {
+      setError('Save not confirmed. Keep this tab open and use Submit to check the register before retrying.');
+    }
+  }
+
+  const handleSubmit = async (e, confirmed = false) => {
+    e?.preventDefault();
+    if (sending.current) return;
     if (showExisting || saving || sessionConflict || !filters.sessionId) return;
     if (!filters.classId || !filters.sectionId || !filters.date) {
       setError('Please select class, section, and date.');
@@ -217,12 +255,22 @@ export default function TeacherAttendanceMark() {
       return;
     }
 
-    if (!window.confirm('Submit '+selected.label+' for '+filters.date+'? This locks the day for all '+selected.subjects.length+' subject(s).')) return;
+    if (!navigator.onLine) {
+      if (!confirmed && window.confirm('Submit '+selected.label+' for '+filters.date+' automatically when this tab reconnects? This will lock the day.')) {
+        setQueued(scope);
+        setHasUnsavedChanges(true);
+      }
+      return;
+    }
+    if (!confirmed && !window.confirm('Submit '+selected.label+' for '+filters.date+'? This locks the day for all '+selected.subjects.length+' subject(s).')) return;
+    sending.current=true;
+    setQueued(null);
     setSaving(true);
     setError('');
     setSuccess('');
 
     try {
+      if(uncertain.current.has(scope)) return await checkRegister();
       const res = await api.post('/attendance', {
         classId: filters.classId,
         sectionId: filters.sectionId,
@@ -230,7 +278,7 @@ export default function TeacherAttendanceMark() {
         date: filters.date,
         records,
       });
-      if (res.data.success) {
+      if (res.data.success===true) {
         queryClient.invalidateQueries({ queryKey: ['attendance'] });
         clearDayDraft(scope);
         setDraftState('');
@@ -238,15 +286,27 @@ export default function TeacherAttendanceMark() {
         setHasUnsavedChanges(false);
         setShowExisting(true);
       } else {
-        setError(res.data.message || 'Failed to save attendance.');
+        if(res.data.success!==false) throw Error();
+        setError('The register could not be saved. Check the marks and retry.');
       }
     } catch (err) {
-      if (err.response?.status===409) await loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId);
-      setError(err.response?.data?.message || 'Failed to save attendance.');
+      const status=err.response?.status;
+      if(!status || status===409 || status>=500){
+        uncertain.current.add(scope);
+        await checkRegister();
+      } else setError(status===403?'You no longer have permission to save this register.':'Attendance was not saved. Check your entries.');
     } finally {
+      sending.current=false;
       setSaving(false);
     }
   };
+
+  useEffect(()=>{
+    if (offline || !queued || queued!==scope || sending.current || loading) return;
+    // Recheck the current register and permissions on the server. Never replay
+    // a write after a network error that could have hidden a successful save.
+    handleSubmit(null,true);
+  },[offline,queued,scope,loading]);
 
   const getStudentAttendance = (studentId) => {
     return attendance[studentId] || 'PRESENT';
@@ -261,7 +321,7 @@ export default function TeacherAttendanceMark() {
     <p className="my-4">{admin?'No sections with active subjects in this session.':'Only class teachers and admins can mark a full day. Use Lectures for your assigned subjects.'}</p>
         <Link className="att-btn" to={base+'/lectures'}>Mark subject lectures</Link>
   </section>;
-  const locked=showExisting || saving || sessionConflict;
+  const locked=showExisting || saving || sessionConflict || Boolean(queued);
   const visible=students.filter(s=>(!statusFilter || getStudentAttendance(s.id)===statusFilter) &&
     [s.fullName,s.rollNumber,s.enrollmentNumber].some(v=>String(v || '').toLowerCase().includes(searchQuery.trim().toLowerCase())));
   const count=status=>students.filter(s=>getStudentAttendance(s.id)===status).length;
@@ -275,18 +335,19 @@ export default function TeacherAttendanceMark() {
       </div>
     </header>
     {(offline || draftState) && <div className="att-banner" role="status">{offline && 'Offline. Keep this register open. '} {draftState}</div>}
+    {queued && <div className="att-banner" role="status">Waiting to submit. Keep this tab open. <button type="button" className="underline" onClick={()=>setQueued(null)}>Cancel sync</button></div>}
     {error && <div className="att-banner" role="alert">{error}</div>}
     {success && <div className="att-banner" role="status">{success}</div>}
     <form className="att-page" onSubmit={handleSubmit}>
       <section className="reg-card reg-setup">
         <div className="reg-fields">
-          <label className="att-field">Class and section<select disabled={saving || offline} value={filters.sectionId} onChange={e=>{
+          <label className="att-field">Class and section<select disabled={saving || offline || Boolean(queued)} value={filters.sectionId} onChange={e=>{
             if (!discard()) return;
             setError('');
             const option=options.find(o=>o.sectionId===e.target.value);
             setFilters(f=>({...f,sessionId:register.sessionId,classId:option.classId,sectionId:option.sectionId}));
           }}>{!selected && <option value="" disabled>Select section</option>}{options.map(o=><option key={o.sectionId} value={o.sectionId}>{o.label}</option>)}</select></label>
-          <label className="att-field">Date<input type="date" disabled={saving || offline} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
+          <label className="att-field">Date<input type="date" disabled={saving || offline || Boolean(queued)} value={filters.date} onChange={e=>discard() && setFilters(f=>({...f,date:e.target.value}))}
             min={register?.start || undefined} max={register?.end && register.end<register.today ? register.end : register?.today} required/></label>
         </div>
         {selected && <details><summary>{selected.subjects.length} {selected.subjects.length===1?'subject':'subjects'} &middot; {showExisting?'Day locked':'One submission only'}</summary>
@@ -341,8 +402,8 @@ export default function TeacherAttendanceMark() {
         <span>{selected?.label} &middot; {students.length} students</span>
         <div className="reg-actions">
           {!showExisting && <button type="button" className="reg-btn" disabled={offline || saving || !selected || !filters.date} onClick={()=>{if(discard()){clearDayDraft(scope);loadStudents(filters.classId,filters.sectionId,filters.date,filters.sessionId);}}}><RotateCcw size={15}/>Reset</button>}
-          <button className="reg-btn solid" disabled={offline || locked || !selected || !filters.date || !students.length} type="submit">
-            {showExisting ? <><Lock size={16}/>Day locked</> : offline?'Reconnect to submit':saving?'Saving...':'Submit full day'}
+          <button className="reg-btn solid" disabled={locked || !selected || !filters.date || !students.length} type="submit">
+            {showExisting ? <><Lock size={16}/>Day locked</> : queued?'Waiting for connection':offline?'Submit on reconnect':saving?'Saving...':'Submit full day'}
           </button>
         </div>
       </footer>

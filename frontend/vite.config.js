@@ -15,6 +15,8 @@ const securityHeaders = {
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // Receipt generation loads PDF dependencies in a module worker.
+  worker: { format: 'es' },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

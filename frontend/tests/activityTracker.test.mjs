@@ -28,7 +28,7 @@ test('visitor tracking records approved categories only and excludes reset URLs'
   });
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(document.querySelector('a[href="/about"]')));
-  await page.locator('a[href="/about"]').first().click();
+  await page.locator('a[href="/about"]:visible').first().click();
   await page.waitForURL('**/about');
   await page.waitForTimeout(300);
   assert.ok(events.some((event) => event.type === 'page_view' && event.page === '/'));

@@ -1,5 +1,5 @@
 import api from './api';
-import { downloadReceiptPDF, printReceiptPDF } from './receiptPdfService';
+
 
 const referenceId = value => value == null ? '' : String(value.id || value._id || value);
 
@@ -18,15 +18,43 @@ export async function getReceiptContext(payment, user, existingFee = null, exist
   return { fee: existingFee || successful(feeResult), profile: existingProfile || successful(profileResult) };
 }
 
+function renderReceipt(args) {
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(new URL('./receipt.worker.js',import.meta.url),{type:'module'});
+    const timer=setTimeout(()=>finish(null),30000);
+    function finish(buffer) {
+      clearTimeout(timer);
+      worker.terminate();
+      if (buffer instanceof ArrayBuffer) resolve(buffer);
+      else reject(new Error('PDF worker unavailable'));
+    }
+    worker.onmessage=e=>finish(e.data);
+    worker.onerror=()=>finish(null);
+    try { worker.postMessage(args); } catch { finish(null); }
+  });
+}
+
 export async function downloadReceiptWithDetails(payment, settings, user, fee = null, profile = null) {
   const context = await getReceiptContext(payment, user, fee, profile);
-  downloadReceiptPDF(payment, settings, context.fee, context.profile);
+  const args=[payment,settings,context.fee,context.profile];
+  try {
+    const bytes=await renderReceipt(args);
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    link.download='Receipt-'+(payment.receiptNumber || 'payment')+'.pdf';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  } catch {
+    const {downloadReceiptPDF}=await import('./receiptPdfService');
+    downloadReceiptPDF(...args);
+  }
 }
 
 export async function printReceiptWithDetails(payment, settings, user, fee = null, profile = null) {
   const targetWindow = window.open('', '_blank');
   try {
     const context = await getReceiptContext(payment, user, fee, profile);
+    const {printReceiptPDF}=await import('./receiptPdfService');
     printReceiptPDF(payment, settings, context.fee, context.profile, targetWindow);
   } catch (error) {
     if (targetWindow && !targetWindow.closed) targetWindow.close();

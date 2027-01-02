@@ -8,6 +8,7 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true },
     module: { type: String, default: 'system' },
     referenceId: { type: String, default: null },
+    expiresAt: { type: Date, default: null },
     isRead: { type: Boolean, default: false },
     readAt: { type: String, default: null },
   },

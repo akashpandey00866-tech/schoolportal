@@ -37,11 +37,27 @@ export default function StudentOnlinePayments() {
   const [selectedFeeId, setSelectedFeeId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [loading, setLoading] = useState(true);
-  const [paymentState, setPaymentState] = useState('idle'); // idle | processing | success | failed
-  const [statusMessage, setStatusMessage] = useState('');
+  const account=user?.id || user?._id || user?.uid;
+  const slot='portal.pendingPayment.'+account;
+  const paying=React.useRef(false);
+  const [saved]=useState(()=>{
+    try {
+      const entry=account && JSON.parse(sessionStorage.getItem(slot));
+      if(typeof entry?.id==='string' && /^[a-zA-Z0-9_-]{1,100}$/.test(entry.id)) return entry;
+    } catch { /* Storage may be unavailable. */ }
+    return null;
+  });
+  function remember(id,allowCheck=true) {
+    try {
+      if(account && id) sessionStorage.setItem(slot,JSON.stringify({id,allowCheck}));
+      else if(account) sessionStorage.removeItem(slot);
+    } catch { /* The in-memory guard remains active. */ }
+  }
+  const [paymentState, setPaymentState] = useState(saved?'pending':'idle'); // idle | processing | success | failed
+  const [statusMessage, setStatusMessage] = useState(saved?'Payment confirmation is pending. Check the original order before paying again.':'');
   const [checkingOrder, setCheckingOrder] = useState('');
-  const [pendingOrder, setPendingOrder] = useState('');
-  const [canCheckPending, setCanCheckPending] = useState(true);
+  const [pendingOrder, setPendingOrder] = useState(saved?.id || '');
+  const [canCheckPending, setCanCheckPending] = useState(saved?.allowCheck!==false);
   const [historyUnavailable, setHistoryUnavailable] = useState(false);
   const [paymentPage, setPaymentPage] = useState(1);
   const [paymentPages, setPaymentPages] = useState(1);
@@ -62,11 +78,16 @@ export default function StudentOnlinePayments() {
       ]);
 
       let hasError = false;
+      for(const response of [feeRes,payRes]) {
+        if(response.status==='fulfilled' && (!Array.isArray(response.value.data?.data) ||
+          !response.value.data.data.every(row=>row && typeof row.id==='string'))) {
+          throw new Error('Invalid fee data');
+        }
+      }
 
       if (meRes.status === 'fulfilled' && meRes.value.data?.success) {
         setProfile(meRes.value.data.user?.linkedProfile || null);
       } else if (meRes.status === 'rejected' || !meRes.value.data?.success) {
-        console.warn('[StudentOnlinePayments] Failed to load user profile:', meRes.reason || meRes.value.data?.message);
         hasError = true;
       }
 
@@ -79,7 +100,6 @@ export default function StudentOnlinePayments() {
           setPayAmount((prev) => prev || String(firstPending.pendingBalance));
         }
       } else if (feeRes.status === 'rejected' || !feeRes.value.data?.success) {
-        console.warn('[StudentOnlinePayments] Failed to load fees:', feeRes.reason || feeRes.value.data?.message);
         hasError = true;
       }
 
@@ -89,7 +109,6 @@ export default function StudentOnlinePayments() {
         setPaymentPages(Math.max(1, payRes.value.data.pagination?.totalPages || 1));
         setHistoryUnavailable(false);
       } else if (payRes.status === 'rejected' || !payRes.value.data?.success) {
-        console.warn('[StudentOnlinePayments] Failed to load payments:', payRes.reason || payRes.value.data?.message);
         setError('Payment history could not be loaded. Please refresh before paying again.');
         setHistoryUnavailable(true);
       }
@@ -100,13 +119,15 @@ export default function StudentOnlinePayments() {
 
       if (rzpRes.status === 'fulfilled' && rzpRes.value.data?.success) {
         setRazorpayStatus(rzpRes.value.data.data || { configured: false });
-      } else if (rzpRes.status === 'rejected' || !rzpRes.value.data?.success) {
-        console.warn('[StudentOnlinePayments] Failed to load Razorpay config:', rzpRes.reason || rzpRes.value.data?.message);
       }
 
-      if (hasError && fees.length === 0) {
+      if (hasError || rzpRes.status==='rejected' || !rzpRes.value.data?.success) {
+        setHistoryUnavailable(true);
         setError('Failed to load fee data. Please try again later.');
       }
+    } catch {
+      setHistoryUnavailable(true);
+      setError('Could not confirm current fee details. Refresh before paying.');
     } finally {
       setLoading(false);
     }
@@ -141,11 +162,13 @@ export default function StudentOnlinePayments() {
       return;
     }
 
+    if (paying.current || checking.current || loading) return;
+    paying.current=true;
     setPaymentState('processing');
     setStatusMessage('Initializing secure Razorpay order...');
 
     // Sanitize contact number for Razorpay (must be valid 10-digit Indian mobile for OTP)
-    const rawContact = profile?.guardianPhone || '';
+    const rawContact = String(profile?.guardianPhone || '');
     const sanitizedContact = rawContact.replace(/\D/g, '').slice(-10); // Keep only last 10 digits
     const validContact = sanitizedContact.length === 10 ? sanitizedContact : '';
 
@@ -156,7 +179,9 @@ export default function StudentOnlinePayments() {
       studentName: profile?.fullName || user?.fullName || user?.name,
       email: profile?.email || user?.email,
       contact: validContact,
+      onOpening: id=>remember(id),
       onSuccess: async (paymentData, receiptData) => {
+        remember(null);
         setPendingOrder('');
         setPaymentState('success');
         setStatusMessage(
@@ -164,32 +189,44 @@ export default function StudentOnlinePayments() {
         );
         await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard'] }), queryClient.invalidateQueries({ queryKey: ['fees'] })]);
         await loadData(1);
+        paying.current=false;
       },
       onPending: async ({ orderId, message, allowCheck = true }) => {
+        remember(orderId,allowCheck);
+        paying.current=false;
         setPendingOrder(orderId);
         setCanCheckPending(allowCheck);
         setPaymentState('pending');
         setStatusMessage(message);
         await loadData();
       },
-      onError: (err) => {
+      onError: () => {
+        paying.current=false;
         setPaymentState('failed');
-        setStatusMessage(err?.response?.data?.message || err?.message || 'Payment was not completed.');
+        setStatusMessage('Unable to start checkout. Refresh your fee details and try again.');
       },
     });
   };
 
+  const automaticAttempts=React.useRef(new Map());
+  const checking=React.useRef(false);
   const checkOrder = async (orderId) => {
-    if (!orderId || checkingOrder) return;
+    if (!orderId || checkingOrder || checking.current || paying.current || (pendingOrder && (pendingOrder!==orderId || !canCheckPending))) return;
+    checking.current=true;
     setCheckingOrder(orderId);
     try {
       const result = await reconcilePayment(orderId);
-      if (result.success) {
+      if (result.success===true && result.data?.status==='COMPLETED' && result.data.razorpayOrderId===orderId) {
+        remember(null);
         setPendingOrder(''); setPaymentState('success'); setStatusMessage(result.message || 'Payment verified.');
         await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard'] }), queryClient.invalidateQueries({ queryKey: ['fees'] })]);
         await loadData();
       } else {
-        if (result.errorCode === 'RECONCILE_PAYMENT_FAILED') setPendingOrder('');
+        if(result.success!==false) throw Error();
+        if (result.errorCode === 'RECONCILE_PAYMENT_FAILED') {
+          if(result.data?.orderId!==orderId) throw Error();
+          remember(null); setPendingOrder('');
+        }
         setPaymentState(result.errorCode === 'RECONCILE_PAYMENT_FAILED' ? 'failed' : 'pending');
         setStatusMessage(`${result.message || 'Payment is still pending.'} Verify the status before paying again.`);
         await loadData();
@@ -197,12 +234,26 @@ export default function StudentOnlinePayments() {
     } catch (err) {
       setPaymentState('pending');
       setStatusMessage('Payment status could not be checked. Do not pay again; retry or contact the school.');
-    } finally { setCheckingOrder(''); }
+    } finally { checking.current=false; setCheckingOrder(''); }
   };
+
+  useEffect(()=>{
+    if (!pendingOrder || !canCheckPending || checkingOrder || paymentState!=='pending') return;
+    const attempts=automaticAttempts.current.get(pendingOrder) || 0;
+    if (attempts>=3) return;
+    const verify=()=>{
+      if (!navigator.onLine || checking.current || automaticAttempts.current.get(pendingOrder)>attempts) return;
+      automaticAttempts.current.set(pendingOrder,attempts+1);
+      checkOrder(pendingOrder);
+    };
+    const timer=setTimeout(verify,[6000,20000,60000][attempts]);
+    window.addEventListener('online',verify);
+    return ()=>{clearTimeout(timer);window.removeEventListener('online',verify);};
+  },[pendingOrder,canCheckPending,checkingOrder,paymentState]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[40vh]">
+      <div role="status" aria-label="Loading fee details" className="flex items-center justify-center min-h-[40vh]">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
       </div>
     );
@@ -211,8 +262,8 @@ export default function StudentOnlinePayments() {
   return (
     <div className="space-y-6 max-w-5xl">
       {error && (
-        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
+        <div role="alert" className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" /><button type="button" onClick={()=>loadData()} className="underline">Refresh fees</button>
           <span>{error}</span>
         </div>
       )}
@@ -414,7 +465,7 @@ export default function StudentOnlinePayments() {
                             <Download className="w-3.5 h-3.5" /> PDF
                           </button>
                         ) : p.razorpayOrderId && ['PENDING', 'FAILED'].includes(displayStatus) && (p.razorpayOrderId !== pendingOrder || canCheckPending) ? (
-                          <button type="button" disabled={Boolean(checkingOrder)} onClick={() => checkOrder(p.razorpayOrderId)} className="text-indigo-600 hover:underline">{checkingOrder === p.razorpayOrderId ? 'Checking…' : 'Check status'}</button>
+                          <button type="button" disabled={Boolean(checkingOrder || (pendingOrder && pendingOrder!==p.razorpayOrderId))} onClick={() => checkOrder(p.razorpayOrderId)} className="text-indigo-600 hover:underline">{checkingOrder === p.razorpayOrderId ? 'Checking…' : 'Check status'}</button>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}

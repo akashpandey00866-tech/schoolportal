@@ -1,3 +1,4 @@
+const { redact } = require('../utils/auditPrivacy');
 const { db, COLLECTIONS } = require('../config/firebase');
 const { publicErrorMessage } = require('../utils/errorResponse');
 const { isMongoConnected } = require('../config/database');
@@ -72,7 +73,7 @@ async function getAuditLogs(req, res) {
         total,
         page: pageNum,
         totalPages: Math.max(1, Math.ceil(total / maxLimit)),
-        data: docs.map((d) => d.toJSON()),
+        data: docs.map((d) => redact(d.toJSON())),
       });
     }
 
@@ -126,7 +127,7 @@ async function getAuditLogs(req, res) {
       total,
       page: pageNum,
       totalPages: Math.max(1, Math.ceil(total / maxLimit)),
-      data: paged,
+      data: paged.map(item=>redact(item)),
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: publicErrorMessage(error) });
@@ -165,7 +166,7 @@ async function exportAuditLogs(req, res) {
       if (/^[\t\r\n]/.test(text) || /^[\s\u0000-\u001f]*[=+\-@]/.test(text)) text = `'${text}`;
       return `"${text.replace(/"/g, '""')}"`;
     };
-    const rows = logs.map((l) =>
+    const rows = logs.map(item=>redact(item)).map((l) =>
       [
         l.createdAt,
         l.action,

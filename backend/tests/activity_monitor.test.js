@@ -72,6 +72,11 @@ test('IP blocks protect API access, prevent self-blocking and can be reversed', 
   assert.equal((await call('/api/activity/blocks', { token: ownerToken, method: 'POST', body: { ip: '203.0.113.5', reason: 'test' } })).status, 200);
   app.set('trust proxy', 1);
   assert.equal((await call('/api/public', { forwarded: '203.0.113.5' })).status, 403);
+  const summary=await (await call('/api/activity/summary?blockPage=2',{token:ownerToken})).json();
+  assert.equal(summary.data.blockPage,1);
+  assert.equal(summary.data.currentIp,'127.0.0.1');
+  assert.equal(summary.data.blockedTotal,1);
+  assert.equal((await call('/api/activity/summary?blockPage=-1',{token:ownerToken})).status,400);
   assert.equal((await call('/api/activity/blocks', { token: ownerToken, method: 'DELETE', body: { ip: '203.0.113.5' } })).status, 200);
   assert.equal((await call('/api/public', { forwarded: '203.0.113.5' })).status, 200);
 });

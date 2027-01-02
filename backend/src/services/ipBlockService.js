@@ -34,13 +34,33 @@ async function setBlocked(ip, active, reason, actor) {
   cache.delete(ip);
 }
 
-async function listBlocked() {
-  if (isMongoConnected()) {
-    const rows = await BlockedIp.find({ active: true }).sort({ changedAt: -1 }).limit(200).lean();
-    return rows.map((row) => ({ ...row, ip: row._id }));
+
+const PAGE_SIZE = 200;
+async function blockedPage(requestedPage, recentIps) {
+  const mongo = isMongoConnected();
+  const active = {active:true};
+  let rows;
+  if (!mongo) {
+    const snap = await db.collection('blockedIps').where('active','==',true).get();
+    rows = snap.docs.map(doc=>({ip:doc.id,...doc.data()}))
+      .sort((a,b)=>String(b.changedAt).localeCompare(String(a.changedAt)) || a.ip.localeCompare(b.ip));
   }
-  const snap = await db.collection('blockedIps').where('active', '==', true).get();
-  return snap.docs.map((doc) => ({ ip: doc.id, ...doc.data() })).sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt))).slice(0, 200);
+  const total = mongo ? await BlockedIp.countDocuments(active) : rows.length;
+  const pages = Math.max(1,Math.ceil(total/PAGE_SIZE));
+  const page = Math.min(requestedPage,pages);
+  const offset = (page-1)*PAGE_SIZE;
+  const entries = mongo
+    ? (await BlockedIp.find(active).sort({changedAt:-1,_id:1}).skip(offset).limit(PAGE_SIZE).lean())
+      .map(row=>({...row,ip:row._id}))
+    : rows.slice(offset,offset+PAGE_SIZE);
+  // An older block must not appear as allowed just because it is on another page.
+  const matched = mongo && pages>1 && recentIps.length
+    ? await BlockedIp.distinct('_id',{active:true,_id:{$in:recentIps}})
+    : (rows || entries).map(row=>row.ip);
+  return {entries,total,page,pages,matched:new Set(matched)};
 }
 
-module.exports = { isBlocked, setBlocked, listBlocked };
+async function listBlocked() {
+  return (await blockedPage(1,[])).entries;
+}
+module.exports = { isBlocked, setBlocked, listBlocked, blockedPage };

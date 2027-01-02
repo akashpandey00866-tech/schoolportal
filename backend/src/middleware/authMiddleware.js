@@ -46,6 +46,7 @@ async function authenticate(req, res, next) {
     }
 
     let decodedToken = null;
+    let localGoogle = false;
     if (isUsingLiveFirebase()) {
       try {
         decodedToken = await auth.verifyIdToken(token, true);
@@ -72,7 +73,14 @@ async function authenticate(req, res, next) {
         });
       }
       try {
-        decodedToken = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+        // The header only selects a verifier. Neither verifier trusts unsigned claims.
+        if (config.nodeEnv === 'development' && isMongoConnected() &&
+            jwt.decode(token,{complete:true})?.header?.alg === 'RS256') {
+          decodedToken = await require('../services/googleIdentity').verifyLocal(token,req.path === '/session');
+          localGoogle = true;
+        } else {
+          decodedToken = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+        }
       } catch (jwtErr) {
         return res.status(401).json({
           success: false,
@@ -89,6 +97,7 @@ async function authenticate(req, res, next) {
       }
     }
 
+    const firebaseIdentity = isUsingLiveFirebase() || localGoogle;
     const uid = decodedToken.uid || decodedToken.sub;
     if (typeof uid !== 'string' || !uid.trim() || !Number.isFinite(decodedToken.exp)) {
       return res.status(401).json({success:false,message:'Invalid session.',errorCode:'AUTH_TOKEN_INVALID'});
@@ -97,7 +106,7 @@ async function authenticate(req, res, next) {
     const isOwnerEmail = Boolean(
       email &&
         email === config.ownerEmail &&
-        (!isUsingLiveFirebase() || decodedToken.email_verified === true)
+        (!firebaseIdentity || decodedToken.email_verified === true)
     );
 
     let userData = null;
@@ -107,6 +116,9 @@ async function authenticate(req, res, next) {
       // owner upgrades and first-time email linking, both of which save.
       const linked = User.findOne({ firebaseUid: uid });
       let mongoUser = await (isOwnerEmail ? linked : linked.lean());
+      if (localGoogle && mongoUser && mongoUser.email?.toLowerCase() !== email) {
+        return res.status(403).json({success:false,message:'Use your linked school Google account.'});
+      }
       if (!mongoUser && email) {
         // A verified Firebase identity may be linked by UID without changing
         // existing behavior. Email-based first-time linking is different:
@@ -138,7 +150,7 @@ async function authenticate(req, res, next) {
       }
 
       if (!mongoUser) {
-        if (isOwnerEmail) {
+        if (isOwnerEmail && !localGoogle) {
           mongoUser = await User.create({
             firebaseUid: uid,
             email,
@@ -227,7 +239,7 @@ async function authenticate(req, res, next) {
       });
     }
 
-    if (isUsingLiveFirebase() && userData.firebaseUid && userData.firebaseUid !== uid) {
+    if (firebaseIdentity && userData.firebaseUid && userData.firebaseUid !== uid) {
       return res.status(403).json({success:false,message:'Sign in with the linked school account.',errorCode:'ACCOUNT_LINK_MISMATCH'});
     }
     if (userData.isActive === false) {
@@ -259,8 +271,22 @@ async function authenticate(req, res, next) {
     };
 
     if (isMongoConnected() && req.user._id) {
-      const active = await require('../services/deviceSessions').checkSession(req, decodedToken, token, isUsingLiveFirebase());
+      const active = await require('../services/deviceSessions').checkSession(req, decodedToken, token, firebaseIdentity);
+      if (req.capacityFull) return require('../services/loginCapacity').maintenance(res);
       if (!active) return res.status(401).json({ success:false, message:'Session ended. Sign in again.' });
+    }
+    const adminFactor = require('../services/adminFactor');
+    if (adminFactor.administrative(req.user) && config.mongodb?.uri && (!isMongoConnected() || !req.deviceSession)) {
+      return res.status(503).json({success:false,message:'Admin session verification is temporarily unavailable.'});
+    }
+    if (await adminFactor.required(req)) {
+      const endpoint = req.method+' '+req.baseUrl+req.path;
+      if (endpoint==='GET /api/auth/me' || endpoint==='POST /api/auth/session') {
+        return res.json({success:true,user:{...req.user,requiresAdminFactor:true}});
+      }
+      if (!['POST /api/auth/logout','POST /api/auth/admin-factor/verify'].includes(endpoint)) {
+        return res.status(403).json({success:false,errorCode:'ADMIN_FACTOR_REQUIRED',message:'Complete admin verification.'});
+      }
     }
     return next();
   } catch (error) {

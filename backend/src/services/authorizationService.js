@@ -29,17 +29,9 @@ function canManageRole(actor, targetRole) {
   return false;
 }
 
-/**
- * Can `actor` assign `targetRole` to an account?
- *
- * Assigning a role is stricter than managing an existing account:
- * - super_admin may only be assigned by the primary owner;
- * - admins may assign only their operational roles;
- * - accounts_admin may assign accounts_staff.
- */
+// The school administrator is provisioned through owner setup only.
 function canAssignRole(actor, targetRole) {
-  if (!actor) return false;
-  if (!isPrimaryOwner(actor) && targetRole === 'super_admin') return false;
+  if (targetRole === 'admin' || targetRole === 'super_admin') return false;
   return canManageRole(actor, targetRole);
 }
 

@@ -13,10 +13,12 @@ export function loadRazorpayScript() {
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
     script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    const timer=setTimeout(()=>{script.remove(); resolve(false);},20000);
+    script.onload = () => {clearTimeout(timer);resolve(Boolean(window.Razorpay));};
+    script.onerror = () => {clearTimeout(timer);script.remove();resolve(false);};
     document.body.appendChild(script);
   });
+  sdkPromise.then(ok=>{if (!ok) sdkPromise=null;});
   return sdkPromise;
 }
 
@@ -34,6 +36,7 @@ export async function payFeeWithRazorpay({
   onSuccess,
   onError,
   onPending,
+  onOpening,
 }) {
   try {
     if (!isFeatureEnabled('enableRazorpay')) {
@@ -62,7 +65,7 @@ export async function payFeeWithRazorpay({
     const receiptNumber = payload.receiptNumber || payload.order?.receipt || studentFeeId;
     const keyId = payload.keyId;
 
-    if (!orderId || !orderAmount) {
+    if (typeof orderId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(orderId) || currency!=='INR' || !orderAmount) {
       throw new Error('Incomplete Razorpay order response from server: missing orderId or amount.');
     }
     const schoolFeePaise = Math.round(Number(amount) * 100);
@@ -90,17 +93,23 @@ export async function payFeeWithRazorpay({
       },
       theme: { color: '#4f46e5' },
       handler: async (response) => {
+        if (handled) return;
         handled = true;
+        if (response?.razorpay_order_id!==orderId) {
+          onPending?.({orderId,message:'Check this payment before trying again.'});
+          return;
+        }
         try {
           const verifyRes = await api.post('/accounts/razorpay/verify', {
             razorpay_order_id: response.razorpay_order_id,
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
           });
-          if (verifyRes.data?.success) {
+          if (verifyRes.data?.success === true && verifyRes.data.data?.status==='COMPLETED' &&
+              verifyRes.data.data.razorpayOrderId===orderId) {
             onSuccess && onSuccess(verifyRes.data.data, verifyRes.data.receipt);
           } else {
-            onError && onError(new Error(verifyRes.data?.message || 'Payment verification failed.'));
+            onPending?.({orderId,message:'Confirmation unavailable. Check this order before paying again.'});
           }
         } catch (err) {
           if (err.response?.data?.errorCode === 'RAZORPAY_INVALID_SIGNATURE') {
@@ -112,17 +121,23 @@ export async function payFeeWithRazorpay({
       },
       modal: {
         ondismiss: () => {
-          if (!handled) onPending && onPending({ orderId, message: 'Checkout closed before confirmation. Check the payment status before trying again.' });
+          if (handled) return;
+          handled=true;
+          onPending && onPending({ orderId, message: 'Checkout closed before confirmation. Check the payment status before trying again.' });
         },
       },
     };
 
     const rzp = new window.Razorpay(options);
     rzp.on('payment.failed', (resp) => {
+      if (handled) return;
       handled = true;
-      onError && onError(new Error(resp?.error?.description || 'Payment failed at gateway.'));
+      if (onPending && orderId) onPending({ orderId, message:'Gateway reported a failure. Checking the payment before retrying.' });
+      else onError && onError(new Error(resp?.error?.description || 'Payment failed at gateway.'));
     });
-    rzp.open();
+    onOpening?.(orderId);
+    try { rzp.open(); }
+    catch { if(!handled) onPending?.({orderId,message:'Checkout interrupted. Check this order before paying again.'}); }
   } catch (err) {
     onError && onError(err);
   }
@@ -135,7 +150,7 @@ export async function payFeeWithRazorpay({
  */
 export async function reconcilePayment(orderId) {
   try {
-    const res = await api.post(`/accounts/razorpay/reconcile/${orderId}`);
+    const res = await api.post(`/accounts/razorpay/reconcile/${encodeURIComponent(orderId)}`);
     return res.data;
   } catch (err) {
     throw new Error(err.response?.data?.message || err.message || 'Reconciliation failed.');
