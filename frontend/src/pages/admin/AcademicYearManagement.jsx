@@ -28,6 +28,7 @@ export default function AcademicYearManagement() {
 
   const activeSession = sessions.find((s) => s.isActive) || null;
   const pendingPromotions = promotions.filter((p) => p.status === 'PENDING');
+  const approvedPromotions = promotions.filter((p) => p.status === 'APPROVED');
 
   const currentSessionId = activeSession?._id || activeSession?.id;
   let previousPending = 0;
@@ -177,6 +178,54 @@ export default function AcademicYearManagement() {
           );
         })}
       </section>
+
+      {/* Promoted Students Tracker (Who moved from which class to which) */}
+      <Card padded>
+        <CardHeader
+          title="Recent Student Promotions"
+          subtitle="Track which student moved from which class to which class (old attendance & results stay archived; pending dues remain in total)."
+          action={
+            <Link to="/admin/promotions" className="text-xs font-semibold hover:underline" style={{ color: 'var(--e-pine)' }}>
+              Manage all →
+            </Link>
+          }
+        />
+        {promotions.length === 0 ? (
+          <p className="mt-3 text-xs" style={{ color: 'var(--e-ink-muted)' }}>
+            No promotion records yet.
+          </p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b text-[11px]" style={{ borderColor: 'var(--e-rule)', color: 'var(--e-ink-muted)' }}>
+                  <th className="py-2 pr-3">Student</th>
+                  <th className="py-2 pr-3">From Class</th>
+                  <th className="py-2 pr-3">To Class</th>
+                  <th className="py-2 pr-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--e-rule)' }}>
+                {[...approvedPromotions, ...pendingPromotions].slice(0, 10).map((p) => {
+                  const studentName = p.studentId?.fullName || p.studentName || 'Student';
+                  const fromClass = p.fromClassId?.name || p.fromClassName || '—';
+                  const toClass = p.toClassId?.name || p.toClassName || '—';
+                  return (
+                    <tr key={p._id || p.id}>
+                      <td className="py-2 pr-3 font-medium" style={{ color: 'var(--e-ink)' }}>{studentName}</td>
+                      <td className="py-2 pr-3" style={{ color: 'var(--e-ink-muted)' }}>{fromClass}</td>
+                      <td className="py-2 pr-3 font-semibold" style={{ color: 'var(--e-pine)' }}>{toClass}</td>
+                      <td className="py-2 pr-3">
+                        <Badge tone={p.status === 'APPROVED' ? 'positive' : 'warning'}>{p.status}</Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
 
       {/* 6. Final Review Preview Modal */}
       {confirmOpen && (
